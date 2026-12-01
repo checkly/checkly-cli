@@ -62,6 +62,27 @@ describe('MaintenanceWindowCodegen', () => {
     expect(source).toContain(`silenceAllAlerts: true`)
   })
 
+  it('emits the cron expression between the repeat unit and the repeat end', async () => {
+    const source = await generate({
+      ...baseResource,
+      repeatCron: '0 22 * * 6',
+      repeatEndsAt: '2030-06-01T00:00:00.000Z',
+      timezone: 'Europe/Berlin',
+    })
+
+    expect(source).toContain(`repeatCron: '0 22 * * 6'`)
+    const order = ['endsAt', 'repeatCron', 'repeatEndsAt', 'timezone'].map(key => source.indexOf(`  ${key}: `))
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(order).not.toContain(-1)
+  })
+
+  it.each([undefined, null, ''])('omits a repeatCron of %o', async repeatCron => {
+    const source = await generate({ ...baseResource, repeatInterval: 1, repeatUnit: 'WEEK', repeatCron })
+
+    expect(source).toContain(`repeatUnit: 'WEEK'`)
+    expect(source).not.toContain('repeatCron')
+  })
+
   it('omits unset and default values', async () => {
     const source = await generate({
       ...baseResource,

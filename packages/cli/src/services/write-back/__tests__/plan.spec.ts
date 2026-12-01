@@ -1708,6 +1708,33 @@ new MaintenanceWindow('reset', { name: 'Reset', tags: ['a'], timezone: 'Europe/B
     ])
   })
 
+  it('writes a maintenance window\'s cron expression, but not a switch between a cron expression and an interval', async () => {
+    const dates = `startsAt: new Date('2026-01-03T22:00:00.000Z'), endsAt: new Date('2026-01-03T23:00:00.000Z')`
+    await declare('mw.ts', `import { MaintenanceWindow } from 'checkly/constructs'
+
+new MaintenanceWindow('cron', { name: 'Cron', tags: ['a'], ${dates}, repeatCron: '0 22 * * 6' })
+new MaintenanceWindow('interval', { name: 'Interval', tags: ['a'], ${dates}, repeatInterval: 1, repeatUnit: 'WEEK' })
+`, () => {
+      const dates = { startsAt: new Date('2026-01-03T22:00:00.000Z'), endsAt: new Date('2026-01-03T23:00:00.000Z') }
+      new MaintenanceWindow('cron', { name: 'Cron', tags: ['a'], ...dates, repeatCron: '0 22 * * 6' })
+      new MaintenanceWindow('interval', { name: 'Interval', tags: ['a'], ...dates, repeatInterval: 1, repeatUnit: 'WEEK' })
+    })
+    const plan = await planWriteBack({
+      diff: [
+        entry('maintenance-window', 'cron', { repeatCron: '0 22 1 * *' }, [remote('/repeatCron', '0 22 * * 6', '0 22 1 * *')]),
+        entry('maintenance-window', 'interval', { repeatInterval: null, repeatUnit: null, repeatCron: '0 22 * * 6' }, [
+          remote('/repeatInterval', 1, null), remote('/repeatUnit', 'WEEK', null), remote('/repeatCron', null, '0 22 * * 6'),
+        ]),
+      ],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied.map(line => [line.logicalId, line.property, line.previous, line.rendered])).toEqual([
+      ['cron', 'repeatCron', '\'0 22 * * 6\'', '\'0 22 1 * *\''],
+    ])
+    expect(plan.skipped.map(skip => skip.logicalId)).toEqual(['interval', 'interval', 'interval'])
+  })
+
   it('accepts a leaf that became a subtree, but not an object the account no longer holds', async () => {
     await declare('api.check.ts', API_SOURCE, () => {
       new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })

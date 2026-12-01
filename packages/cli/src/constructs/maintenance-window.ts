@@ -6,6 +6,36 @@ import { isValidTimeZone, TimeZone } from './time-zone.js'
 
 export type MaintenanceWindowRepeatUnit = 'DAY' | 'WEEK' | 'MONTH'
 
+const REPEAT_CRON_MAX_LENGTH = 100
+
+function normalizeRepeatCron (expression: string): string {
+  return expression.trim().replace(/\s+/g, ' ')
+}
+
+function isSingleNumberUpTo (field: string | undefined, max: number): boolean {
+  return field !== undefined && /^\d{1,2}$/.test(field) && Number(field) <= max
+}
+
+// The field messages match the API's. The API parses the expression itself.
+// The API measures the length of the trimmed expression as it is sent.
+function repeatCronTextError (expression: string): string | undefined {
+  const fields = normalizeRepeatCron(expression).split(' ')
+  if (fields.length !== 5) {
+    return 'A cron expression has five fields: minute, hour, day of month, month and day of week.'
+  }
+  const [minute, hour] = fields
+  if (!isSingleNumberUpTo(minute, 59)) {
+    return 'A cron schedule starts at most once a day, so its minute must be a single number from 0 to 59.'
+  }
+  if (!isSingleNumberUpTo(hour, 23)) {
+    return 'A cron schedule starts at most once a day, so its hour must be a single number from 0 to 23.'
+  }
+  if (expression.trim().length > REPEAT_CRON_MAX_LENGTH) {
+    return `A cron expression has at most ${REPEAT_CRON_MAX_LENGTH} characters.`
+  }
+  return undefined
+}
+
 export interface MaintenanceWindowProps {
   /**
    * The name of the maintenance window.
@@ -34,6 +64,17 @@ export interface MaintenanceWindowProps {
    * The repeat strategy for the maintenance window. This is mandatory when you specify a repeat interval.
    */
   repeatUnit?: MaintenanceWindowRepeatUnit
+  /**
+   * A five-field cron expression (minute, hour, day of month, month, day of week) that sets when the
+   * maintenance window repeats. The expression is read in `timezone`.
+   *
+   * The minute and the hour must each be a single number, so the window starts at most once a day.
+   * `startsAt` must be an occurrence of the expression. It cannot be combined with `repeatInterval`
+   * and `repeatUnit`.
+   *
+   * @example '0 22 * * 6' // Every Saturday at 22:00
+   */
+  repeatCron?: string
   /**
    * The end date and time when the maintenance window should stop repeating.
    */
@@ -80,6 +121,7 @@ export class MaintenanceWindow extends Construct {
   endsAt: Date
   repeatInterval?: number
   repeatUnit?: MaintenanceWindowRepeatUnit
+  repeatCron?: string
   repeatEndsAt?: Date
   timezone: TimeZone
   pauseAllChecks?: boolean
@@ -104,6 +146,7 @@ export class MaintenanceWindow extends Construct {
     this.endsAt = props.endsAt
     this.repeatInterval = props.repeatInterval
     this.repeatUnit = props.repeatUnit
+    this.repeatCron = props.repeatCron
     this.repeatEndsAt = props.repeatEndsAt
     this.timezone = props.timezone ?? 'UTC'
     this.pauseAllChecks = props.pauseAllChecks
@@ -129,6 +172,20 @@ export class MaintenanceWindow extends Construct {
       ))
     }
 
+    if (this.repeatCron !== undefined) {
+      const textError = repeatCronTextError(this.repeatCron)
+      if (textError !== undefined) {
+        diagnostics.add(new InvalidPropertyValueDiagnostic('repeatCron', new Error(textError)))
+      }
+
+      if (this.repeatInterval !== undefined || this.repeatUnit !== undefined) {
+        diagnostics.add(new InvalidPropertyValueDiagnostic(
+          'repeatCron',
+          new Error('Send either repeatCron or repeatInterval, not both.'),
+        ))
+      }
+    }
+
     const pausesChecks = this.pauseAllChecks || !!this.tags?.length
     const silencesAlerts = this.silenceAllAlerts || !!this.silenceAlertsTags?.length
     if (!pausesChecks && !silencesAlerts) {
@@ -150,6 +207,7 @@ export class MaintenanceWindow extends Construct {
       endsAt: this.endsAt,
       repeatInterval: this.repeatInterval,
       repeatUnit: this.repeatUnit,
+      repeatCron: this.repeatCron ?? null,
       // An omitted end date keeps the stored one on update, so null is sent to clear it.
       repeatEndsAt: this.repeatEndsAt ?? null,
       timezone: this.timezone,

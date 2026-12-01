@@ -17,6 +17,7 @@ export interface MaintenanceWindowResource {
   endsAt: string
   repeatInterval?: number | null
   repeatUnit?: string
+  repeatCron?: string | null
   repeatEndsAt?: string
   timezone?: string | null
   pauseAllChecks?: boolean
@@ -63,6 +64,10 @@ export class MaintenanceWindowCodegen extends Codegen<MaintenanceWindowResource>
 
           if (resource.repeatUnit) {
             builder.string('repeatUnit', resource.repeatUnit)
+          }
+
+          if (resource.repeatCron) {
+            builder.string('repeatCron', resource.repeatCron)
           }
 
           if (resource.repeatEndsAt) {
