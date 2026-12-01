@@ -54,7 +54,7 @@ async function listTarFiles (filePath: string): Promise<string[]> {
   const filenames: string[] = []
   await list({
     file: filePath,
-    onReadEntry: entry => filenames.push(entry.path),
+    onEntry: entry => filenames.push(entry.path),
   })
   return filenames
 }
@@ -69,7 +69,7 @@ async function listTarEntries (filePath: string): Promise<TarEntry[]> {
   const entries: TarEntry[] = []
   await list({
     file: filePath,
-    onReadEntry: entry => entries.push({
+    onEntry: entry => entries.push({
       path: entry.path,
       type: entry.type,
       linkpath: entry.linkpath ?? undefined,
@@ -79,22 +79,19 @@ async function listTarEntries (filePath: string): Promise<TarEntry[]> {
 }
 
 async function readTarEntryContent (filePath: string, entryPath: string): Promise<string> {
-  const chunks: Buffer[] = []
-  let found = false
+  let content: string | undefined
   await list({
     file: filePath,
-    onReadEntry: entry => {
-      if (entry.path !== entryPath) {
-        return
+    onEntry: async entry => {
+      if (entry.path === entryPath) {
+        content = await entry.text()
       }
-      found = true
-      entry.on('data', chunk => chunks.push(chunk))
     },
   })
-  if (!found) {
+  if (content === undefined) {
     throw new Error(`Archive entry not found: ${entryPath}`)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  return content
 }
 
 /**

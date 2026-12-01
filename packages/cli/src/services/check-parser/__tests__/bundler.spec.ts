@@ -541,7 +541,7 @@ describe('Bundler.finalize() embedded package materialization', () => {
 
   const listEntries = async (archiveFile: string): Promise<string[]> => {
     const entries: string[] = []
-    await list({ file: archiveFile, onReadEntry: entry => {
+    await list({ file: archiveFile, onEntry: entry => {
       entries.push(entry.path)
     } })
     return entries
@@ -924,11 +924,8 @@ describe('Bundler.finalize() patch filtering', () => {
 
   const readArchive = async (archiveFile: string): Promise<Map<string, string>> => {
     const contents = new Map<string, string>()
-    await list({ file: archiveFile, onReadEntry: entry => {
-      const chunks: Buffer[] = []
-      entry.on('data', chunk => chunks.push(chunk as Buffer))
-      entry.on('end', () => contents.set(entry.path, Buffer.concat(chunks).toString('utf8')))
-      entry.resume()
+    await list({ file: archiveFile, onEntry: async entry => {
+      contents.set(entry.path, await entry.text())
     } })
     return contents
   }
@@ -1337,11 +1334,8 @@ describe('Bundler.finalize() package pruning', () => {
 
   const readArchive = async (archiveFile: string): Promise<Map<string, string>> => {
     const contents = new Map<string, string>()
-    await list({ file: archiveFile, onReadEntry: entry => {
-      const chunks: Buffer[] = []
-      entry.on('data', chunk => chunks.push(chunk as Buffer))
-      entry.on('end', () => contents.set(entry.path, Buffer.concat(chunks).toString('utf8')))
-      entry.resume()
+    await list({ file: archiveFile, onEntry: async entry => {
+      contents.set(entry.path, await entry.text())
     } })
     return contents
   }
@@ -2029,11 +2023,8 @@ describe('Bundler.finalize() patch filtering with real pnpm', () => {
     const archive = await bundler.finalize()
 
     const contents = new Map<string, string>()
-    await list({ file: archive.archiveFile, onReadEntry: entry => {
-      const chunks: Buffer[] = []
-      entry.on('data', chunk => chunks.push(chunk as Buffer))
-      entry.on('end', () => contents.set(entry.path, Buffer.concat(chunks).toString('utf8')))
-      entry.resume()
+    await list({ file: archive.archiveFile, onEntry: async entry => {
+      contents.set(entry.path, await entry.text())
     } })
 
     expect([...contents.keys()]).toContain('patches/ms@2.1.3.patch')
@@ -2099,11 +2090,8 @@ describe('Bundler.finalize() runner registries', () => {
 
   const readArchive = async (archiveFile: string): Promise<Map<string, string>> => {
     const contents = new Map<string, string>()
-    await list({ file: archiveFile, onReadEntry: entry => {
-      const chunks: Buffer[] = []
-      entry.on('data', chunk => chunks.push(chunk as Buffer))
-      entry.on('end', () => contents.set(entry.path, Buffer.concat(chunks).toString('utf8')))
-      entry.resume()
+    await list({ file: archiveFile, onEntry: async entry => {
+      contents.set(entry.path, await entry.text())
     } })
     return contents
   }
