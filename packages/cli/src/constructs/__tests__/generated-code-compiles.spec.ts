@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ApiCheckCodegen, ApiCheckResource } from '../api-check-codegen.js'
 import { CheckGroupCodegen, CheckGroupResource } from '../check-group-codegen.js'
 import { IncidentioAlertChannelCodegen, IncidentioAlertChannelResource } from '../incidentio-alert-channel-codegen.js'
+import { RootlyAlertChannelCodegen, RootlyAlertChannelResource } from '../rootly-alert-channel-codegen.js'
 import { PlaywrightCheckCodegen, PlaywrightCheckResource } from '../playwright-check-codegen.js'
 import { Context, MASKED_VALUE } from '../internal/codegen/index.js'
 import { Session } from '../session.js'
@@ -141,12 +142,33 @@ describe('generated code compiles', () => {
       sslExpiry: false,
       sslExpiryThreshold: 30,
     }
+    const rootly: RootlyAlertChannelResource = {
+      id: 10,
+      type: 'WEBHOOK',
+      config: {
+        name: 'Rootly',
+        webhookType: 'WEBHOOK_ROOTLY',
+        url: MASKED_VALUE,
+        method: 'POST',
+        headers: [{ key: 'secret', value: MASKED_VALUE, locked: false }],
+        template: '{"custom":true}',
+        queryParameters: [],
+        webhookSecret: MASKED_VALUE,
+      },
+      sendRecovery: true,
+      sendFailure: true,
+      sendDegraded: false,
+      sslExpiry: false,
+      sslExpiryThreshold: 30,
+    }
 
     const groupCodegen = new CheckGroupCodegen(program)
     groupCodegen.prepare('group', group, context)
     groupCodegen.prepare('group-retired', groupOnRetiredLocation, context)
     const channelCodegen = new IncidentioAlertChannelCodegen(program)
     channelCodegen.prepare('incidents', channel, context)
+    const rootlyCodegen = new RootlyAlertChannelCodegen(program)
+    rootlyCodegen.prepare('rootly', rootly, context)
     new ApiCheckCodegen(program).gencode('api', apiCheck, context)
     new ApiCheckCodegen(program).gencode('sub-minute', subMinute, context)
     new PlaywrightCheckCodegen(program).gencode('suite', suite, context)
@@ -155,6 +177,7 @@ describe('generated code compiles', () => {
     new ApiCheckCodegen(program).gencode('retired', onRetiredLocation, context)
     groupCodegen.gencode('group-retired', groupOnRetiredLocation, context)
     channelCodegen.gencode('incidents', channel, context)
+    rootlyCodegen.gencode('rootly', rootly, context)
     await program.realize()
 
     const generated = program.paths.filter(file => file.endsWith('.ts'))

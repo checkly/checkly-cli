@@ -1171,6 +1171,42 @@
         }
       },
       {
+        "logicalId": "example-rootly-alert-channel",
+        "physicalId": 1000019,
+        "type": "alert-channel",
+        "member": true,
+        "pending": true,
+        "payload": {
+          "id": 100000019,
+          "type": "WEBHOOK",
+          "config": {
+            "name": "Ops Rootly",
+            "webhookType": "WEBHOOK_ROOTLY",
+            "url": "https://webhooks.rootly.com/webhooks/incoming/checkly_webhooks/notify/Service/INSERT_ROOTLY_SERVICE_ID",
+            "template": "{\n  \"alert_type\": \"{{ALERT_TYPE}}\",\n  \"check_id\": \"{{CHECK_ID}}\",\n  \"check_result_id\": \"{{CHECK_RESULT_ID}}\",\n  \"check_name\": \"{{CHECK_NAME}}\",\n  \"alert_title\": \"{{ALERT_TITLE}}\",\n  \"started_at\": \"{{STARTED_AT}}\",\n  {{#if AI_ANALYSIS_CLASSIFICATION}}\n  \"ai_classification\": \"{{AI_ANALYSIS_CLASSIFICATION}}\",\n  \"ai_root_cause\": \"{{AI_ANALYSIS_ROOT_CAUSE}}\",\n  \"ai_link\": \"{{AI_ANALYSIS_LINK}}\",\n  {{/if}}\n  \"link\": \"{{RESULT_LINK}}\"\n}\n",
+            "method": "POST",
+            "headers": [
+              {
+                "key": "secret",
+                "value": "INSERT_ROOTLY_SECRET",
+                "locked": false
+              }
+            ],
+            "queryParameters": [],
+            "webhookSecret": null
+          },
+          "accountId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+          "created_at": "2025-07-07T11:44:00.000Z",
+          "updated_at": null,
+          "sendRecovery": true,
+          "sendFailure": true,
+          "sendDegraded": false,
+          "sslExpiry": false,
+          "sslExpiryThreshold": 30,
+          "autoSubscribe": false
+        }
+      },
+      {
         "logicalId": "example-msteams-alert-channel",
         "physicalId": 1000018,
         "type": "alert-channel",

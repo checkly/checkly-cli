@@ -6,6 +6,7 @@ import { QueryParam } from './query-param.js'
 
 import { IncidentioAlertChannelCodegen } from './incidentio-alert-channel-codegen.js'
 import { MSTeamsAlertChannelCodegen } from './msteams-alert-channel-codegen.js'
+import { RootlyAlertChannelCodegen } from './rootly-alert-channel-codegen.js'
 import { TelegramAlertChannelCodegen } from './telegram-alert-channel-codegen.js'
 import { Codegen, Context, ImportSafetyViolation } from './internal/codegen/index.js'
 
@@ -13,6 +14,7 @@ export type WebhookType =
   'WEBHOOK_INCIDENTIO'
   | 'WEBHOOK_TELEGRAM'
   | 'WEBHOOK_MSTEAMS'
+  | 'WEBHOOK_ROOTLY'
 
 export interface WebhookAlertChannelResourceConfig {
   name: string
@@ -85,6 +87,7 @@ const construct = 'WebhookAlertChannel'
 export class WebhookAlertChannelCodegen extends Codegen<WebhookAlertChannelResource> {
   incidentioCodegen: IncidentioAlertChannelCodegen
   msteamsCodegen: MSTeamsAlertChannelCodegen
+  rootlyCodegen: RootlyAlertChannelCodegen
   telegramCodegen: TelegramAlertChannelCodegen
   codegensByWebhookType: Record<WebhookType, Codegen<any>>
 
@@ -92,11 +95,13 @@ export class WebhookAlertChannelCodegen extends Codegen<WebhookAlertChannelResou
     super(program)
     this.incidentioCodegen = new IncidentioAlertChannelCodegen(program)
     this.msteamsCodegen = new MSTeamsAlertChannelCodegen(program)
+    this.rootlyCodegen = new RootlyAlertChannelCodegen(program)
     this.telegramCodegen = new TelegramAlertChannelCodegen(program)
 
     this.codegensByWebhookType = {
       WEBHOOK_INCIDENTIO: this.incidentioCodegen,
       WEBHOOK_MSTEAMS: this.msteamsCodegen,
+      WEBHOOK_ROOTLY: this.rootlyCodegen,
       WEBHOOK_TELEGRAM: this.telegramCodegen,
     }
   }

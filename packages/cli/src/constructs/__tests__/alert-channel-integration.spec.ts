@@ -8,6 +8,7 @@ import {
   OpsgenieAlertChannel,
   PagerdutyAlertChannel,
   PhoneCallAlertChannel,
+  RootlyAlertChannel,
   SlackAlertChannel,
   SlackAppAlertChannel,
   SmsAlertChannel,
@@ -59,6 +60,9 @@ const channels: Array<[string, () => AlertChannel, string, string]> = [
   ['IncidentioAlertChannel', () => new IncidentioAlertChannel('incidentio-1', {
     name: 'incidentio', url: 'https://example.com/incidentio', apiKey: 'key',
   }), 'INCIDENTIO', 'incident.io'],
+  ['RootlyAlertChannel', () => new RootlyAlertChannel('rootly-1', {
+    name: 'rootly', url: 'https://example.com/rootly', secret: 'secret',
+  }), 'ROOTLY', 'Rootly'],
 ]
 
 const webhookTypes: Array<[string, string, string]> = [
