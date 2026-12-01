@@ -80,6 +80,7 @@ new StatusPageV3AutomationRule('example-api-down-rule', {
 - Import the `MaintenanceWindow` construct from `checkly/constructs`.
 - Maintenance windows pause checks (`tags` or `pauseAllChecks`) and/or silence their alerts while the checks keep running (`silenceAlertsTags` or `silenceAllAlerts`).
 - Set `timezone` (an IANA name such as `America/New_York`) so recurring windows keep their local time.
+- A window repeats by `repeatInterval` and `repeatUnit`, or by `repeatCron`, never both. `repeatCron` is a five-field cron expression read in `timezone`, with a single number for the minute and for the hour, such as `'0 22 * * 6'` for every Saturday at 22:00. `startsAt` must be an occurrence of the expression.
 
 <!-- EXAMPLE: MAINTENANCE_WINDOW -->
 
