@@ -20,6 +20,7 @@ import { IcmpMonitorCodegen, IcmpMonitorResource } from './icmp-monitor-codegen.
 import { GrpcMonitorCodegen, GrpcMonitorResource } from './grpc-monitor-codegen.js'
 import { SslMonitorCodegen, SslMonitorResource } from './ssl-monitor-codegen.js'
 import { TracerouteMonitorCodegen, TracerouteMonitorResource } from './traceroute-monitor-codegen.js'
+import { McpCheckCodegen, McpCheckResource } from './mcp-check-codegen.js'
 import type { CheckConfigDefaults } from '../services/checkly-config-loader.js'
 import { ConfigDefaultsGetter, makeConfigDefaultsGetter } from './check-config.js'
 import { isRetiredRegion } from '../helpers/constants.js'
@@ -457,6 +458,7 @@ export class CheckCodegen extends Codegen<CheckResource> {
   grpcMonitorCodegen: GrpcMonitorCodegen
   sslMonitorCodegen: SslMonitorCodegen
   tracerouteMonitorCodegen: TracerouteMonitorCodegen
+  mcpCheckCodegen: McpCheckCodegen
 
   constructor (program: Program) {
     super(program)
@@ -473,6 +475,7 @@ export class CheckCodegen extends Codegen<CheckResource> {
     this.grpcMonitorCodegen = new GrpcMonitorCodegen(program)
     this.sslMonitorCodegen = new SslMonitorCodegen(program)
     this.tracerouteMonitorCodegen = new TracerouteMonitorCodegen(program)
+    this.mcpCheckCodegen = new McpCheckCodegen(program)
   }
 
   describe (resource: CheckResource): string {
@@ -503,6 +506,8 @@ export class CheckCodegen extends Codegen<CheckResource> {
         return this.sslMonitorCodegen.describe(resource as SslMonitorResource)
       case 'TRACEROUTE':
         return this.tracerouteMonitorCodegen.describe(resource as TracerouteMonitorResource)
+      case 'MCP':
+        return this.mcpCheckCodegen.describe(resource as McpCheckResource)
       default:
         throw new Error(`Unable to describe unsupported check type '${checkType}'.`)
     }
@@ -547,6 +552,9 @@ export class CheckCodegen extends Codegen<CheckResource> {
         return
       case 'TRACEROUTE':
         this.tracerouteMonitorCodegen.gencode(logicalId, resource as TracerouteMonitorResource, context)
+        return
+      case 'MCP':
+        this.mcpCheckCodegen.gencode(logicalId, resource as McpCheckResource, context)
         return
       default:
         throw new Error(`Unable to generate code for unsupported check type '${checkType}'.`)

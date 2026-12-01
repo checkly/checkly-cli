@@ -11,6 +11,7 @@ export const CheckTypes = {
   GRPC: 'GRPC',
   SSL: 'SSL',
   TRACEROUTE: 'TRACEROUTE',
+  MCP: 'MCP',
 } as const
 
 export type CheckType = typeof CheckTypes[keyof typeof CheckTypes]
