@@ -37,6 +37,12 @@ Sends alerts to Incident.io via the webhook URL and API key created when install
 
 <!-- EXAMPLE: INCIDENTIO_ALERT_CHANNEL -->
 
+## Rootly Alert Channel
+
+Sends alerts to a Rootly service, team or escalation policy via the Rootly webhook URL and the secret of the Checkly alert source in Rootly.
+
+<!-- EXAMPLE: ROOTLY_ALERT_CHANNEL -->
+
 ## Microsoft Teams Alert Channel
 
 Sends alerts to a Microsoft Teams channel via an incoming webhook URL.

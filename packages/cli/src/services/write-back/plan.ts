@@ -21,6 +21,7 @@ import { OpsgenieAlertChannel, type OpsgenieAlertChannelProps } from '../../cons
 import { PagerdutyAlertChannel, type PagerdutyAlertChannelProps } from '../../constructs/pagerduty-alert-channel.js'
 import { PhoneCallAlertChannel, type PhoneCallAlertChannelProps } from '../../constructs/phone-call-alert-channel.js'
 import { PrivateLocation, type PrivateLocationProps } from '../../constructs/private-location.js'
+import { RootlyAlertChannel, type RootlyAlertChannelProps } from '../../constructs/rootly-alert-channel.js'
 import { SlackAlertChannel, type SlackAlertChannelProps } from '../../constructs/slack-alert-channel.js'
 import { SlackAppAlertChannel, type SlackAppAlertChannelProps } from '../../constructs/slack-app-alert-channel.js'
 import { SmsAlertChannel, type SmsAlertChannelProps } from '../../constructs/sms-alert-channel.js'
@@ -437,8 +438,9 @@ const PHONE_KEYS = ['name'] as const satisfies readonly (keyof SmsAlertChannelPr
 const PHONE_RULES: Rule[] = [...config(PHONE_KEYS), { pointer: ['config', 'number'], target: ['phoneNumber'] }]
 // The webhook-based channels fix the webhook type and method, and spell the
 // template as `payload`; Telegram packs its chat id, thread and payload
-// into the template and its API key into the URL, and incident.io sends
-// its API key as a header, none of which this module unpacks.
+// into the template and its API key into the URL, incident.io sends
+// its API key as a header and Rootly its secret, none of which this module
+// unpacks.
 const WEBHOOK_FIXED_RULES: Rule[] = [refusing(['config', 'webhookType'], FIXED), refusing(['config', 'method'], FIXED)]
 const TEMPLATE_RULE: Rule = { pointer: ['config', 'template'], target: ['payload'] }
 const MSTEAMS_KEYS = ['name', 'url'] as const satisfies readonly (keyof MSTeamsAlertChannelProps)[]
@@ -453,6 +455,12 @@ const INCIDENTIO_KEYS = ['name', 'url'] as const satisfies readonly (keyof Incid
 const INCIDENTIO_RULES: Rule[] = [
   ...config(INCIDENTIO_KEYS), TEMPLATE_RULE,
   refusing(['config', 'headers'], 'built from apiKey; edit it by hand'),
+  ...WEBHOOK_FIXED_RULES,
+]
+const ROOTLY_KEYS = ['name', 'url'] as const satisfies readonly (keyof RootlyAlertChannelProps)[]
+const ROOTLY_RULES: Rule[] = [
+  ...config(ROOTLY_KEYS), TEMPLATE_RULE,
+  refusing(['config', 'headers'], 'built from secret; edit it by hand'),
   ...WEBHOOK_FIXED_RULES,
 ]
 
@@ -562,6 +570,7 @@ const PHONE_WRITTEN = [...ALERT_CHANNEL_KEYS, ...PHONE_KEYS, 'phoneNumber'] as c
 const MSTEAMS_WRITTEN = [...ALERT_CHANNEL_KEYS, ...MSTEAMS_KEYS, 'payload'] as const
 const TELEGRAM_WRITTEN = [...ALERT_CHANNEL_KEYS, ...TELEGRAM_KEYS] as const
 const INCIDENTIO_WRITTEN = [...ALERT_CHANNEL_KEYS, ...INCIDENTIO_KEYS, 'payload'] as const
+const ROOTLY_WRITTEN = [...ALERT_CHANNEL_KEYS, ...ROOTLY_KEYS, 'payload'] as const
 const DASHBOARD_WRITTEN = [...DASHBOARD_KEYS, ...DASHBOARD_SET_KEYS] as const
 const MAINTENANCE_WINDOW_WRITTEN = [
   ...MAINTENANCE_WINDOW_KEYS, ...MAINTENANCE_WINDOW_SET_KEYS, ...MAINTENANCE_WINDOW_DATE_KEYS,
@@ -598,6 +607,8 @@ type CheckLeftOut = ReferenceKey | LocalOnlyKey | NotWrittenKey
 type TelegramDerivedKey = 'chatId' | 'apiKey' | 'messageThreadId' | 'payload'
 /** Sent by the incident.io channel as an authorization header. */
 type IncidentioDerivedKey = 'apiKey'
+/** Sent by the Rootly channel as a secret header. */
+type RootlyDerivedKey = 'secret'
 /** A dashboard's stylesheet, a file or content the bundle sends as one string. */
 type StylesheetKey = 'customCSS'
 /** A status page prop that names other status page resources. */
@@ -650,6 +661,7 @@ const _everyResourcePropIsListed: [
   Exact<MSTeamsAlertChannelProps, typeof MSTEAMS_WRITTEN[number], never>,
   Exact<TelegramAlertChannelProps, typeof TELEGRAM_WRITTEN[number], TelegramDerivedKey>,
   Exact<IncidentioAlertChannelProps, typeof INCIDENTIO_WRITTEN[number], IncidentioDerivedKey>,
+  Exact<RootlyAlertChannelProps, typeof ROOTLY_WRITTEN[number], RootlyDerivedKey>,
   Exact<PrivateLocationProps, typeof PRIVATE_LOCATION_KEYS[number], never>,
   Exact<DashboardProps, typeof DASHBOARD_WRITTEN[number], StylesheetKey>,
   Exact<MaintenanceWindowProps, typeof MAINTENANCE_WINDOW_WRITTEN[number], never>,
@@ -666,6 +678,7 @@ const _everyResourcePropIsListed: [
 ] = [
   true, true, true, true, true, true, true, true, true, true, true, true,
   true, true, true, true, true, true, true, true, true, true, true, true,
+  true,
 ]
 
 /**
@@ -747,6 +760,7 @@ export const RULES_BY_CLASS: ReadonlyMap<ConstructClass, readonly Rule[]> = new 
   [MSTeamsAlertChannel, [...ALERT_CHANNEL_RULES, ...MSTEAMS_RULES]],
   [TelegramAlertChannel, [...ALERT_CHANNEL_RULES, ...TELEGRAM_RULES]],
   [IncidentioAlertChannel, [...ALERT_CHANNEL_RULES, ...INCIDENTIO_RULES]],
+  [RootlyAlertChannel, [...ALERT_CHANNEL_RULES, ...ROOTLY_RULES]],
   [PrivateLocation, PRIVATE_LOCATION_KEYS.map(key => identity(key))],
   [Dashboard, DASHBOARD_RULES],
   [MaintenanceWindow, MAINTENANCE_WINDOW_RULES],
@@ -772,7 +786,7 @@ export const WRITTEN_BY_CLASS: ReadonlyMap<ConstructClass, readonly string[]> =
     [PagerdutyAlertChannel, PAGERDUTY_WRITTEN], [SmsAlertChannel, PHONE_WRITTEN],
     [PhoneCallAlertChannel, PHONE_WRITTEN],
     [MSTeamsAlertChannel, MSTEAMS_WRITTEN], [TelegramAlertChannel, TELEGRAM_WRITTEN],
-    [IncidentioAlertChannel, INCIDENTIO_WRITTEN],
+    [IncidentioAlertChannel, INCIDENTIO_WRITTEN], [RootlyAlertChannel, ROOTLY_WRITTEN],
     [PrivateLocation, PRIVATE_LOCATION_KEYS], [Dashboard, DASHBOARD_WRITTEN],
     [MaintenanceWindow, MAINTENANCE_WINDOW_WRITTEN], [StatusPage, STATUS_PAGE_KEYS],
     [StatusPageV3, STATUS_PAGE_V3_WRITTEN], [StatusPageService, STATUS_PAGE_SERVICE_KEYS],

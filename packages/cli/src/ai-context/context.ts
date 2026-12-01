@@ -53,7 +53,7 @@ export const REFERENCES = [
   },
   {
     id: 'configure-alert-channels',
-    description: 'Email (`EmailAlertChannel`), Phone (`PhoneCallAlertChannel`), Slack App (`SlackAppAlertChannel`), Telegram (`TelegramAlertChannel`), Incident.io (`IncidentioAlertChannel`), Microsoft Teams (`MSTeamsAlertChannel`), and other alert channels',
+    description: 'Email (`EmailAlertChannel`), Phone (`PhoneCallAlertChannel`), Slack App (`SlackAppAlertChannel`), Telegram (`TelegramAlertChannel`), Incident.io (`IncidentioAlertChannel`), Rootly (`RootlyAlertChannel`), Microsoft Teams (`MSTeamsAlertChannel`), and other alert channels',
   },
   {
     id: 'configure-supporting-constructs',
@@ -379,6 +379,11 @@ new TracerouteMonitor('example-com-traceroute', {
     templateString: '<!-- EXAMPLE: INCIDENTIO_ALERT_CHANNEL -->',
     exampleConfigPath: 'resources/alert-channels/incident-io/ops-incidents.check.ts',
     reference: 'https://www.checklyhq.com/docs/constructs/incidentio-alert-channel/',
+  },
+  ROOTLY_ALERT_CHANNEL: {
+    templateString: '<!-- EXAMPLE: ROOTLY_ALERT_CHANNEL -->',
+    exampleConfigPath: 'resources/alert-channels/rootly/ops-rootly.check.ts',
+    reference: 'https://www.checklyhq.com/docs/constructs/rootly-alert-channel/',
   },
   MSTEAMS_ALERT_CHANNEL: {
     templateString: '<!-- EXAMPLE: MSTEAMS_ALERT_CHANNEL -->',
