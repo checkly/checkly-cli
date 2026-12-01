@@ -16,6 +16,7 @@ import { DnsMonitor } from '../dns-monitor.js'
 import { GrpcMonitor } from '../grpc-monitor.js'
 import { HeartbeatMonitor } from '../heartbeat-monitor.js'
 import { IcmpMonitor } from '../icmp-monitor.js'
+import { McpCheck } from '../mcp-check.js'
 import { MultiStepCheck } from '../multi-step-check.js'
 import { PlaywrightCheck } from '../playwright-check.js'
 import { PrivateLocation } from '../private-location.js'
@@ -68,6 +69,11 @@ const scheduled: [string, Factory][] = [
   })],
   ['TracerouteMonitor', extra => new TracerouteMonitor('traceroute', {
     name: 'Traceroute', request: { url: 'example.com' }, ...extra,
+  })],
+  ['McpCheck', extra => new McpCheck('mcp', {
+    name: 'MCP',
+    request: { url: 'https://mcp.example.com/mcp', mcpConfig: { steps: [{ key: 'list', operation: 'LIST_TOOLS' }] } },
+    ...extra,
   })],
 ]
 
