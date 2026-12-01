@@ -104,6 +104,9 @@
       "members": {
         "description": "List and manage members in your Checkly account."
       },
+      "mcp": {
+        "description": "Connect MCP servers that need OAuth, for MCP checks."
+      },
       "rca": {
         "description": "Trigger and retrieve root cause analyses."
       },

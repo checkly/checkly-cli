@@ -55,6 +55,7 @@ import UsageSeriesCommand from '../account/usage/series.js'
 import AccountSpendingCap from '../account/spending-cap.js'
 import AccountSpendingCapSet from '../account/spending-cap/set.js'
 import AccountSpendingCapRemove from '../account/spending-cap/remove.js'
+import McpLogin from '../mcp/login.js'
 
 const commands: Array<[string, typeof BaseCommand]> = [
   ['api', Api],
@@ -110,6 +111,7 @@ const commands: Array<[string, typeof BaseCommand]> = [
   ['sync-playwright', SyncPlaywright],
   ['skills', Skills],
   ['skills install', SkillsInstall],
+  ['mcp login', McpLogin],
 ]
 
 describe('command metadata', () => {

@@ -33,6 +33,7 @@ import Rca from './rca.js'
 import Cancel from './cancel.js'
 import Usage from './usage.js'
 import SpendingCaps from './spending-cap.js'
+import McpConnections from './mcp-connections.js'
 import { ForbiddenError, handleErrorResponse, NotFoundError, UnauthorizedError } from './errors.js'
 import { createRetryInterceptor } from './retry.js'
 import { detectCliMode, detectOperator } from '../helpers/cli-mode.js'
@@ -201,3 +202,4 @@ export const rca = new Rca(getApi)
 export const cancel = new Cancel(getApi)
 export const usage = new Usage(getApi)
 export const spendingCap = new SpendingCaps(getApi)
+export const mcpConnections = new McpConnections(getApi)
