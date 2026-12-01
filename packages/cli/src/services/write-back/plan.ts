@@ -41,6 +41,7 @@ import { WebhookAlertChannel, type WebhookAlertChannelProps } from '../../constr
 import { DnsMonitor, type DnsMonitorProps } from '../../constructs/dns-monitor.js'
 import type { DnsRequest } from '../../constructs/dns-request.js'
 import { GrpcMonitor, type GrpcMonitorProps } from '../../constructs/grpc-monitor.js'
+import { McpCheck, type McpCheckProps } from '../../constructs/mcp-check.js'
 import type { GrpcConfig, GrpcRequest } from '../../constructs/grpc-request.js'
 import { HeartbeatMonitor, type HeartbeatMonitorProps } from '../../constructs/heartbeat-monitor.js'
 import { IcmpMonitor, type IcmpMonitorProps } from '../../constructs/icmp-monitor.js'
@@ -408,6 +409,13 @@ const GROUP_RULES: Rule[] = [
 const refusing = (pointer: string[], reason: string): Rule =>
   ({ pointer, target: pointer, companion: true, refuse: () => reason })
 const FIXED = 'fixed by the construct; it cannot be changed in the code'
+// An MCP check's credentials (locked values come back redacted), check assertions and steps (matched by key)
+// are only edited in the code.
+const MCP_REQUEST_RULES: Rule[] = [
+  identity('request', 'url'),
+  ...['headers', 'queryParameters', 'assertions', 'mcpConfig'].map(key =>
+    refusing(['request', key], 'an MCP check\'s credentials, assertions and steps are edited in the code')),
+]
 
 // An alert channel's own props are flat in the code and nested under
 // `config` on the wire (`synthesize` moves them), so their rules map
@@ -549,6 +557,9 @@ const PLAYWRIGHT_WRITTEN = [
 const MONITOR_WRITTEN = [...CHECK_WRITTEN, ...RESPONSE_TIME_KEYS, 'request'] as const
 const INTENT_MONITOR_WRITTEN = [...MONITOR_WRITTEN, ...INTENT_KEYS] as const
 const SHOULD_FAIL_MONITOR_WRITTEN = [...INTENT_MONITOR_WRITTEN, ...SHOULD_FAIL_KEYS] as const
+const MCP_WRITTEN = [
+  ...CHECK_WRITTEN, ...RUNTIME_CHECK_KEYS, ...INTENT_KEYS, ...RESPONSE_TIME_KEYS, 'request',
+] as const
 const ICMP_WRITTEN = [...CHECK_WRITTEN, ...PACKET_LOSS_KEYS, ...INTENT_KEYS, 'request'] as const
 const HEARTBEAT_WRITTEN = [...CHECK_WRITTEN, ...HEARTBEAT_KEYS] as const
 const GROUP_WRITTEN = [...GROUP_KEYS, ...GROUP_SET_KEYS, ...GROUP_HELPER_KEYS] as const
@@ -630,11 +641,12 @@ const _everyPropIsListed: [
   Exact<SslMonitorProps, typeof MONITOR_WRITTEN[number], CheckLeftOut>,
   Exact<TracerouteMonitorProps, typeof MONITOR_WRITTEN[number], CheckLeftOut>,
   Exact<IcmpMonitorProps, typeof ICMP_WRITTEN[number], CheckLeftOut>,
+  Exact<McpCheckProps, typeof MCP_WRITTEN[number], CheckLeftOut | ContentKey>,
   Exact<HeartbeatMonitorProps, typeof HEARTBEAT_WRITTEN[number], CheckLeftOut>,
   Exact<CheckGroupV1Props, typeof GROUP_WRITTEN[number], CheckLeftOut | ContentKey | GroupMemberKey>,
   Exact<CheckGroupV2Props, typeof GROUP_WRITTEN[number], CheckLeftOut | ContentKey | GroupMemberKey>,
   Covers<ApiCheckDefaultConfig, typeof API_DEFAULT_KEYS[number] | 'assertions'>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true]
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true]
 // The same for the other resource types.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const _everyResourcePropIsListed: [
@@ -730,6 +742,7 @@ export const RULES_BY_CLASS: ReadonlyMap<ConstructClass, readonly Rule[]> = new 
     ...CHECK_RULES, ...INTENT_RULES, ...PACKET_LOSS_KEYS.map(key => identity(key)),
     ...under('request', ICMP_REQUEST_KEYS), assertions('IcmpAssertionBuilder', 'request'),
   ]],
+  [McpCheck, [...CHECK_RULES, ...RUNTIME_CHECK_RULES, ...INTENT_RULES, ...RESPONSE_TIME_RULES, ...MCP_REQUEST_RULES]],
   [HeartbeatMonitor, [
     ...CHECK_RULES,
     ...HEARTBEAT_KEYS.map(key => ({ pointer: ['heartbeat', key], target: [key], group: key.startsWith('period') ? 'period' : 'grace' })),
@@ -765,7 +778,7 @@ export const WRITTEN_BY_CLASS: ReadonlyMap<ConstructClass, readonly string[]> =
     [UrlMonitor, SHOULD_FAIL_MONITOR_WRITTEN], [TcpMonitor, SHOULD_FAIL_MONITOR_WRITTEN],
     [DnsMonitor, INTENT_MONITOR_WRITTEN], [GrpcMonitor, INTENT_MONITOR_WRITTEN],
     [SslMonitor, MONITOR_WRITTEN], [TracerouteMonitor, MONITOR_WRITTEN],
-    [IcmpMonitor, ICMP_WRITTEN],
+    [IcmpMonitor, ICMP_WRITTEN], [McpCheck, MCP_WRITTEN],
     [HeartbeatMonitor, HEARTBEAT_WRITTEN], [CheckGroupV1, GROUP_WRITTEN], [CheckGroupV2, GROUP_WRITTEN],
     [EmailAlertChannel, EMAIL_WRITTEN], [SlackAlertChannel, SLACK_WRITTEN], [SlackAppAlertChannel, SLACK_APP_WRITTEN],
     [WebhookAlertChannel, WEBHOOK_WRITTEN], [OpsgenieAlertChannel, OPSGENIE_WRITTEN],
