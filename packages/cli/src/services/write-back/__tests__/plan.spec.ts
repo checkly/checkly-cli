@@ -47,6 +47,7 @@ import { PhoneCallAlertChannel } from '../../../constructs/phone-call-alert-chan
 import { PrivateLocation, PrivateLocationRef } from '../../../constructs/private-location.js'
 import { PrivateLocationCheckAssignment } from '../../../constructs/private-location-check-assignment.js'
 import { PrivateLocationGroupAssignment } from '../../../constructs/private-location-group-assignment.js'
+import { RootlyAlertChannel } from '../../../constructs/rootly-alert-channel.js'
 import { SlackAlertChannel } from '../../../constructs/slack-alert-channel.js'
 import { SlackAppAlertChannel } from '../../../constructs/slack-app-alert-channel.js'
 import { SmsAlertChannel } from '../../../constructs/sms-alert-channel.js'
@@ -1422,7 +1423,7 @@ new TcpMonitor('tcp', { name: 'Tcp', request: { hostname: 'example.com', port: 4
     await declare('channels.ts', `import {
   EmailAlertChannel, SlackAlertChannel, SlackAppAlertChannel, WebhookAlertChannel, OpsgenieAlertChannel,
   PagerdutyAlertChannel, SmsAlertChannel, PhoneCallAlertChannel, MSTeamsAlertChannel, TelegramAlertChannel,
-  IncidentioAlertChannel,
+  IncidentioAlertChannel, RootlyAlertChannel,
 } from 'checkly/constructs'
 
 new EmailAlertChannel('email', { address: 'a@b.c' })
@@ -1437,6 +1438,7 @@ new PhoneCallAlertChannel('call', { phoneNumber: '+1' })
 new MSTeamsAlertChannel('teams', { name: 'Teams', url: 'https://example.com/teams' })
 new TelegramAlertChannel('telegram', { name: 'Tg', chatId: '1', apiKey: 'k' })
 new IncidentioAlertChannel('incidentio', { name: 'Inc', url: 'https://example.com/inc', apiKey: 'k' })
+new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootly', secret: 's' })
 `, () => {
       new EmailAlertChannel('email', { address: 'a@b.c' })
       new SlackAlertChannel('slack', { url: 'https://hooks.slack.com/x', channel: '#ops' })
@@ -1450,6 +1452,7 @@ new IncidentioAlertChannel('incidentio', { name: 'Inc', url: 'https://example.co
       new MSTeamsAlertChannel('teams', { name: 'Teams', url: 'https://example.com/teams' })
       new TelegramAlertChannel('telegram', { name: 'Tg', chatId: '1', apiKey: 'k' })
       new IncidentioAlertChannel('incidentio', { name: 'Inc', url: 'https://example.com/inc', apiKey: 'k' })
+      new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootly', secret: 's' })
     })
     const channel = (logicalId: string, config: Record<string, unknown>, changes: DiffChange[], top = {}) =>
       entry('alert-channel', logicalId, { config, ...top }, changes, ALERT_CHANNEL_REDACTIONS)
@@ -1492,6 +1495,9 @@ new IncidentioAlertChannel('incidentio', { name: 'Inc', url: 'https://example.co
         channel('incidentio', { url: '', template: '{"y":2}', headers: [{ key: 'authorization', value: '', locked: false }] }, [
           remote('/config/template', '{}', '{"y":2}'), remote('/config/headers', [], [{ key: 'authorization', value: '' }]),
         ]),
+        channel('rootly', { url: '', template: '{"z":3}', headers: [{ key: 'secret', value: '', locked: false }] }, [
+          remote('/config/template', '{}', '{"z":3}'), remote('/config/headers', [], [{ key: 'secret', value: '' }]),
+        ]),
       ],
       project,
       cwd: dir,
@@ -1507,6 +1513,7 @@ new IncidentioAlertChannel('incidentio', { name: 'Inc', url: 'https://example.co
       'alert-channel teams /config/webhookType: fixed by the construct; it cannot be changed in the code',
       'alert-channel telegram /config/template: built from chatId, messageThreadId and payload; edit them by hand',
       'alert-channel incidentio /config/headers: built from apiKey; edit it by hand',
+      'alert-channel rootly /config/headers: built from secret; edit it by hand',
     ])
     expect(plan.applied.map(line => [line.logicalId, line.property, line.previous, line.rendered])).toEqual([
       ['email', 'address', '\'a@b.c\'', '\'x@b.c\''],
@@ -1523,6 +1530,7 @@ new IncidentioAlertChannel('incidentio', { name: 'Inc', url: 'https://example.co
       ['teams', 'payload', undefined, '\'{"x":1}\''],
       ['telegram', 'name', '\'Tg\'', '\'Telegram\''],
       ['incidentio', 'payload', undefined, '\'{"y":2}\''],
+      ['rootly', 'payload', undefined, '\'{"z":3}\''],
     ])
     const text = plan.files[0].text
     expect(text).toContain('new SmsAlertChannel(\'sms\', { phoneNumber: \'+2\', name: \'Sms\' })')

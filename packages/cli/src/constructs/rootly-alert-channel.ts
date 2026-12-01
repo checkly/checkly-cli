@@ -87,8 +87,9 @@ export class RootlyAlertChannel extends WebhookAlertChannel {
         template: this.template,
         method: this.method,
         headers: this.headers,
-        queryParameters: this.queryParameters,
-        webhookSecret: this.webhookSecret,
+        // Sent explicitly so that a deploy describes the whole channel.
+        queryParameters: this.queryParameters ?? [],
+        webhookSecret: this.webhookSecret ?? null,
       },
     }
   }

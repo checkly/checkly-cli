@@ -18,16 +18,18 @@ describe('RootlyAlertChannel', () => {
     const channel = new RootlyAlertChannel('rootly-1', { name: 'Rootly', url, secret: 'rootly-secret' })
 
     expect(channel.describe()).toBe('RootlyAlertChannel:rootly-1')
-    expect(channel.synthesize()).toMatchObject({
-      type: 'WEBHOOK',
-      config: {
-        name: 'Rootly',
-        webhookType: 'WEBHOOK_ROOTLY',
-        url,
-        method: 'POST',
-        headers: [{ key: 'secret', value: 'rootly-secret', locked: false }],
-        template: RootlyAlertChannel.DEFAULT_PAYLOAD,
-      },
+    const synthesized = channel.synthesize()
+    expect(synthesized.type).toBe('WEBHOOK')
+    // toStrictEqual: a key left out or sent as undefined must fail.
+    expect(synthesized.config).toStrictEqual({
+      name: 'Rootly',
+      webhookType: 'WEBHOOK_ROOTLY',
+      url,
+      method: 'POST',
+      headers: [{ key: 'secret', value: 'rootly-secret', locked: false }],
+      template: RootlyAlertChannel.DEFAULT_PAYLOAD,
+      queryParameters: [],
+      webhookSecret: null,
     })
   })
 
