@@ -24,7 +24,9 @@ const cronProps: MaintenanceWindowProps = {
 const FIVE_FIELDS = 'A cron expression has five fields: minute, hour, day of month, month and day of week.'
 const SINGLE_MINUTE = 'A cron schedule starts at most once a day, so its minute must be a single number from 0 to 59.'
 const SINGLE_HOUR = 'A cron schedule starts at most once a day, so its hour must be a single number from 0 to 23.'
-const EITHER_CRON_OR_INTERVAL = 'Send either repeatCron or repeatInterval, not both.'
+const CRON_CONFLICTS_WITH = (property: string) =>
+  `Property "repeatCron" cannot be set when "${property}" is set.`
+  + '\n\nHint: A maintenance window repeats on a cron expression or on an interval, not both.'
 
 // 100 characters, and 101 with one more digit in the day of month list.
 const longestCron = `0 22 ${'1,'.repeat(45)}1 * *`
@@ -143,16 +145,14 @@ describe('MaintenanceWindow', () => {
       ])
     })
 
-    it.each<Partial<MaintenanceWindowProps>>([
-      { repeatInterval: 1, repeatUnit: 'WEEK' },
-      { repeatInterval: 1 },
-      { repeatUnit: 'WEEK' },
-    ])('rejects a cron expression together with %o', async repeat => {
+    it.each<[Partial<MaintenanceWindowProps>, string[]]>([
+      [{ repeatInterval: 1, repeatUnit: 'WEEK' }, ['repeatInterval', 'repeatUnit']],
+      [{ repeatInterval: 1 }, ['repeatInterval']],
+      [{ repeatUnit: 'WEEK' }, ['repeatUnit']],
+    ])('rejects a cron expression together with %o', async (repeat, conflicting) => {
       const diagnostics = await validate({ ...cronProps, ...repeat })
       expect(diagnostics.isFatal()).toBe(true)
-      expect(errorMessages(diagnostics)).toEqual([
-        `The value provided for property "repeatCron" is not valid.\n\nReason: ${EITHER_CRON_OR_INTERVAL}`,
-      ])
+      expect(errorMessages(diagnostics)).toEqual(conflicting.map(CRON_CONFLICTS_WITH))
     })
 
     it('warns when the window neither pauses checks nor silences alerts', async () => {

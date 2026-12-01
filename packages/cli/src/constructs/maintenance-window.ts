@@ -1,5 +1,5 @@
 import { Construct } from './construct.js'
-import { InvalidPropertyValueDiagnostic } from './construct-diagnostics.js'
+import { ConflictingPropertyDiagnostic, InvalidPropertyValueDiagnostic } from './construct-diagnostics.js'
 import { Diagnostics, WarningDiagnostic } from './diagnostics.js'
 import { Session } from './session.js'
 import { isValidTimeZone, TimeZone } from './time-zone.js'
@@ -178,11 +178,14 @@ export class MaintenanceWindow extends Construct {
         diagnostics.add(new InvalidPropertyValueDiagnostic('repeatCron', new Error(textError)))
       }
 
-      if (this.repeatInterval !== undefined || this.repeatUnit !== undefined) {
-        diagnostics.add(new InvalidPropertyValueDiagnostic(
-          'repeatCron',
-          new Error('Send either repeatCron or repeatInterval, not both.'),
-        ))
+      for (const property of ['repeatInterval', 'repeatUnit'] as const) {
+        if (this[property] !== undefined) {
+          diagnostics.add(new ConflictingPropertyDiagnostic(
+            'repeatCron',
+            property,
+            new Error('A maintenance window repeats on a cron expression or on an interval, not both.'),
+          ))
+        }
       }
     }
 
