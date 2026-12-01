@@ -120,6 +120,24 @@ describe('mcp login', () => {
     expect(ctx.logged.join('\n')).toContain('oauth: { connection: \'mcp.example.com\' }')
   })
 
+  it('is already listening when the browser comes back before open() returns', async () => {
+    process.env.CHECKLY_CLI_MODE = 'interactive'
+    startSession()
+    // A consent that redirects at once: the callback reaches the loopback while open() is still running.
+    vi.mocked(open).mockImplementation(async url => {
+      browse(url)
+      await new Promise(resolve => setTimeout(resolve, 200))
+      return undefined as any
+    })
+    const ctx = context({ timeout: 2 })
+
+    await McpLogin.prototype.run.call(ctx as any)
+
+    expect(process.exitCode).toBeUndefined()
+    expect(api.mcpConnections.completeLoginSession).toHaveBeenCalledOnce()
+    expect(await pages[0]).toContain('MCP server connected')
+  })
+
   it('prints the URL instead of opening a browser without a terminal', async () => {
     startSession()
     const ctx = context({ output: 'json' })

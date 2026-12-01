@@ -88,6 +88,13 @@ export default class McpLogin extends AuthCommand {
         ...(existing ? { connectionId: existing.id } : {}),
       })
 
+      // Listen before the URL is shown or opened: a consent that redirects at once may come back before open() returns.
+      const untilSessionExpires = new Date(session.expiresAt).getTime() - Date.now()
+      const timeoutMs = Math.max(1000, Math.min(flags.timeout * 1000, untilSessionExpires))
+      const approval = loopback.waitForAuthorization(session.state, { timeoutMs, signal: cancel.signal })
+      // Rejections are handled where it is awaited; this only keeps one before that from going unhandled.
+      approval.catch(() => undefined)
+
       const browser = !flags['no-browser'] && !isEnvFlagSet(process.env.CHECKLY_NO_BROWSER) && isPersonAtTerminal()
       this.logToStderr(`${existing ? 'Reconnecting' : 'Connecting'} ${chalk.bold(name)} to ${serverUrl}.`)
       this.logToStderr('Approve the access in a browser on this machine (the approval comes back to a local port):')
@@ -96,11 +103,9 @@ export default class McpLogin extends AuthCommand {
         await open(session.authorizeUrl).catch(() => undefined)
       }
 
-      const untilSessionExpires = new Date(session.expiresAt).getTime() - Date.now()
-      const timeoutMs = Math.max(1000, Math.min(flags.timeout * 1000, untilSessionExpires))
       this.style.actionStart('Waiting for the approval in the browser')
       waiting = true
-      const authorization = await loopback.waitForAuthorization(session.state, { timeoutMs, signal: cancel.signal })
+      const authorization = await approval
 
       let connection: McpConnection
       try {
