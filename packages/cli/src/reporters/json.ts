@@ -15,6 +15,9 @@ const outputFile = './checkly-json-report.json'
 // when no diagnostic artifact is present.
 export function buildPerTypeDiagnostics (result: any): Record<string, unknown> | undefined {
   const data = result?.checkRunData
+  if (result?.checkType === 'MCP') {
+    return data ? { mcpCheckResult: mcpDiagnostics(data) } : undefined
+  }
   const response = data?.response
   const requestError = data?.requestError ?? null
   if (!response && !requestError) {
@@ -60,6 +63,33 @@ export function buildPerTypeDiagnostics (result: any): Record<string, unknown> |
       }
     default:
       return undefined
+  }
+}
+
+/**
+ * What failed in an MCP check run: the failing step with its reason code,
+ * JSON-RPC error and assertions, the negotiated version and any catalogue
+ * change. Response bodies stay in the artifact.
+ */
+function mcpDiagnostics (data: any) {
+  const failing = (data.steps ?? []).find((step: any) => step.status === 'FAILED')
+  return {
+    requestError: data.requestError ?? null,
+    protocolVersion: data.negotiation?.negotiatedVersion ?? null,
+    negotiationPath: data.negotiation?.path ?? null,
+    failingStep: failing
+      ? {
+          key: failing.key,
+          operation: failing.operation,
+          toolName: failing.toolName || null,
+          reasonCode: failing.reasonCode || null,
+          httpStatus: failing.response?.httpStatus ?? null,
+          jsonRpcError: failing.response?.jsonRpcError ?? null,
+          assertions: failing.assertions ?? [],
+        }
+      : null,
+    catalogueDiff: data.catalogue?.diff ?? null,
+    conformanceVerdict: data.conformance?.verdict ?? null,
   }
 }
 

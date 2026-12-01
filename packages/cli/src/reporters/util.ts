@@ -312,6 +312,57 @@ export function formatCheckResult (checkResult: any) {
       }
     }
   }
+  if (checkResult.checkType === 'MCP') {
+    const data = checkResult.checkRunData
+    if (data?.requestError) {
+      result.push([
+        formatSectionTitle('Request Error'),
+        printable(data.requestError),
+      ])
+    }
+    if (data?.negotiation) {
+      result.push([
+        formatSectionTitle('MCP Server'),
+        formatMcpNegotiation(data.negotiation, data.session),
+      ])
+    }
+    if (data?.steps?.length) {
+      result.push([
+        formatSectionTitle('MCP Steps'),
+        formatMcpSteps(data.steps),
+      ])
+      const failing = data.steps.find((step: any) => step.status === 'FAILED')
+      if (failing?.assertions?.length) {
+        result.push([
+          formatSectionTitle(`Assertions of step ${printable(failing.key)}`),
+          formatAssertions(failing.assertions),
+        ])
+      }
+    }
+    const diff = data?.catalogue?.diff
+    if (diff && (diff.added?.length || diff.removed?.length || diff.changed?.length)) {
+      result.push([
+        formatSectionTitle('Tool Catalogue Changes'),
+        formatMcpCatalogueDiff(diff),
+      ])
+    }
+    const failedConformance = (data?.conformance?.checks ?? [])
+      .filter((check: any) => check.status === 'FAIL' || check.status === 'WARN')
+    if (failedConformance.length) {
+      result.push([
+        formatSectionTitle(`Conformance: ${data.conformance.verdict}`),
+        failedConformance
+          .map((check: any) => `${check.status} ${check.level} ${check.id}: ${printable(check.message ?? '')}`)
+          .join('\n'),
+      ])
+    }
+    if (data?.assertions?.length) {
+      result.push([
+        formatSectionTitle('Assertions'),
+        formatAssertions(data.assertions),
+      ])
+    }
+  }
   if (checkResult.logs?.length) {
     result.push([
       formatSectionTitle('Logs'),
@@ -648,6 +699,60 @@ function formatGrpcResponse (response: any) {
 type SslResponseTimeLimits = {
   degradedResponseTime?: number
   maxResponseTime?: number
+}
+
+/**
+ * Text an MCP server sent (tool names, error messages) for the terminal:
+ * control characters, escape sequences included, removed.
+ */
+function printable (value: unknown): string {
+  // eslint-disable-next-line no-control-regex
+  return String(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')
+}
+
+function formatMcpNegotiation (negotiation: any, session: any) {
+  const serverInfo = negotiation.serverInfo ?? {}
+  const server = [serverInfo.name, serverInfo.version].filter(Boolean).map(printable).join(' ')
+  return [
+    server ? `Server: ${server}` : undefined,
+    negotiation.negotiatedVersion ? `Protocol Version: ${printable(negotiation.negotiatedVersion)}` : undefined,
+    negotiation.path ? `Negotiation: ${negotiation.path}` : undefined,
+    session?.mode ? `Session: ${session.mode}` : undefined,
+  ].filter(Boolean).join('\n')
+}
+
+function formatMcpSteps (steps: any[]) {
+  return steps.map(step => {
+    const symbol = step.status === 'PASSED'
+      ? logSymbols.success
+      : step.status === 'FAILED' ? logSymbols.error : chalk.dim('-')
+    const line = [
+      symbol,
+      printable(step.key),
+      chalk.dim(step.operation),
+      step.toolName ? printable(step.toolName) : undefined,
+      step.reasonCode ? chalk.red(step.reasonCode) : undefined,
+      typeof step.durationMs === 'number' ? chalk.dim(formatDuration(step.durationMs)) : undefined,
+    ].filter(Boolean).join(' ')
+    const rpcError = step.response?.jsonRpcError
+    const details = [
+      rpcError ? `JSON-RPC error ${rpcError.code}: ${printable(rpcError.message ?? '')}` : undefined,
+      step.status === 'FAILED' && step.response?.httpStatus ? `HTTP ${step.response.httpStatus}` : undefined,
+    ].filter(Boolean)
+    return [line, ...details.map(detail => indentString(detail as string, 4))].join('\n')
+  }).join('\n')
+}
+
+function formatMcpCatalogueDiff (diff: any) {
+  const names = (list: unknown[] | undefined) => (list ?? []).map(printable).join(', ')
+  return [
+    diff.added?.length ? `Added: ${names(diff.added)}` : undefined,
+    diff.removed?.length ? chalk.red(`Removed: ${names(diff.removed)}`) : undefined,
+    ...(diff.changed ?? []).map((change: any) => {
+      const label = change.breaking ? chalk.red(change.potentiallyBreaking ? ' (potentially breaking)' : ' (breaking)') : ''
+      return `Changed: ${printable(change.name)} [${(change.fields ?? []).join(', ')}]${label}`
+    }),
+  ].filter(Boolean).join('\n')
 }
 
 function formatSslResponse (response: any, limits?: SslResponseTimeLimits) {

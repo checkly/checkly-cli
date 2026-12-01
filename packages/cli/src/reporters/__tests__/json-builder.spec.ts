@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { JsonBuilder, buildPerTypeDiagnostics } from '../json.js'
 import { generateMapAndTestResultIds } from './helpers.js'
 import { checkFilesMap } from '../abstract-list.js'
+import { mcpCheckResult } from './fixtures/mcp-check-result.js'
 import { SequenceId } from '../../services/abstract-check-runner.js'
 import {
   tracerouteCheckResult,
@@ -193,6 +194,29 @@ describe('buildPerTypeDiagnostics()', () => {
         truncationReason: null,
         requestError: 'dns failure',
         response: null,
+      },
+    })
+  })
+})
+
+describe('buildPerTypeDiagnostics() for MCP checks', () => {
+  test('names the failing step, its reason code and the catalogue change', () => {
+    expect(buildPerTypeDiagnostics(mcpCheckResult)).toEqual({
+      mcpCheckResult: {
+        requestError: null,
+        protocolVersion: '2025-11-25',
+        negotiationPath: 'DISCOVER_THEN_INITIALIZE',
+        failingStep: {
+          key: 'search',
+          operation: 'CALL_TOOL',
+          toolName: 'search\u001b[2J',
+          reasonCode: 'MCP_ASSERTION_FAILED',
+          httpStatus: 200,
+          jsonRpcError: null,
+          assertions: mcpCheckResult.checkRunData.steps[1].assertions,
+        },
+        catalogueDiff: mcpCheckResult.checkRunData.catalogue.diff,
+        conformanceVerdict: null,
       },
     })
   })

@@ -5,6 +5,7 @@ import { formatCheckTitle, formatCheckResult, CheckStatus, resultToCheckStatus }
 import { simpleCheckFixture } from './fixtures/simple-check.js'
 import { apiCheckResult } from './fixtures/api-check-result.js'
 import { browserCheckResult } from './fixtures/browser-check-result.js'
+import { mcpCheckResult } from './fixtures/mcp-check-result.js'
 import {
   tracerouteCheckResult,
   grpcCheckResult,
@@ -258,5 +259,21 @@ describe('formatCheckTitle() with CANCELLED status', () => {
   it('should use the ⊘ symbol for a cancelled check title', () => {
     const result = stripAnsi(formatCheckTitle(CheckStatus.CANCELLED, simpleCheckFixture))
     expect(result).toContain('⊘')
+  })
+})
+
+describe('formatCheckResult() for MCP checks', () => {
+  it('shows the server, every step, the failing step\'s assertions and the catalogue change', () => {
+    const output = stripAnsi(formatCheckResult(mcpCheckResult))
+    expect(output).toContain('Server: docs-mcp 1.4.0')
+    expect(output).toContain('Protocol Version: 2025-11-25')
+    expect(output).toContain('catalogue LIST_TOOLS 120ms')
+    expect(output).toContain('search CALL_TOOL search[2J MCP_ASSERTION_FAILED 182ms')
+    expect(output).toContain('fetch CALL_TOOL fetch')
+    expect(output).toContain('Assertions of step search')
+    expect(output).toContain('Removed: search')
+    expect(output).toContain('Changed: fetch [inputSchema] (breaking)')
+    // Server text cannot drive the terminal.
+    expect(formatCheckResult(mcpCheckResult)).not.toContain('\u001b[2J')
   })
 })
