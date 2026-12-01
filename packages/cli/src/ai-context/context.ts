@@ -44,6 +44,10 @@ export const REFERENCES = [
     description: 'Traceroute Monitor construct (`TracerouteMonitor`) with hop count and packet loss assertions',
   },
   {
+    id: 'configure-mcp-checks',
+    description: 'MCP Check construct (`McpCheck`) with tool-list and tool-call steps, and `checkly mcp login` for OAuth',
+  },
+  {
     id: 'configure-heartbeat-monitors',
     description: 'Heartbeat Monitor construct (`HeartbeatMonitor`)',
   },
@@ -295,6 +299,52 @@ new SslMonitor('example-com-ssl', {
 })
 `,
     reference: 'https://www.checklyhq.com/docs/constructs/ssl-monitor/',
+  },
+  MCP_CHECK: {
+    templateString: '<!-- EXAMPLE: MCP_CHECK -->',
+    exampleConfig: `import { McpCheck, McpAssertionBuilder } from 'checkly/constructs'
+
+new McpCheck('docs-mcp-search', {
+  name: 'Docs MCP: search',
+  activated: true,
+  locations: ['us-east-1', 'eu-west-1'],
+  degradedResponseTime: 5000,
+  maxResponseTime: 20000,
+  request: {
+    url: 'https://mcp.example.com/mcp',
+    headers: [{ key: 'Authorization', value: 'Bearer {{MCP_TOKEN}}' }],
+    assertions: [
+      McpAssertionBuilder.responseTime().lessThan(3000),
+    ],
+    mcpConfig: {
+      drift: { mode: 'WARN' },
+      steps: [
+        {
+          key: 'catalogue',
+          operation: 'LIST_TOOLS',
+          assertions: [McpAssertionBuilder.toolList('$.names').contains('search')],
+        },
+        {
+          key: 'search',
+          operation: 'CALL_TOOL',
+          toolName: 'search',
+          arguments: { query: 'checkly' },
+          assertions: [McpAssertionBuilder.resultText().contains('results')],
+          extract: [{ variable: 'FIRST_ID', source: 'MCP_STRUCTURED_CONTENT', property: '$.items[0].id' }],
+        },
+        {
+          key: 'fetch',
+          operation: 'CALL_TOOL',
+          toolName: 'fetch',
+          arguments: { id: '{{FIRST_ID}}' },
+          assertions: [McpAssertionBuilder.structuredContent('$.id').notEmpty()],
+        },
+      ],
+    },
+  },
+})
+`,
+    reference: 'https://www.checklyhq.com/docs/constructs/mcp-check/',
   },
   TRACEROUTE_MONITOR: {
     templateString: '<!-- EXAMPLE: TRACEROUTE_MONITOR -->',
