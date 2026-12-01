@@ -1,4 +1,5 @@
 import * as http from 'node:http'
+import * as net from 'node:net'
 import type { AddressInfo } from 'node:net'
 
 import { afterEach, describe, expect, it } from 'vitest'
@@ -63,6 +64,33 @@ describe('McpLoopback', () => {
     expect(page.status).toBe(200)
     expect(page.body).toContain('MCP server connected')
     expect(page.body).toContain('&#60;b&#62;x&#60;/b&#62;')
+  })
+
+  it('answers a request target that is not a URL with 400 and keeps waiting', async () => {
+    const [port] = await freePorts(1)
+    const loopback = await McpLoopback.listen([port])
+    open.push(loopback)
+    const waiting = loopback.waitForAuthorization('s', { timeoutMs: 5000 })
+
+    // fetch() normalizes the target, so the raw request goes over a socket.
+    const reply = await new Promise<string>((resolve, reject) => {
+      const socket = net.connect(port, '127.0.0.1', () => {
+        socket.write('GET //%5B HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
+      })
+      let data = ''
+      socket.on('data', chunk => {
+        data += chunk
+      })
+      socket.on('end', () => resolve(data))
+      socket.on('error', reject)
+    })
+    expect(reply).toMatch(/^HTTP\/1\.1 400/)
+
+    const browser = get(port, '/callback?code=c&state=s')
+    const authorization = await waiting
+    expect(authorization.code).toBe('c')
+    authorization.finish({ ok: true, message: 'done' })
+    expect((await browser).status).toBe(200)
   })
 
   it('rejects when the authorization is denied', async () => {

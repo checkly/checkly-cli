@@ -108,7 +108,14 @@ export class McpLoopback {
       signal?.addEventListener('abort', onAbort)
 
       const onRequest = (req: http.IncomingMessage, res: http.ServerResponse) => {
-        const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+        // Anyone on this machine can send a request; a target that is not a URL must not end the login.
+        let url: URL
+        try {
+          url = new URL(req.url ?? '/', 'http://127.0.0.1')
+        } catch {
+          res.writeHead(400).end()
+          return
+        }
         if (req.method !== 'GET' || url.pathname !== CALLBACK_PATH) {
           res.writeHead(404).end()
           return
