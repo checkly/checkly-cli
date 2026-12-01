@@ -225,12 +225,7 @@ export abstract class AlertChannel extends Construct {
       sendDegraded: this.sendDegraded ?? false,
       sslExpiry: this.sslExpiry ?? false,
       sslExpiryThreshold: this.sslExpiryThreshold ?? 30,
-      // Sent only when the code sets it, for now: an API that does not know
-      // the flag yet refuses the whole deploy. Once every API takes it, it is
-      // sent with its default (true) like the flags above.
-      ...(this.sendMcpCatalogueChanged !== undefined
-        ? { sendMcpCatalogueChanged: this.sendMcpCatalogueChanged }
-        : {}),
+      sendMcpCatalogueChanged: this.sendMcpCatalogueChanged ?? true,
     }
   }
 }

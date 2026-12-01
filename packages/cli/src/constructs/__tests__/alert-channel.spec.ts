@@ -85,6 +85,7 @@ describe('AlertChannel', () => {
         sendDegraded: false,
         sslExpiry: false,
         sslExpiryThreshold: 30,
+        sendMcpCatalogueChanged: true,
       })
     })
 
@@ -106,13 +107,14 @@ describe('AlertChannel', () => {
       })
     })
 
-    it('sends sendMcpCatalogueChanged only when the construct sets it', () => {
+    it('sends sendMcpCatalogueChanged, restoring the default when the code leaves it out', () => {
       Session.project = new Project('project-id', { name: 'Test Project' })
-      const unset = new EmailAlertChannel('unset', { address: 'ops@example.com' })
-      expect(unset.synthesize()).not.toHaveProperty('sendMcpCatalogueChanged')
-
-      const off = new EmailAlertChannel('off', { address: 'ops@example.com', sendMcpCatalogueChanged: false })
+      const off = new EmailAlertChannel('email', { address: 'ops@example.com', sendMcpCatalogueChanged: false })
       expect(off.synthesize()).toMatchObject({ sendMcpCatalogueChanged: false })
+
+      // The same channel with the flag removed from the code: the deploy sets the stored false back to true.
+      const removed = new EmailAlertChannel('email-2', { address: 'ops@example.com' })
+      expect(removed.synthesize()).toHaveProperty('sendMcpCatalogueChanged', true)
     })
   })
 })
