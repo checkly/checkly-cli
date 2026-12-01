@@ -69,6 +69,14 @@ describe('IncidentioAlertChannelCodegen', () => {
     expect(source).toContain('apiKey: \'real-key\'')
   })
 
+  it('writes sendMcpCatalogueChanged only when it is off', async () => {
+    expect(await render(new Context(), resource())).not.toContain('sendMcpCatalogueChanged')
+    expect(await render(new Context(), { ...resource(), sendMcpCatalogueChanged: true }))
+      .not.toContain('sendMcpCatalogueChanged')
+    expect(await render(new Context(), { ...resource(), sendMcpCatalogueChanged: false }))
+      .toContain('sendMcpCatalogueChanged: false')
+  })
+
   it('refuses a webhook secret on import', () => {
     const codegen = new IncidentioAlertChannelCodegen(new Program({
       rootDirectory,

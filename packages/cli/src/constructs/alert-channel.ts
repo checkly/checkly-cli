@@ -68,6 +68,15 @@ export interface AlertChannelProps {
    * ```
    */
   sslExpiryThreshold?: number
+
+  /**
+   * Determines if an alert should be sent when the tool catalogue of an MCP
+   * server that an MCP check monitors changes (tools added, removed or
+   * changed). Only MCP checks send this alert.
+   *
+   * @defaultValue true
+   */
+  sendMcpCatalogueChanged?: boolean
 }
 
 /**
@@ -140,6 +149,7 @@ export abstract class AlertChannel extends Construct {
   sendDegraded?: boolean
   sslExpiry?: boolean
   sslExpiryThreshold?: number
+  sendMcpCatalogueChanged?: boolean
 
   static readonly __checklyType = 'alert-channel'
 
@@ -156,6 +166,7 @@ export abstract class AlertChannel extends Construct {
     this.sendDegraded = props.sendDegraded
     this.sslExpiry = props.sslExpiry
     this.sslExpiryThreshold = props.sslExpiryThreshold
+    this.sendMcpCatalogueChanged = props.sendMcpCatalogueChanged
   }
 
   /**
@@ -214,6 +225,12 @@ export abstract class AlertChannel extends Construct {
       sendDegraded: this.sendDegraded ?? false,
       sslExpiry: this.sslExpiry ?? false,
       sslExpiryThreshold: this.sslExpiryThreshold ?? 30,
+      // Sent only when the code sets it, for now: an API that does not know
+      // the flag yet refuses the whole deploy. Once every API takes it, it is
+      // sent with its default (true) like the flags above.
+      ...(this.sendMcpCatalogueChanged !== undefined
+        ? { sendMcpCatalogueChanged: this.sendMcpCatalogueChanged }
+        : {}),
     }
   }
 }

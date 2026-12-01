@@ -28,6 +28,8 @@ export interface AlertChannelResource {
   sendDegraded: boolean
   sslExpiry: boolean
   sslExpiryThreshold: number
+  /** Absent from an API that predates MCP checks. */
+  sendMcpCatalogueChanged?: boolean
 }
 
 /**
@@ -64,6 +66,12 @@ export function buildAlertChannelProps (
   if (resource.sslExpiryThreshold !== undefined
     && (resource.sslExpiryThreshold !== 30 || context.spelledOut('sslExpiryThreshold'))) {
     builder.number('sslExpiryThreshold', resource.sslExpiryThreshold)
+  }
+
+  // The default value for sendMcpCatalogueChanged is true, only include if false.
+  if (resource.sendMcpCatalogueChanged !== undefined
+    && (!resource.sendMcpCatalogueChanged || context.spelledOut('sendMcpCatalogueChanged'))) {
+    builder.boolean('sendMcpCatalogueChanged', resource.sendMcpCatalogueChanged)
   }
 }
 

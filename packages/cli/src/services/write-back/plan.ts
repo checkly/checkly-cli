@@ -426,7 +426,7 @@ const MCP_REQUEST_RULES: Rule[] = [
 // arrives flagged as a secret and never reaches a rule.
 const config = (keys: readonly string[]): Rule[] => keys.map(key => ({ pointer: ['config', key], target: [key] }))
 const ALERT_CHANNEL_KEYS = [
-  'sendRecovery', 'sendFailure', 'sendDegraded', 'sslExpiry', 'sslExpiryThreshold',
+  'sendRecovery', 'sendFailure', 'sendDegraded', 'sslExpiry', 'sslExpiryThreshold', 'sendMcpCatalogueChanged',
 ] as const satisfies readonly (keyof AlertChannelProps)[]
 const ALERT_CHANNEL_RULES: Rule[] = [
   ...ALERT_CHANNEL_KEYS.map(key => identity(key)),

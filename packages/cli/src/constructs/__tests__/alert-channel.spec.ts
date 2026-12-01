@@ -105,5 +105,14 @@ describe('AlertChannel', () => {
         sslExpiryThreshold: 7,
       })
     })
+
+    it('sends sendMcpCatalogueChanged only when the construct sets it', () => {
+      Session.project = new Project('project-id', { name: 'Test Project' })
+      const unset = new EmailAlertChannel('unset', { address: 'ops@example.com' })
+      expect(unset.synthesize()).not.toHaveProperty('sendMcpCatalogueChanged')
+
+      const off = new EmailAlertChannel('off', { address: 'ops@example.com', sendMcpCatalogueChanged: false })
+      expect(off.synthesize()).toMatchObject({ sendMcpCatalogueChanged: false })
+    })
   })
 })
