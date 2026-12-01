@@ -433,11 +433,8 @@ describe('McpCheck', () => {
     // The file is the backend's export snapshot verbatim (apps/backend/api/src/modules/exports/__tests__/
     // __snapshots__/exports-mcp.spec.ts.snap): a redacted locked header, an OAuth connection by name, a hostile tool
     // name and a `__proto__` argument key.
-    async function exported (options: { withoutShouldFail?: boolean } = {}) {
-      let source = await readFile(path.join(fixtureDir, 'backend-export.check.ts'), 'utf8')
-      if (options.withoutShouldFail) {
-        source = source.replace(/^ {2}shouldFail: false,\n/m, '')
-      }
+    async function exported () {
+      const source = await readFile(path.join(fixtureDir, 'backend-export.check.ts'), 'utf8')
       Session.basePath = fixtureDir
       Session.checkFileAbsolutePath = path.join(fixtureDir, 'backend-export.check.ts')
       try {
@@ -449,8 +446,8 @@ describe('McpCheck', () => {
       }
     }
 
-    it('is accepted once the template stops writing shouldFail', async () => {
-      const check = await exported({ withoutShouldFail: true })
+    it('is accepted as exported and synthesizes the stored check', async () => {
+      const check = await exported()
       expect(messages(await diagnosticsOf(check))).toEqual([])
 
       const bundle = await check.bundle(await Bundler.create({ cacheHash: 'foo' }))
@@ -465,13 +462,6 @@ describe('McpCheck', () => {
       expect(search.toolName).toBe('it\'s `a` \\ tool\n\'); process.exit(1); (\'')
       expect(Object.hasOwn(search.arguments, '__proto__')).toBe(true)
       expect(search.arguments).toMatchObject({ query: 'checkly', limit: 3, nested: { 'odd key': [true, null] } })
-    })
-
-    it('reports the shouldFail the template writes today', async () => {
-      const check = await exported()
-      expect(messages(await diagnosticsOf(check))).toEqual([
-        expect.stringContaining('Property "shouldFail" is not supported.'),
-      ])
     })
   })
 

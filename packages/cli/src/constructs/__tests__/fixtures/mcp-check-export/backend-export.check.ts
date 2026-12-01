@@ -11,7 +11,6 @@ new McpCheck('docs-mcp-search-prod', {
   description: 'Watches the docs MCP server',
   activated: true,
   muted: false,
-  shouldFail: false,
   runParallel: true,
   locations: ['eu-central-1', 'us-east-1'],
   tags: ['mcp'],
@@ -38,15 +37,15 @@ new McpCheck('docs-mcp-search-prod', {
     assertions: [
       {
         source: 'MCP_PROTOCOL_VERSION',
-        property: '',
         comparison: 'EQUALS',
+        property: '',
         target: '2025-11-25',
         regex: null,
       },
       {
         source: 'RESPONSE_TIME',
-        property: '',
         comparison: 'LESS_THAN',
+        property: '',
         target: '3000',
         regex: null,
       },
@@ -72,8 +71,8 @@ new McpCheck('docs-mcp-search-prod', {
           assertions: [
             {
               source: 'MCP_TOOL_LIST',
-              property: '$.names',
               comparison: 'CONTAINS',
+              property: '$.names',
               target: 'search',
               regex: null,
             },
@@ -100,8 +99,8 @@ new McpCheck('docs-mcp-search-prod', {
           assertions: [
             {
               source: 'MCP_RESULT_TEXT',
-              property: '',
               comparison: 'CONTAINS',
+              property: '',
               target: 'results',
               regex: null,
             },

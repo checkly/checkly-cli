@@ -1,7 +1,7 @@
 import { Frequency, McpAssertionBuilder, McpCheckProps } from '../src/constructs/index.js'
 
 // What the backend's export to code writes for an MCP check (apps/backend/api/assets/export-to-code-templates/cli/
-// mcp-check.ejs), without the shouldFail line: plain objects for assertions and steps, a locked header as
+// mcp-check.ejs): plain objects for assertions and steps, a locked header as
 // `value: null, redacted: true`, and the OAuth connection by name.
 export const exported: McpCheckProps = {
   name: 'Docs MCP: search \'prod\'',
