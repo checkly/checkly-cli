@@ -1,6 +1,7 @@
+import type { ResourceType } from '../constructs/construct-codegen.js'
 import type { ProjectDefaults, ReferencedNames, ReferencedResourceType } from '../constructs/internal/codegen/index.js'
 import type { DiffChange, DiffEntry } from '../rest/projects.js'
-import type { RenderedLine } from '../services/deploy-diff/construct-diff.js'
+import { importVariableNames, type RenderedLine } from '../services/deploy-diff/construct-diff.js'
 import type { DiffLine } from '../services/deploy-diff/diff-lines.js'
 import { renderDriftDiff } from '../services/deploy-diff/drift.js'
 import { idKey } from '../services/deploy-diff/import-shape.js'
@@ -237,6 +238,16 @@ export function generateConstructDiff (
       maxLines,
       // Its caller blanks a set credential to a placeholder, so an empty value is one the resource has.
       keepEmpty: true,
+      // The construct exports the variable `generateConstructFiles` gives the
+      // resource as it is now, so the diff reads like the file it stands in
+      // for. One name on both sides: content the name derives from (a
+      // group's name) that changed since the deploy shows as that property's
+      // change, not as a renamed variable as well.
+      variableNames: importVariableNames({
+        type: entry.type as ResourceType,
+        logicalId: entry.logicalId,
+        payload: resource?.payload,
+      }),
     })
   } catch (cause) {
     // The renderer lists what it cannot render; this is the last resort for

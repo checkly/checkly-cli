@@ -33,6 +33,7 @@ import {
   UNRENDERED_KEYS,
   UnshapeableError,
 } from './import-shape.js'
+import type { VariableNames } from './variable-names.js'
 
 /**
  * A resource's drift as a construct diff: the construct as its last deploy
@@ -772,6 +773,11 @@ export interface DriftDiffInput {
   maxLines?: number
   /** See `BlankOptions.keepEmpty`: only for a payload that never blanks a credential to an empty value. */
   keepEmpty?: boolean
+  /**
+   * The variable each construct is named by on both sides, keyed by `idKey`;
+   * a construct not named here goes by its logical id.
+   */
+  variableNames?: VariableNames
 }
 
 /**
@@ -807,6 +813,7 @@ export function renderDriftDiff (input: DriftDiffInput): RenderedLine[] {
 
 function renderShown (input: DriftDiffInput, shown: readonly DiffChange[], marked: Set<DiffChange>): RenderedLine[] {
   const { entry, deployed: then, ids, projectDefaults, referencedNames, context, maxLines, keepEmpty = false } = input
+  const { variableNames } = input
   const changes = entry.changes ?? []
   const secrets = changes.filter(change => change.secret === true)
   if (shown.length === 0 && secrets.length === 0) {
@@ -872,7 +879,7 @@ function renderShown (input: DriftDiffInput, shown: readonly DiffChange[], marke
       textAt: change => valueAt(current, change.path),
     },
     render: {
-      variableNames: undefined,
+      variableNames,
       spelledOut: spelledOutFromDifference(type, deployed.payload, live.payload),
       projectDefaults,
       referencedNames,

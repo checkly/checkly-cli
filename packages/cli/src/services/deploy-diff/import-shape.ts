@@ -753,21 +753,33 @@ export function registerUnderCodeName (
   resource: Resource,
   names: ReadonlyMap<string, string> = new Map(),
 ): void {
-  const lookup = LOOKUPS[resource.type]
   const registrar = REGISTRARS.find(entry => entry.type === resource.type)
-  if (lookup === undefined || registrar === undefined) {
+  const prepared = registrar && preparedVariable(context, resource)
+  if (registrar === undefined || prepared === undefined) {
     return
+  }
+  const id = (resource.payload as { id: string | number }).id
+  const { file } = prepared
+  context.releaseVariable(prepared)
+  registrar.register(context, id, variableName(names, resource.type, resource.logicalId, resource.logicalId), file)
+}
+
+/**
+ * The variable a codegen registered for the construct it has just prepared
+ * on `context`: the one its construct file exports, named after the
+ * resource's content. Undefined for a type whose codegen registers none.
+ */
+export function preparedVariable (context: Context, resource: Resource): GeneratedVariableLocator | undefined {
+  const lookup = LOOKUPS[resource.type]
+  if (lookup === undefined) {
+    return undefined
   }
   // Only a v3 status page is a construct other code refers to; the codegen
   // of an older one registers no variable.
   if (resource.type === 'status-page' && (resource.payload as { version?: unknown }).version !== 3) {
-    return
+    return undefined
   }
-  const id = (resource.payload as { id: string | number }).id
-  const prepared = lookup(context, id)
-  const { file } = prepared
-  context.releaseVariable(prepared)
-  registrar.register(context, id, variableName(names, resource.type, resource.logicalId, resource.logicalId), file)
+  return lookup(context, (resource.payload as { id: string | number }).id)
 }
 
 /**

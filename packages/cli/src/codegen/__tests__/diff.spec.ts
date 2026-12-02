@@ -952,4 +952,107 @@ describe('generateConstructDiff', () => {
       ])
     })
   })
+
+  describe('the construct\'s variable', () => {
+    // The opener the diff shows must be the one the generated file has, so a
+    // consumer can draw the diff in place of the file.
+    const OPENER = /^export const \w+ = new \w+\(/
+
+    function fileOpener (resource: GenerateDiffInput['resource']): string {
+      const { files, failures } = generateConstructFiles({ resources: [resource] })
+      expect(failures).toEqual([])
+      const openers = files.flatMap(file => file.content.split('\n')).filter(line => OPENER.test(line))
+      expect(openers).toHaveLength(1)
+      return openers[0]
+    }
+
+    /** The opener on each side of the diff, with the whole construct shown. */
+    function diffOpeners (input: Omit<GenerateDiffInput, 'redactions'>): string[] {
+      const lines = generateConstructDiff({ redactions: [], ...input }, { context: Infinity })
+      const shown = (line: GenerateDiffLine) =>
+        (line.kind === 'context' || line.kind === 'add' || line.kind === 'remove') && OPENER.test(line.text)
+      return lines.filter(shown).map(line => `${line.kind} ${'text' in line ? line.text : ''}`)
+    }
+
+    const group = (name: string) => ({
+      id: 41,
+      name,
+      activated: true,
+      muted: false,
+      concurrency: 3,
+      locations: ['eu-west-1'],
+      tags: [],
+      doubleCheck: false,
+      retryStrategy: null,
+    })
+
+    it('names a group after its name, not after a logical id that does not match it', () => {
+      const resource = { type: 'check-group', logicalId: 'grp-1', payload: group('Backend') }
+      const opener = fileOpener(resource)
+      expect(opener).toBe('export const backendGroup = new CheckGroupV2(\'grp-1\', {')
+      expect(diffOpeners({
+        resource,
+        deployed: { ...group('Backend'), concurrency: 1 },
+        changes: [{ path: '/concurrency', before: 1, after: 3 }],
+      })).toEqual([`context ${opener}`])
+    })
+
+    it('names a group after its current name on both sides when the name changed', () => {
+      const resource = { type: 'check-group', logicalId: 'grp-1', payload: group('Backend') }
+      const opener = fileOpener(resource)
+      const lines = plain(generateConstructDiff({
+        resource,
+        deployed: group('Legacy'),
+        changes: [{ path: '/name', before: 'Legacy', after: 'Backend' }],
+        redactions: [],
+      }, { context: Infinity }))
+      expect(lines).toContain(` ${opener}`)
+      expect(changedLines(lines)).toEqual(['-  name: \'Legacy\',', '+  name: \'Backend\','])
+    })
+
+    it('names an email alert channel after its address', () => {
+      const channel = (sendDegraded: boolean) => ({
+        id: 7,
+        type: 'EMAIL',
+        config: { address: 'ops@example.com' },
+        sendRecovery: true,
+        sendFailure: true,
+        sendDegraded,
+        sslExpiry: false,
+        sslExpiryThreshold: 30,
+      })
+      const resource = { type: 'alert-channel', logicalId: 'ac-7', payload: channel(true) }
+      const opener = fileOpener(resource)
+      expect(opener).toBe('export const opsEmailAlert = new EmailAlertChannel(\'ac-7\', {')
+      expect(diffOpeners({
+        resource,
+        deployed: channel(false),
+        changes: [{ path: '/sendDegraded', before: false, after: true }],
+      })).toEqual([`context ${opener}`])
+    })
+
+    it('names a private location after its name', () => {
+      const location = (icon: string) => ({ id: 'pl-uuid', name: 'Office Rack', slugName: 'office-rack', icon })
+      const resource = { type: 'private-location', logicalId: 'pl-1', payload: location('location') }
+      const opener = fileOpener(resource)
+      expect(opener).toMatch(/^export const officeRack\w* = new PrivateLocation\('pl-1', \{$/)
+      expect(diffOpeners({
+        resource,
+        deployed: location('pin'),
+        changes: [{ path: '/icon', before: 'pin', after: 'location' }],
+      })).toEqual([`context ${opener}`])
+    })
+
+    it('names a v3 status page after its name', () => {
+      const page = (description: string) => ({ id: 'page-uuid', name: 'ACME Status', url: 'acme', version: 3, description })
+      const resource = { type: 'status-page', logicalId: 'sp-1', payload: page('Now') }
+      const opener = fileOpener(resource)
+      expect(opener).toMatch(/^export const acmeStatus\w* = new \w+\('sp-1', \{$/)
+      expect(diffOpeners({
+        resource,
+        deployed: page('Then'),
+        changes: [{ path: '/description', before: 'Then', after: 'Now' }],
+      })).toEqual([`context ${opener}`])
+    })
+  })
 })

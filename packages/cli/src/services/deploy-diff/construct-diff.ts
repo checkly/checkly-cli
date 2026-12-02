@@ -4,7 +4,7 @@ import type { Resource } from '../../constructs/construct-codegen.js'
 import { Context, renderConstruct, type ProjectDefaults, type ReferencedNames } from '../../constructs/internal/codegen/index.js'
 import type { DiffChange, DiffEntry } from '../../rest/projects.js'
 import { Program } from '../../sourcegen/index.js'
-import { isMaskedMarker, markChanged, MASK, nodeAt, pointerSegments, registerUnderCodeName } from './import-shape.js'
+import { idKey, isMaskedMarker, markChanged, MASK, nodeAt, pointerSegments, preparedVariable, registerUnderCodeName } from './import-shape.js'
 import { diffLines, type DiffLine } from './diff-lines.js'
 import type { VariableNames } from './variable-names.js'
 
@@ -152,6 +152,31 @@ class SideCodegen extends ConstructCodegen {
   prepare (logicalId: string, resource: Resource, context: Context): void {
     super.prepare(logicalId, resource, context)
     registerUnderCodeName(context, resource, this.variableNames)
+  }
+}
+
+/**
+ * The variable the import codegen exports the resource's construct by, as
+ * `checkly import` and `generateConstructFiles` name it (after the resource's
+ * content, such as a group's name or an alert channel's address), keyed by
+ * `idKey`: given as `RenderSettings.variableNames`, it names the construct
+ * that way on both sides. Empty for a type whose codegen exports no variable,
+ * or a resource the codegen cannot prepare, which then keeps its logical id.
+ */
+export function importVariableNames (resource: Resource): VariableNames {
+  const program = new Program({
+    rootDirectory: '.',
+    constructFileSuffix: '.check',
+    specFileSuffix: '.spec',
+    language: 'typescript',
+  })
+  const context = new Context()
+  try {
+    new ConstructCodegen(program).prepare(resource.logicalId, resource, context)
+    const prepared = preparedVariable(context, resource)
+    return prepared === undefined ? new Map() : new Map([[idKey(resource.type, resource.logicalId), prepared.id.value]])
+  } catch {
+    return new Map()
   }
 }
 
