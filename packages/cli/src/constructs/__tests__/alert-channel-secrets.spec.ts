@@ -3,10 +3,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   AlertChannel,
   IncidentioAlertChannel,
+  MSTeamsAlertChannel,
   OpsgenieAlertChannel,
   PagerdutyAlertChannel,
   RootlyAlertChannel,
+  SlackAlertChannel,
   TelegramAlertChannel,
+  WebhookAlertChannel,
 } from '../index.js'
 import { InvalidPropertyValueDiagnostic, RequiredPropertyDiagnostic } from '../construct-diagnostics.js'
 import { Diagnostics } from '../diagnostics.js'
@@ -33,7 +36,19 @@ const channels: Array<[string, string, (secret: any) => AlertChannel]> = [
   ['PagerdutyAlertChannel', 'serviceKey', serviceKey => new PagerdutyAlertChannel('pagerduty-1', {
     serviceKey,
   })],
+  // For Slack and MS Teams the webhook URL itself is the secret.
+  ['SlackAlertChannel', 'url', url => new SlackAlertChannel('slack-1', {
+    url,
+  })],
+  ['MSTeamsAlertChannel', 'url', url => new MSTeamsAlertChannel('msteams-1', {
+    name: 'msteams', url,
+  })],
+  ['WebhookAlertChannel', 'url', url => new WebhookAlertChannel('webhook-1', {
+    name: 'webhook', url,
+  })],
 ]
+
+const urlChannels = channels.filter(([, property]) => property === 'url')
 
 const validate = async (channel: AlertChannel) => {
   const diagnostics = new Diagnostics()
@@ -88,6 +103,14 @@ describe('alert channel secrets', () => {
       Session.checkAlertChannelSecrets = false
 
       const diagnostics = await validate(build(undefined))
+
+      expect(diagnostics.observations).toEqual([])
+    })
+  })
+
+  describe.each(urlChannels)('%s', (_, __, build) => {
+    it('accepts a URL object', async () => {
+      const diagnostics = await validate(build(new URL('https://example.com/hook')))
 
       expect(diagnostics.observations).toEqual([])
     })

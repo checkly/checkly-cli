@@ -27,6 +27,7 @@ export class SlackAlertChannel extends AlertChannel {
    */
   constructor (logicalId: string, props: SlackAlertChannelProps) {
     super(logicalId, props)
+    this.earlyValidateSecrets([['url', props.url]])
     this.url = props.url
     this.channel = props.channel
     Session.registerConstruct(this)

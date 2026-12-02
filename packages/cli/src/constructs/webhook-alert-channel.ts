@@ -101,6 +101,7 @@ export class WebhookAlertChannel extends AlertChannel {
    */
   constructor (logicalId: string, props: WebhookAlertChannelProps) {
     super(logicalId, props)
+    this.earlyValidateSecrets([['url', props.url]])
     this.name = props.name
     this.webhookType = props.webhookType
     this.url = props.url

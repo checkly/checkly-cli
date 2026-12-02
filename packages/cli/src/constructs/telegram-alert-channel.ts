@@ -57,8 +57,10 @@ Tags: {{#each TAGS}} <i><b>{{this}}</b></i> {{#unless @last}},{{/unless}} {{/eac
      * {@link https://checklyhq.com/docs/cli/constructs/#telegramalertchannel Read more in the docs}
     */
   constructor (logicalId: string, props: TelegramAlertChannelProps) {
-    // @ts-ignore
-    super(logicalId, props)
+    super(logicalId, {
+      ...props,
+      url: `https://api.telegram.org/bot${props.apiKey}/sendMessage`,
+    })
     this.earlyValidateSecrets([['apiKey', props.apiKey]])
     this.webhookType = 'WEBHOOK_TELEGRAM'
     this.method = 'POST'
@@ -69,7 +71,6 @@ Tags: {{#each TAGS}} <i><b>{{this}}</b></i> {{#unless @last}},{{/unless}} {{/eac
     // For historical reasons the payload is not escaped even though it
     // should be.
     this.template = `chat_id=${props.chatId}${messageThreadPart}&parse_mode=HTML&text=${payload}`
-    this.url = `https://api.telegram.org/bot${props.apiKey}/sendMessage`
   }
 
   describe (): string {
