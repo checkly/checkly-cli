@@ -123,6 +123,12 @@ export class Session {
    * its own run location instead.
    */
   static warnOnMissingCheckLocations = false
+  /**
+   * Whether alert channels report a missing secret, API key or token. Only
+   * deploying sends alert channels; `checkly test` never does, and its CI job
+   * may not have the deploy secrets.
+   */
+  static checkAlertChannelSecrets = false
   static packageManager: PackageManager = npmPackageManager
   static workspace: Result<Workspace, Error> = Err(new Error(`Workspace support not initialized`))
   static detectedEnginePromise?: Promise<EngineDetectionResult | null>
@@ -152,6 +158,7 @@ export class Session {
     this.embeddedPackages = undefined
     this.warnOnWebServerConfig = false
     this.warnOnMissingCheckLocations = false
+    this.checkAlertChannelSecrets = false
     this.packageManager = npmPackageManager
     this.workspace = Err(new Error(`Workspace support not initialized`))
     this.detectedEnginePromise = undefined

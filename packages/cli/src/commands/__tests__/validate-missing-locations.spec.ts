@@ -59,7 +59,10 @@ describe('checkly validate', () => {
 
     await Validate.prototype.run.call(ctx as any)
 
-    expect(parseProject).toHaveBeenCalledWith(expect.objectContaining({ warnOnMissingCheckLocations: true }))
+    expect(parseProject).toHaveBeenCalledWith(expect.objectContaining({
+      warnOnMissingCheckLocations: true,
+      checkAlertChannelSecrets: true,
+    }))
     const [diagnostics] = vi.mocked(ctx.style.diagnostics).mock.calls[0]
     expect(diagnostics.isFatal()).toBe(false)
     expect(diagnostics.observations.map((observation: Diagnostic) => observation.title))

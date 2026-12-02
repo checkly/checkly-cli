@@ -1,5 +1,6 @@
 import { WebhookAlertChannel } from './webhook-alert-channel.js'
 import { AlertChannelProps } from './alert-channel.js'
+import { Diagnostics } from './diagnostics.js'
 
 export interface IncidentioAlertChannelProps extends AlertChannelProps {
   /**
@@ -31,6 +32,8 @@ export interface IncidentioAlertChannelProps extends AlertChannelProps {
  * This class make use of the Alert Channel endpoints.
  */
 export class IncidentioAlertChannel extends WebhookAlertChannel {
+  #apiKey: string
+
   static DEFAULT_PAYLOAD = `{
   "title": "{{ALERT_TITLE}}",
   "description": "{{ALERT_TITLE}} at {{STARTED_AT}} in {{RUN_LOCATION}} {{RESPONSE_TIME}}ms\\n\\n{{#if AI_ANALYSIS_CLASSIFICATION}}# AI Analysis\\n\\n{{AI_ANALYSIS_CLASSIFICATION}}\\n\\n{{{AI_ANALYSIS_ROOT_CAUSE}}}\\nRead full analysis: {{AI_ANALYSIS_LINK}}{{/if}}",
@@ -58,6 +61,7 @@ export class IncidentioAlertChannel extends WebhookAlertChannel {
    */
   constructor (logicalId: string, props: IncidentioAlertChannelProps) {
     super(logicalId, props)
+    this.#apiKey = props.apiKey
     this.webhookType = 'WEBHOOK_INCIDENTIO'
     this.method = 'POST'
     this.headers = [
@@ -72,6 +76,12 @@ export class IncidentioAlertChannel extends WebhookAlertChannel {
 
   describe (): string {
     return `IncidentioAlertChannel:${this.logicalId}`
+  }
+
+  async validate (diagnostics: Diagnostics): Promise<void> {
+    await super.validate(diagnostics)
+
+    this.validateSecret(diagnostics, 'apiKey', this.#apiKey)
   }
 
   synthesize () {

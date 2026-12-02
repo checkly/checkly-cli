@@ -196,6 +196,7 @@ export default class ParseProjectCommand extends Command {
         loadPlaywrightChecksOnly: emulatePwTest,
         warnOnWebServerConfig: emulatePwTest && !(includeFlag.length > 0),
         warnOnMissingCheckLocations: !emulatePwTest,
+        checkAlertChannelSecrets: !emulatePwTest,
       })
       const parseMs = performance.now() - parseStartedAt
 

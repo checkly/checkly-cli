@@ -56,6 +56,12 @@ type ProjectParseOpts = {
    * commands that deploy the project, or validate it for deployment.
    */
   warnOnMissingCheckLocations?: boolean
+  /**
+   * Report alert channels whose secret, API key or token is missing. Only
+   * meaningful for commands that deploy the project, or validate it for
+   * deployment.
+   */
+  checkAlertChannelSecrets?: boolean
 }
 
 const BASE_CHECK_DEFAULTS = {
@@ -157,6 +163,7 @@ export async function parseProject (opts: ProjectParseOpts): Promise<Project> {
     warnOnWebServerConfig,
     enableWorkspaces = true,
     warnOnMissingCheckLocations,
+    checkAlertChannelSecrets,
   } = opts
 
   // Constructs learn their declaring file from the call stack, and module
@@ -207,6 +214,7 @@ export async function parseProject (opts: ProjectParseOpts): Promise<Project> {
   Session.embeddedPackagesMaterializer = undefined
   Session.warnOnWebServerConfig = warnOnWebServerConfig
   Session.warnOnMissingCheckLocations = warnOnMissingCheckLocations ?? false
+  Session.checkAlertChannelSecrets = checkAlertChannelSecrets ?? false
   Session.packageManager = packageManager
   Session.workspace = workspace
 

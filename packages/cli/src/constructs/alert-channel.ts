@@ -1,5 +1,5 @@
 import { Construct } from './construct.js'
-import { IntegrationNotEntitledDiagnostic } from './construct-diagnostics.js'
+import { IntegrationNotEntitledDiagnostic, RequiredPropertyDiagnostic } from './construct-diagnostics.js'
 import { Diagnostics } from './diagnostics.js'
 import type { AlertChannelIntegration } from './internal/integrations.js'
 import { validatePhysicalIdIsNumeric } from './internal/common-diagnostics.js'
@@ -167,6 +167,38 @@ export abstract class AlertChannel extends Construct {
 
   allowInChecklyConfig () {
     return true
+  }
+
+  /**
+   * Reports a secret, API key or token that is missing or blank. Such a value
+   * usually comes from an environment variable that is not set where the CLI
+   * runs; TypeScript's `!` hides that, and the channel would be deployed with
+   * the value missing. Only checked when the project is validated for a
+   * deploy (`Session.checkAlertChannelSecrets`): `checkly test` never sends
+   * alert channels, and its CI job may not have the deploy secrets.
+   *
+   * @internal Used by the built-in alert channel constructs. Not part of the
+   * public constructs API.
+   */
+  protected validateSecret (diagnostics: Diagnostics, property: string, value: unknown): void {
+    if (!Session.checkAlertChannelSecrets) {
+      return
+    }
+    if (typeof value === 'string' && value.trim() !== '') {
+      return
+    }
+    const state = value === undefined || value === null
+      ? 'not set'
+      : typeof value === 'string' ? 'empty' : 'not a string'
+    diagnostics.add(new RequiredPropertyDiagnostic(
+      property,
+      new Error(
+        `The value of "${property}" is ${state}.`
+        + `\n\n`
+        + `Hint: If it comes from an environment variable, make sure the variable is set`
+        + ` wherever you deploy, such as in CI.`,
+      ),
+    ))
   }
 
   /**

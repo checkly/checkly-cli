@@ -1,5 +1,6 @@
 import { WebhookAlertChannel } from './webhook-alert-channel.js'
 import { AlertChannelProps } from './alert-channel.js'
+import { Diagnostics } from './diagnostics.js'
 
 export interface TelegramAlertChannelProps extends AlertChannelProps {
   /**
@@ -36,6 +37,8 @@ export interface TelegramAlertChannelProps extends AlertChannelProps {
  * This class make use of the Alert Channel endpoints.
  */
 export class TelegramAlertChannel extends WebhookAlertChannel {
+  #apiKey: string
+
   static DEFAULT_PAYLOAD = `<b>{{ALERT_TITLE}}</b> at {{RUN_LOCATION}} ({{RESPONSE_TIME}}ms)
 {{#if AI_ANALYSIS_CLASSIFICATION}}
 AI Analysis: <i>{{AI_ANALYSIS_CLASSIFICATION}}</i>
@@ -59,6 +62,7 @@ Tags: {{#each TAGS}} <i><b>{{this}}</b></i> {{#unless @last}},{{/unless}} {{/eac
   constructor (logicalId: string, props: TelegramAlertChannelProps) {
     // @ts-ignore
     super(logicalId, props)
+    this.#apiKey = props.apiKey
     this.webhookType = 'WEBHOOK_TELEGRAM'
     this.method = 'POST'
     const payload = props.payload ?? TelegramAlertChannel.DEFAULT_PAYLOAD
@@ -73,6 +77,12 @@ Tags: {{#each TAGS}} <i><b>{{this}}</b></i> {{#unless @last}},{{/unless}} {{/eac
 
   describe (): string {
     return `TelegramAlertChannel:${this.logicalId}`
+  }
+
+  async validate (diagnostics: Diagnostics): Promise<void> {
+    await super.validate(diagnostics)
+
+    this.validateSecret(diagnostics, 'apiKey', this.#apiKey)
   }
 
   synthesize () {
