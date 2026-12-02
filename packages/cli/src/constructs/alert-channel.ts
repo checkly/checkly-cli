@@ -174,8 +174,9 @@ export abstract class AlertChannel extends Construct {
   }
 
   /**
-   * Reports each secret, API key or token, given as `[property, value]`
-   * pairs, that is not set, blank or not a string. Such a value usually
+   * Reports each secret, API key, token or webhook URL, given as
+   * `[property, value]` pairs, that is not set, blank or not a string (a URL
+   * object counts as set). Such a value usually
    * comes from an environment variable that has no value where the CLI runs:
    * TypeScript's `!` hides an unset one, and CI systems such as GitHub
    * Actions expand an unknown secret to an empty string. Call it from the
@@ -195,7 +196,9 @@ export abstract class AlertChannel extends Construct {
       + `Hint: If it comes from an environment variable, make sure the variable has a value`
       + ` wherever you deploy, such as in CI.`
     for (const [property, value] of secrets) {
-      if (value === undefined || value === null) {
+      if (value instanceof URL) {
+        continue
+      } else if (value === undefined || value === null) {
         this.earlyDiagnostics.add(new RequiredPropertyDiagnostic(
           property,
           new Error(`The value of "${property}" is not set.` + hint),
