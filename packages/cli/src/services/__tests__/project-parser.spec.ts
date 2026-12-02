@@ -332,8 +332,22 @@ describe('parseProject()', () => {
             expect.objectContaining({
               message: expect.stringContaining('The value of "secret" is not set.'),
             }),
+            // From the alert channel in checkly.config.js.
+            expect.objectContaining({
+              message: expect.stringContaining('The value of "apiKey" is not set.'),
+            }),
           ]),
         }),
+      }))
+    })
+
+    // pw-test never sends alert channels. The check must be off before
+    // checkly.config.js constructs its alert channel.
+    it('should not report alert channel secrets when emulating pw-test', async () => {
+      const output = await parseProject(fixt, '--emulate-pw-test')
+
+      expect(output.diagnostics.observations).not.toContainEqual(expect.objectContaining({
+        message: expect.stringContaining('The value of'),
       }))
     })
   })

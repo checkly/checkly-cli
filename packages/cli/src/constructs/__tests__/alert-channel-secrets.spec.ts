@@ -52,7 +52,7 @@ describe('alert channel secrets', () => {
   })
 
   afterEach(() => {
-    Session.checkAlertChannelSecrets = false
+    Session.checkAlertChannelSecrets = true
   })
 
   describe.each(channels)('%s', (_, property, build) => {
@@ -82,41 +82,14 @@ describe('alert channel secrets', () => {
       expect(diagnostics.observations[0].message.includes('environment variable')).toBe(hasHint)
     })
 
-    // Channels in checkly.config.ts are constructed before parseProject
-    // sets the flag.
-    it('reports a channel constructed before the flag was set', async () => {
-      Session.checkAlertChannelSecrets = false
-      const channel = build(undefined)
-      Session.checkAlertChannelSecrets = true
-
-      const diagnostics = await validate(channel)
-
-      expect(diagnostics.isFatal()).toBe(true)
-    })
-
     // `checkly test` and `pw-test` never send alert channels, and their CI
     // job may not have the deploy secrets.
-    it('says nothing when the project is not validated for a deploy', async () => {
+    it('says nothing when the command turned the check off', async () => {
       Session.checkAlertChannelSecrets = false
 
       const diagnostics = await validate(build(undefined))
 
       expect(diagnostics.observations).toEqual([])
     })
-  })
-
-  // A secret kept in a public property is checked as it will be deployed.
-  it('judges a public secret property by its value at validation', async () => {
-    const opsgenie = new OpsgenieAlertChannel('opsgenie-2', {
-      name: 'opsgenie', apiKey: undefined as any, region: 'EU', priority: 'P1',
-    })
-    opsgenie.apiKey = 's3cr3t'
-    const pagerduty = new PagerdutyAlertChannel('pagerduty-2', { serviceKey: 's3cr3t' })
-    pagerduty.serviceKey = ''
-
-    expect((await validate(opsgenie)).observations).toEqual([])
-    expect((await validate(pagerduty)).observations).toEqual([
-      expect.any(InvalidPropertyValueDiagnostic),
-    ])
   })
 })

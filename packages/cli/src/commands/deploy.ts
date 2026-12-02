@@ -352,7 +352,6 @@ export default class Deploy extends AuthCommand {
       embeddedPackages: checklyConfig.bundle?.packages?.embed,
       playwrightChecks: checklyConfig.checks?.playwrightChecks,
       warnOnMissingCheckLocations: true,
-      checkAlertChannelSecrets: true,
     })
     const repoInfo = getGitInformation(project.repoUrl)
     const repoRoot = getGitRepoRoot()

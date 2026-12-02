@@ -147,11 +147,6 @@ export abstract class AlertChannel extends Construct {
 
   static readonly __checklyType = 'alert-channel'
 
-  // Problems validateSecret() found during construction. Unlike
-  // Construct.earlyDiagnostics, which validate() always reports, these are
-  // reported only for a deploy (Session.checkAlertChannelSecrets).
-  readonly #secretDiagnostics = new Diagnostics()
-
   /**
    * Constructs the Alert Channel instance
    *
@@ -179,31 +174,44 @@ export abstract class AlertChannel extends Construct {
   }
 
   /**
-   * Checks a secret, API key or token that the channel does not keep on the
-   * instance, so it must be checked when the channel is constructed. What it
-   * finds is reported by validate() only when the project is validated for a
-   * deploy (`Session.checkAlertChannelSecrets`); the flag is read there, not
-   * here, because channels in checkly.config.ts are constructed before it is
-   * set. See checkSecret() for what is refused.
+   * Reports each secret, API key or token, given as `[property, value]`
+   * pairs, that is not set, blank or not a string. Such a value usually
+   * comes from an environment variable that has no value where the CLI runs:
+   * TypeScript's `!` hides an unset one, and CI systems such as GitHub
+   * Actions expand an unknown secret to an empty string. Call it from the
+   * constructor; the problems go to `earlyDiagnostics`.
+   *
+   * Skipped when `Session.checkAlertChannelSecrets` is off, as it is for
+   * commands that never send alert channels.
    *
    * @internal Used by the built-in alert channel constructs. Not part of the
    * public constructs API.
    */
-  protected validateSecret (property: string, value: unknown): void {
-    checkSecret(this.#secretDiagnostics, property, value)
-  }
-
-  /**
-   * The secrets, API keys, tokens or webhook URLs the channel keeps in its
-   * properties, as `[property, value]` pairs. validate() checks their
-   * current values for a deploy, so a property changed after construction is
-   * judged by what will be deployed.
-   *
-   * @internal Overridden by the built-in alert channel constructs. Not part of
-   * the public constructs API.
-   */
-  protected secretProperties (): Array<[string, unknown]> {
-    return []
+  protected earlyValidateSecrets (secrets: Array<[string, unknown]>): void {
+    if (!Session.checkAlertChannelSecrets) {
+      return
+    }
+    const hint = `\n\n`
+      + `Hint: If it comes from an environment variable, make sure the variable has a value`
+      + ` wherever you deploy, such as in CI.`
+    for (const [property, value] of secrets) {
+      if (value === undefined || value === null) {
+        this.earlyDiagnostics.add(new RequiredPropertyDiagnostic(
+          property,
+          new Error(`The value of "${property}" is not set.` + hint),
+        ))
+      } else if (typeof value !== 'string') {
+        this.earlyDiagnostics.add(new InvalidPropertyValueDiagnostic(
+          property,
+          new Error(`The value of "${property}" must be a string.`),
+        ))
+      } else if (value.trim() === '') {
+        this.earlyDiagnostics.add(new InvalidPropertyValueDiagnostic(
+          property,
+          new Error(`The value of "${property}" must not be empty.` + hint),
+        ))
+      }
+    }
   }
 
   /**
@@ -220,14 +228,6 @@ export abstract class AlertChannel extends Construct {
   async validate (diagnostics: Diagnostics): Promise<void> {
     await super.validate(diagnostics)
 
-    // `checkly test` never sends alert channels, and its CI job may not have
-    // the deploy secrets.
-    if (Session.checkAlertChannelSecrets) {
-      diagnostics.extend(this.#secretDiagnostics)
-      for (const [property, value] of this.secretProperties()) {
-        checkSecret(diagnostics, property, value)
-      }
-    }
     this.#validateIntegrationEntitlement(diagnostics)
   }
 
@@ -260,33 +260,5 @@ export abstract class AlertChannel extends Construct {
       sslExpiry: this.sslExpiry ?? false,
       sslExpiryThreshold: this.sslExpiryThreshold ?? 30,
     }
-  }
-}
-
-/**
- * Reports a secret that is missing, blank or not a string. Such a value
- * usually comes from an environment variable that has no value where the CLI
- * runs: TypeScript's `!` hides an unset one, and CI systems such as GitHub
- * Actions expand an unknown secret to an empty string.
- */
-function checkSecret (diagnostics: Diagnostics, property: string, value: unknown): void {
-  const hint = `\n\n`
-    + `Hint: If it comes from an environment variable, make sure the variable has a value`
-    + ` wherever you deploy, such as in CI.`
-  if (value === undefined || value === null) {
-    diagnostics.add(new RequiredPropertyDiagnostic(
-      property,
-      new Error(`The value of "${property}" is not set.` + hint),
-    ))
-  } else if (typeof value !== 'string') {
-    diagnostics.add(new InvalidPropertyValueDiagnostic(
-      property,
-      new Error(`The value of "${property}" must be a string.`),
-    ))
-  } else if (value.trim() === '') {
-    diagnostics.add(new InvalidPropertyValueDiagnostic(
-      property,
-      new Error(`The value of "${property}" must not be empty.` + hint),
-    ))
   }
 }

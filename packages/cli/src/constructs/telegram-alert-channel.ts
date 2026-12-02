@@ -59,7 +59,7 @@ Tags: {{#each TAGS}} <i><b>{{this}}</b></i> {{#unless @last}},{{/unless}} {{/eac
   constructor (logicalId: string, props: TelegramAlertChannelProps) {
     // @ts-ignore
     super(logicalId, props)
-    this.validateSecret('apiKey', props.apiKey)
+    this.earlyValidateSecrets([['apiKey', props.apiKey]])
     this.webhookType = 'WEBHOOK_TELEGRAM'
     this.method = 'POST'
     const payload = props.payload ?? TelegramAlertChannel.DEFAULT_PAYLOAD

@@ -65,7 +65,6 @@ export default class Validate extends AuthCommand {
       embeddedPackages: checklyConfig.bundle?.packages?.embed,
       playwrightChecks: checklyConfig.checks?.playwrightChecks,
       warnOnMissingCheckLocations: true,
-      checkAlertChannelSecrets: true,
     })
 
     this.style.actionSuccess()

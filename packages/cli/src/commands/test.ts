@@ -183,6 +183,8 @@ export default class Test extends AuthCommand {
     const filePatterns = argv as string[]
 
     const testEnvVars = await getEnvs(envFile, env)
+    // Never sends alert channels, and its CI job may not have their secrets.
+    Session.checkAlertChannelSecrets = false
     const { configDirectory, configFilenames } = splitConfigFilePath(configFilename)
     const {
       config: checklyConfig,

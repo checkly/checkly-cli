@@ -124,11 +124,13 @@ export class Session {
    */
   static warnOnMissingCheckLocations = false
   /**
-   * Whether alert channels report a missing secret, API key or token. Only
-   * deploying sends alert channels; `checkly test` never does, and its CI job
-   * may not have the deploy secrets.
+   * Whether alert channels report a missing secret, API key or token. A
+   * command that never sends alert channels turns it off before it loads the
+   * config: its CI job may not have the deploy secrets, and alert channels
+   * check the flag when constructed, which for those in checkly.config.ts
+   * happens while the config loads.
    */
-  static checkAlertChannelSecrets = false
+  static checkAlertChannelSecrets = true
   static packageManager: PackageManager = npmPackageManager
   static workspace: Result<Workspace, Error> = Err(new Error(`Workspace support not initialized`))
   static detectedEnginePromise?: Promise<EngineDetectionResult | null>
@@ -158,7 +160,7 @@ export class Session {
     this.embeddedPackages = undefined
     this.warnOnWebServerConfig = false
     this.warnOnMissingCheckLocations = false
-    this.checkAlertChannelSecrets = false
+    this.checkAlertChannelSecrets = true
     this.packageManager = npmPackageManager
     this.workspace = Err(new Error(`Workspace support not initialized`))
     this.detectedEnginePromise = undefined

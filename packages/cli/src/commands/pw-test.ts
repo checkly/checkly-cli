@@ -157,6 +157,8 @@ export default class PwTestCommand extends AuthCommand {
       'refresh-cache': refreshCache,
       'detach': detach,
     } = flags
+    // Never sends alert channels, and its CI job may not have their secrets.
+    Session.checkAlertChannelSecrets = false
     const { configDirectory, configFilenames } = splitConfigFilePath(configFilename)
     const pwPathFlag = this.getConfigPath(playwrightFlags)
     const {
