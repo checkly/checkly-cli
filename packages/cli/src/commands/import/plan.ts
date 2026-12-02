@@ -240,6 +240,8 @@ future deployments include the imported resources.`
 
     const { configDirectory, configFilenames } = splitConfigFilePath(configFilename)
 
+    // Only looks for exported resources; it never sends alert channels.
+    Session.checkAlertChannelSecrets = false
     const loaded = await this.#loadConfig(configDirectory, configFilenames)
     const checklyConfig = loaded?.config ?? await this.#interactiveCreateConfig(configDirectory)
 

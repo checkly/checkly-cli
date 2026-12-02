@@ -40,6 +40,7 @@ export class PagerdutyAlertChannel extends AlertChannel {
    */
   constructor (logicalId: string, props: PagerdutyAlertChannelProps) {
     super(logicalId, props)
+    this.earlyValidateSecrets([['serviceKey', props.serviceKey]])
     this.account = props.account
     this.serviceName = props.serviceName
     this.serviceKey = props.serviceKey

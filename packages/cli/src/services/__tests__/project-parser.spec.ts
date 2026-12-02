@@ -309,6 +309,49 @@ describe('parseProject()', () => {
     })
   })
 
+  describe('missing-secret-project', () => {
+    let fixt: FixtureSandbox
+
+    beforeAll(async () => {
+      fixt = await FixtureSandbox.create({
+        source: path.join(__dirname, 'project-parser-fixtures', 'missing-secret-project'),
+      })
+    }, DEFAULT_FIXT_TIMEOUT)
+
+    afterAll(async () => {
+      await fixt?.destroy()
+    })
+
+    it('should report an alert channel secret that is not set', async () => {
+      const output = await parseProject(fixt)
+
+      expect(output).toEqual(expect.objectContaining({
+        diagnostics: expect.objectContaining({
+          fatal: true,
+          observations: expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringContaining('The value of "secret" is not set.'),
+            }),
+            // From the alert channel in checkly.config.js.
+            expect.objectContaining({
+              message: expect.stringContaining('The value of "apiKey" is not set.'),
+            }),
+          ]),
+        }),
+      }))
+    })
+
+    // pw-test never sends alert channels. The check must be off before
+    // checkly.config.js constructs its alert channel.
+    it('should not report alert channel secrets when emulating pw-test', async () => {
+      const output = await parseProject(fixt, '--emulate-pw-test')
+
+      expect(output.diagnostics.observations).not.toContainEqual(expect.objectContaining({
+        message: expect.stringContaining('The value of'),
+      }))
+    })
+  })
+
   describe('multistep-browser-glob-patterns', () => {
     let fixt: FixtureSandbox
 

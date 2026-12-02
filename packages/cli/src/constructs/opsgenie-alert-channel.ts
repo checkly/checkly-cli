@@ -48,6 +48,7 @@ export class OpsgenieAlertChannel extends AlertChannel {
    */
   constructor (logicalId: string, props: OpsgenieAlertChannelProps) {
     super(logicalId, props)
+    this.earlyValidateSecrets([['apiKey', props.apiKey]])
     this.name = props.name
     this.apiKey = props.apiKey
     this.region = props.region

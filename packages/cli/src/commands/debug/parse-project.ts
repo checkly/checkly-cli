@@ -131,6 +131,8 @@ export default class ParseProjectCommand extends Command {
     sampler?.unref()
     const { configDirectory, configFilenames } = splitConfigFilePath(configFilename)
 
+    Session.checkAlertChannelSecrets = !emulatePwTest
+
     let loaded
     try {
       loaded = await loadChecklyConfig(configDirectory, configFilenames)

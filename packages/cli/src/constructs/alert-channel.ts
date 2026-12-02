@@ -1,5 +1,9 @@
 import { Construct } from './construct.js'
-import { IntegrationNotEntitledDiagnostic } from './construct-diagnostics.js'
+import {
+  IntegrationNotEntitledDiagnostic,
+  InvalidPropertyValueDiagnostic,
+  RequiredPropertyDiagnostic,
+} from './construct-diagnostics.js'
 import { Diagnostics } from './diagnostics.js'
 import type { AlertChannelIntegration } from './internal/integrations.js'
 import { validatePhysicalIdIsNumeric } from './internal/common-diagnostics.js'
@@ -167,6 +171,47 @@ export abstract class AlertChannel extends Construct {
 
   allowInChecklyConfig () {
     return true
+  }
+
+  /**
+   * Reports each secret, API key or token, given as `[property, value]`
+   * pairs, that is not set, blank or not a string. Such a value usually
+   * comes from an environment variable that has no value where the CLI runs:
+   * TypeScript's `!` hides an unset one, and CI systems such as GitHub
+   * Actions expand an unknown secret to an empty string. Call it from the
+   * constructor; the problems go to `earlyDiagnostics`.
+   *
+   * Skipped when `Session.checkAlertChannelSecrets` is off, as it is for
+   * commands that never send alert channels.
+   *
+   * @internal Used by the built-in alert channel constructs. Not part of the
+   * public constructs API.
+   */
+  protected earlyValidateSecrets (secrets: Array<[string, unknown]>): void {
+    if (!Session.checkAlertChannelSecrets) {
+      return
+    }
+    const hint = `\n\n`
+      + `Hint: If it comes from an environment variable, make sure the variable has a value`
+      + ` wherever you deploy, such as in CI.`
+    for (const [property, value] of secrets) {
+      if (value === undefined || value === null) {
+        this.earlyDiagnostics.add(new RequiredPropertyDiagnostic(
+          property,
+          new Error(`The value of "${property}" is not set.` + hint),
+        ))
+      } else if (typeof value !== 'string') {
+        this.earlyDiagnostics.add(new InvalidPropertyValueDiagnostic(
+          property,
+          new Error(`The value of "${property}" must be a string.`),
+        ))
+      } else if (value.trim() === '') {
+        this.earlyDiagnostics.add(new InvalidPropertyValueDiagnostic(
+          property,
+          new Error(`The value of "${property}" must not be empty.` + hint),
+        ))
+      }
+    }
   }
 
   /**

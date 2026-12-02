@@ -60,6 +60,7 @@ export class RootlyAlertChannel extends WebhookAlertChannel {
    */
   constructor (logicalId: string, props: RootlyAlertChannelProps) {
     super(logicalId, props)
+    this.earlyValidateSecrets([['secret', props.secret]])
     this.webhookType = 'WEBHOOK_ROOTLY'
     this.method = 'POST'
     this.headers = [

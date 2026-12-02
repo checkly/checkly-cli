@@ -58,6 +58,7 @@ export class IncidentioAlertChannel extends WebhookAlertChannel {
    */
   constructor (logicalId: string, props: IncidentioAlertChannelProps) {
     super(logicalId, props)
+    this.earlyValidateSecrets([['apiKey', props.apiKey]])
     this.webhookType = 'WEBHOOK_INCIDENTIO'
     this.method = 'POST'
     this.headers = [
