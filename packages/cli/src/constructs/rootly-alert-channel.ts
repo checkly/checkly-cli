@@ -1,6 +1,5 @@
 import { WebhookAlertChannel } from './webhook-alert-channel.js'
 import { AlertChannelProps } from './alert-channel.js'
-import { Diagnostics } from './diagnostics.js'
 
 export interface RootlyAlertChannelProps extends AlertChannelProps {
   /**
@@ -35,8 +34,6 @@ export interface RootlyAlertChannelProps extends AlertChannelProps {
  * This class make use of the Alert Channel endpoints.
  */
 export class RootlyAlertChannel extends WebhookAlertChannel {
-  #secret: string
-
   static DEFAULT_PAYLOAD = `{
   "alert_type": "{{ALERT_TYPE}}",
   "check_id": "{{CHECK_ID}}",
@@ -63,7 +60,7 @@ export class RootlyAlertChannel extends WebhookAlertChannel {
    */
   constructor (logicalId: string, props: RootlyAlertChannelProps) {
     super(logicalId, props)
-    this.#secret = props.secret
+    this.validateSecret('secret', props.secret)
     this.webhookType = 'WEBHOOK_ROOTLY'
     this.method = 'POST'
     this.headers = [
@@ -78,12 +75,6 @@ export class RootlyAlertChannel extends WebhookAlertChannel {
 
   describe (): string {
     return `RootlyAlertChannel:${this.logicalId}`
-  }
-
-  async validate (diagnostics: Diagnostics): Promise<void> {
-    await super.validate(diagnostics)
-
-    this.validateSecret(diagnostics, 'secret', this.#secret)
   }
 
   synthesize () {

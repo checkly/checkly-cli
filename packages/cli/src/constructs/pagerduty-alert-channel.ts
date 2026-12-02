@@ -1,7 +1,6 @@
 import { AlertChannel, AlertChannelProps } from './alert-channel.js'
 import { AlertChannelIntegration, PAGERDUTY_INTEGRATION } from './internal/integrations.js'
 import { Session } from './session.js'
-import { Diagnostics } from './diagnostics.js'
 
 export interface PagerdutyAlertChannelProps extends AlertChannelProps {
   /**
@@ -55,10 +54,8 @@ export class PagerdutyAlertChannel extends AlertChannel {
     return PAGERDUTY_INTEGRATION
   }
 
-  async validate (diagnostics: Diagnostics): Promise<void> {
-    await super.validate(diagnostics)
-
-    this.validateSecret(diagnostics, 'serviceKey', this.serviceKey)
+  protected secretProperties (): Array<[string, unknown]> {
+    return [['serviceKey', this.serviceKey]]
   }
 
   synthesize () {

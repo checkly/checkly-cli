@@ -1,7 +1,6 @@
 import { AlertChannel, AlertChannelProps } from './alert-channel.js'
 import { AlertChannelIntegration, OPSGENIE_INTEGRATION } from './internal/integrations.js'
 import { Session } from './session.js'
-import { Diagnostics } from './diagnostics.js'
 
 export type OpsgeniePriority = 'P1' | 'P2' | 'P3' | 'P4' | 'P5'
 
@@ -64,10 +63,8 @@ export class OpsgenieAlertChannel extends AlertChannel {
     return OPSGENIE_INTEGRATION
   }
 
-  async validate (diagnostics: Diagnostics): Promise<void> {
-    await super.validate(diagnostics)
-
-    this.validateSecret(diagnostics, 'apiKey', this.apiKey)
+  protected secretProperties (): Array<[string, unknown]> {
+    return [['apiKey', this.apiKey]]
   }
 
   synthesize () {
