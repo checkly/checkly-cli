@@ -93,18 +93,10 @@ describe('formatResultDetail', () => {
   })
 
   describe('API check result without run data', () => {
-    it('renders terminal output without request and response sections', () => {
-      const result = stripAnsi(formatResultDetail(apiCheckResultWithoutRunData, 'terminal'))
-      expect(result).toContain('My API Check')
-      expect(result).not.toContain('REQUEST')
-      expect(result).not.toContain('RESPONSE')
-    })
-
-    it('renders markdown output without request and response sections', () => {
-      const result = formatResultDetail(apiCheckResultWithoutRunData, 'md')
-      expect(result).toContain('# My API Check')
-      expect(result).not.toContain('## Request')
-      expect(result).not.toContain('## Response')
+    it.each(['terminal', 'md'] as const)('renders only the top-level fields in %s output', format => {
+      const withoutSubResult = { ...apiCheckResultWithoutRunData, apiCheckResult: null }
+      expect(formatResultDetail(apiCheckResultWithoutRunData, format))
+        .toBe(formatResultDetail(withoutSubResult, format))
     })
   })
 
