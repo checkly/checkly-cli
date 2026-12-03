@@ -13,7 +13,7 @@ import { PlaywrightCheckCodegen, PlaywrightCheckResource } from './playwright-ch
 import { RetryStrategyResource, valueForRetryStrategy } from './retry-strategy-codegen.js'
 import { TcpMonitorCodegen, TcpMonitorResource } from './tcp-monitor-codegen.js'
 import { UrlMonitorCodegen, UrlMonitorResource } from './url-monitor-codegen.js'
-import { valueForPrivateLocationFromId } from './private-location-codegen.js'
+import { valueForPrivateLocationReference } from './private-location-codegen.js'
 import { valueForAlertChannelFromId } from './alert-channel-codegen.js'
 import { DnsMonitorCodegen, DnsMonitorResource } from './dns-monitor-codegen.js'
 import { IcmpMonitorCodegen, IcmpMonitorResource } from './icmp-monitor-codegen.js'
@@ -269,23 +269,7 @@ export function buildCheckProps (
   } else {
     builder.array('privateLocations', builder => {
       for (const privateLocationId of privateLocationIds) {
-        try {
-          const privateLocationVariable = context.lookupPrivateLocation(privateLocationId)
-          const id = context.importVariable(privateLocationVariable, genfile)
-          builder.value(id)
-        } catch {
-          try {
-            const privateLocationVariable = context.lookupFriendPrivateLocation(privateLocationId)
-            const id = context.importFriendVariable(privateLocationVariable, genfile)
-            builder.value(id)
-          } catch {
-            builder.value(valueForPrivateLocationFromId(
-              genfile,
-              privateLocationId,
-              context.referencedName('private-location', privateLocationId),
-            ))
-          }
-        }
+        builder.value(valueForPrivateLocationReference(genfile, privateLocationId, context))
       }
     })
   }

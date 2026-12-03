@@ -8,6 +8,10 @@
  * Unlike `checkly import`, it knows no project, so it accepts no resources
  * the project already declares (an import plan's `friends`): a reference to
  * a resource the generated code does not declare renders as `fromId()`.
+ * The exception is a private location the changes list as auxiliary data
+ * (type `private-location`, payload `{ id, name, slugName }`): it renders
+ * as its slug name, unless `GenerateOptions.declaredPrivateLocationSlugs`
+ * holds that slug.
  *
  * @experimental Intended for Checkly's own services. Its API is not covered
  * by semver guarantees until stated otherwise, and may change in any

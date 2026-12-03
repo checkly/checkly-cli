@@ -1,5 +1,5 @@
-import { Codegen, Context, namedReference } from './internal/codegen/index.js'
-import { decl, expr, GeneratedFile, ident, Value } from '../sourcegen/index.js'
+import { Codegen, Context, MissingContextVariableMappingError, namedReference } from './internal/codegen/index.js'
+import { decl, expr, GeneratedFile, ident, StringValue, Value } from '../sourcegen/index.js'
 
 export interface PrivateLocationResource {
   id: string
@@ -24,6 +24,44 @@ export function valueForPrivateLocationFromId (genfile: GeneratedFile, physicalI
       builder.string(physicalId)
     })
   }), name)
+}
+
+/**
+ * A reference to the private location `physicalId` for a `privateLocations`
+ * list in `genfile`, in order of preference: the variable of the private
+ * location generated in this run, the project's own export of it (a friend),
+ * its slug name with its name as a trailing comment (an auxiliary private
+ * location whose slug the project does not declare), or `fromId()`.
+ */
+export function valueForPrivateLocationReference (
+  genfile: GeneratedFile,
+  physicalId: string,
+  context: Context,
+): Value {
+  const lookups = [
+    () => context.importVariable(context.lookupPrivateLocation(physicalId), genfile),
+    () => context.importFriendVariable(context.lookupFriendPrivateLocation(physicalId), genfile),
+  ]
+  for (const lookup of lookups) {
+    try {
+      return lookup()
+    } catch (err) {
+      if (!(err instanceof MissingContextVariableMappingError)) {
+        throw err
+      }
+    }
+  }
+
+  const auxiliary = context.lookupAuxiliaryPrivateLocation(physicalId)
+  if (auxiliary !== undefined) {
+    return namedReference(new StringValue(auxiliary.slugName), auxiliary.name)
+  }
+
+  return valueForPrivateLocationFromId(
+    genfile,
+    physicalId,
+    context.referencedName('private-location', physicalId),
+  )
 }
 
 export class PrivateLocationCodegen extends Codegen<PrivateLocationResource> {

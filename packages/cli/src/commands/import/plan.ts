@@ -30,7 +30,7 @@ import { detectNearestPackageJson, detectPackageManager, knownPackageManagers, P
 import { parseProject } from '../../services/project-parser.js'
 import { Project } from '../../constructs/project.js'
 import { ConstructExport, Session } from '../../constructs/session.js'
-import { Diagnostics } from '../../constructs/index.js'
+import { Diagnostics, type PrivateLocation } from '../../constructs/index.js'
 import { Runtime } from '../../runtimes/index.js'
 import { prompt } from '../../helpers/prompts.js'
 
@@ -247,7 +247,7 @@ future deployments include the imported resources.`
 
     await this.#initializeProject(checklyConfig, configDirectory)
 
-    const constructExports = await this.#findExportedResources(
+    const { constructExports, declaredPrivateLocationSlugs } = await this.#findExportedResources(
       configDirectory,
       checklyConfig,
       rootDirectory,
@@ -316,6 +316,9 @@ future deployments include the imported resources.`
         preview,
         filters,
         friends,
+        // Lets the generated code refer to an external private location by
+        // its slug name rather than its ID.
+        auxiliaryTypes: ['private-location'],
       })
       if (!plan) {
         return
@@ -331,7 +334,7 @@ future deployments include the imported resources.`
       }
 
       try {
-        const { failures } = this.#generateCode(plan, program, codegen, friendExports)
+        const { failures } = this.#generateCode(plan, program, codegen, friendExports, declaredPrivateLocationSlugs)
         if (failures.length) {
           const excludeFailed = this.#outputFailures(failures, codegen)
 
@@ -923,7 +926,7 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
     checklyConfig: ChecklyConfig,
     rootDirectory: string,
     configDiagnostics: Diagnostics,
-  ): Promise<ConstructExport[]> {
+  ): Promise<ExportedResources> {
     this.style.actionStart('Parsing your project')
 
     let project: Project
@@ -994,7 +997,17 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
       constructExport.filePath = path.relative(rootDirectory, constructExport.filePath)
     }
 
-    return constructExports
+    // Every private location the project declares, exported or not; a
+    // reference made with `PrivateLocation.fromId()` declares no slug.
+    const declaredPrivateLocationSlugs = new Set<string>()
+    for (const privateLocation of Object.values(project.data['private-location'])) {
+      const { slugName } = privateLocation as Partial<PrivateLocation>
+      if (typeof slugName === 'string') {
+        declaredPrivateLocationSlugs.add(slugName)
+      }
+    }
+
+    return { constructExports, declaredPrivateLocationSlugs }
   }
 
   async #confirmRetryWithoutFailed (): Promise<boolean> {
@@ -1143,6 +1156,7 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
     program: Program,
     codegen: ConstructCodegen,
     friendExports: FriendExports,
+    declaredPrivateLocationSlugs?: ReadonlySet<string>,
   ): GenerateCodeResult {
     this.style.actionStart('Generating Checkly constructs for imported resources')
 
@@ -1154,6 +1168,9 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
             // defaults alone.
             projectDefaults: Session.projectDefaults(),
             friendExport: (type, logicalId) => friendExports[type].get(logicalId),
+            // Absent for a debug plan file, which is generated without a
+            // project and so writes every auxiliary private location's slug.
+            declaredPrivateLocationSlugs,
           })
         : []
 
@@ -1352,6 +1369,12 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
 interface FailedResource {
   resource: ResourceSync
   cause: Error
+}
+
+interface ExportedResources {
+  constructExports: ConstructExport[]
+  /** The slug names of every private location the project declares. */
+  declaredPrivateLocationSlugs: Set<string>
 }
 
 interface GenerateCodeResult {

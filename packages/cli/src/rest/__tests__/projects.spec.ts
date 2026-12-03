@@ -508,3 +508,32 @@ describe('Projects import plan operations', () => {
     await expect(new Projects(() => api)[operation]('plan-1')).rejects.toBe(inaccessible)
   })
 })
+
+describe('Projects.createImportPlan', () => {
+  it('sends the auxiliary types the client opts into with the plan request', async () => {
+    const api = makeAxiosMock()
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 'plan-1' } })
+
+    await new Projects(() => api).createImportPlan('my project', {
+      filters: [{ type: 'include' }],
+      friends: [{ type: 'private-location', logicalId: 'rack' }],
+      auxiliaryTypes: ['private-location'],
+    })
+
+    expect(api.post).toHaveBeenCalledWith('/next/projects/my%20project/imports', {
+      filters: [{ type: 'include' }],
+      friends: [{ type: 'private-location', logicalId: 'rack' }],
+      auxiliaryTypes: ['private-location'],
+    }, { params: { preview: false } })
+  })
+
+  it('leaves the auxiliary types out of a request that opts into none', async () => {
+    const api = makeAxiosMock()
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 'plan-1' } })
+
+    await new Projects(() => api).createImportPlan('my-project', { preview: true })
+
+    const [, payload] = vi.mocked(api.post).mock.calls[0]
+    expect(JSON.parse(JSON.stringify(payload))).toEqual({})
+  })
+})

@@ -380,6 +380,125 @@ describe('generateConstructFiles', () => {
     })
   })
 
+  describe('auxiliary private locations', () => {
+    const OUTSIDE = 'bbbbbbbb-0000-4000-8000-000000000002'
+    const auxiliaryLocation = (id: string, payload: Record<string, unknown>) => ({
+      type: 'private-location',
+      physicalId: id,
+      payload: { id, ...payload },
+    })
+    const withRack = (): GenerateChanges => ({
+      ...fixture(),
+      auxiliary: [
+        ...fixture().auxiliary ?? [],
+        auxiliaryLocation(OUTSIDE, { name: 'Rack 2', slugName: 'rack-2' }),
+      ],
+    })
+
+    it('refers to one outside the changes by slug name, with its name in a trailing comment', () => {
+      const { files, failures } = generateConstructFiles(withRack(), {
+        referencedNames: { 'private-location': { [OUTSIDE]: 'Rack 2' } },
+      })
+      expect(failures.map(({ resource }) => resource.logicalId)).toEqual(['playwright-suite'])
+      const source = file(files, URL_MONITOR)
+      expect(source).toContain([
+        '  privateLocations: [',
+        '    officeLocation,',
+        '    \'rack-2\', // Rack 2',
+        '  ],',
+      ].join('\n'))
+      expect(source).not.toContain('PrivateLocation')
+    })
+
+    it('writes the slug name alone for one without a name', () => {
+      const changes = fixture()
+      changes.auxiliary = [auxiliaryLocation(OUTSIDE, { name: null, slugName: 'rack-2' })]
+      const { files } = generateConstructFiles(changes)
+      expect(file(files, URL_MONITOR)).toContain('    \'rack-2\',\n  ],\n')
+    })
+
+    it('takes the physical ID of the resource when the payload has none', () => {
+      const changes = fixture()
+      changes.auxiliary = [{ type: 'private-location', physicalId: OUTSIDE, payload: { slugName: 'rack-2' } }]
+      const { files } = generateConstructFiles(changes)
+      expect(file(files, URL_MONITOR)).toContain('    \'rack-2\',\n  ],\n')
+    })
+
+    it('still refers to one generated in the same run by its variable', () => {
+      const changes = withRack()
+      changes.auxiliary!.push(auxiliaryLocation('bbbbbbbb-0000-4000-8000-000000000001', {
+        name: 'Office',
+        slugName: 'office',
+      }))
+      const { files } = generateConstructFiles(changes)
+      expect(file(files, URL_MONITOR)).toContain('    officeLocation,\n    \'rack-2\', // Rack 2\n')
+    })
+
+    it('refers to one whose slug the project declares by ID', () => {
+      const { files } = generateConstructFiles(withRack(), {
+        referencedNames: { 'private-location': { [OUTSIDE]: 'Rack 2' } },
+        declaredPrivateLocationSlugs: new Set(['rack-2']),
+      })
+      expect(file(files, URL_MONITOR)).toContain(`    PrivateLocation.fromId('${OUTSIDE}'), // Rack 2\n`)
+    })
+
+    it('refers to a friend by its export rather than by slug name', () => {
+      const changes: ImportChanges = {
+        ...without(withRack(), 'playwright-suite'),
+        friends: [{ type: 'private-location', logicalId: 'rack', physicalId: OUTSIDE }],
+      }
+      const program = new Program({
+        rootDirectory: '.',
+        constructFileSuffix: '.check',
+        specFileSuffix: '.spec',
+        language: 'typescript',
+      })
+      const failures = generateIntoProgram(changes, program, new ConstructCodegen(program), {
+        friendExport: (type, logicalId) => type === 'private-location' && logicalId === 'rack'
+          ? { type, logicalId, filePath: 'shared/locations.check.ts', exportName: 'rackLocation' }
+          : undefined,
+      })
+      expect(failures).toEqual([])
+      const source = program.render().find(({ path }) => path.replace(/\\/g, '/') === URL_MONITOR)
+      expect(source?.content.toString()).toContain('    officeLocation,\n    rackLocation,\n')
+    })
+
+    it('refers to one assigned to a group by slug name', () => {
+      const { files, failures } = generateConstructFiles({
+        resources: [
+          { type: 'check-group', logicalId: 'backend', physicalId: 42, payload: { id: 42, name: 'Backend' } },
+          {
+            type: 'private-location-group-assignment',
+            logicalId: 'assignment',
+            physicalId: 'assignment',
+            payload: { privateLocationId: OUTSIDE, groupId: 42 },
+          },
+        ],
+        auxiliary: [auxiliaryLocation(OUTSIDE, { name: 'Rack 2', slugName: 'rack-2' })],
+      })
+      expect(failures).toEqual([])
+      expect(files.map(({ content }) => content).join('\n')).toContain([
+        '  privateLocations: [',
+        '    \'rack-2\', // Rack 2',
+        '  ],',
+      ].join('\n'))
+    })
+
+    it.each([
+      ['without a slug name', { id: OUTSIDE, name: 'Rack 2' }],
+      ['with a slug name that is not a string', { id: OUTSIDE, slugName: 2 }],
+      ['with a name that is not a string', { id: OUTSIDE, slugName: 'rack-2', name: 2 }],
+      ['without an ID', { slugName: 'rack-2' }],
+      ['without a payload', undefined],
+    ])('refuses one %s', (_, payload) => {
+      const changes = fixture()
+      changes.auxiliary = [{ type: 'private-location', payload }]
+      expect(() => generateConstructFiles(changes)).toThrow(new RegExp(
+        '^Failed to process auxiliary resource \'private-location:[^\']*\': Error: Invalid auxiliary private location$',
+      ))
+    })
+  })
+
   describe('compared with writing the program to disk', () => {
     let rootDirectory: string
 
