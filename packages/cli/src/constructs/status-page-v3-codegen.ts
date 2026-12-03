@@ -97,7 +97,7 @@ export class StatusPageV3Codegen extends Codegen<StatusPageV3Resource> {
   }
 
   prepare (logicalId: string, resource: StatusPageV3Resource, context: Context): void {
-    const filePath = context.filePath('resources/status-pages', resource.name, {
+    const filePath = context.constructFilePath('resources/status-pages', resource.name, {
       unique: true,
     })
 

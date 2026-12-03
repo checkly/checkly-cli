@@ -238,7 +238,9 @@ function redactionOf (rule: GenerateDiffRedaction): GenerateDiffRedaction {
  *
  * A Playwright check suite's `playwrightConfigPath` reads as
  * `generateConstructFiles` writes it for the suite as it is now, on both
- * sides.
+ * sides, in the codegen's default layout: the diff takes no
+ * `GenerateOptions.constructFilePath`, so a suite exported to a path of the
+ * caller's choosing may read a config path relative to another directory.
  *
  * The result is empty when nothing changed. Otherwise the construct diff
  * comes first, each region opening with a `hunk` line (a consumer printing

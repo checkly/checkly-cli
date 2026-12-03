@@ -61,7 +61,7 @@ export class StatusPageCodegen extends Codegen<StatusPageResource> {
       return
     }
 
-    const filePath = context.filePath('resources/status-pages', resource.name, {
+    const filePath = context.constructFilePath('resources/status-pages', resource.name, {
       unique: true,
     })
 

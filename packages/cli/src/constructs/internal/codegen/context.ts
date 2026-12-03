@@ -70,15 +70,62 @@ const splitExt = (filePath: string): [string, string] => {
 
 export class FilePath {
   fullPath: string
+  readonly #supportDirectory: string | undefined
 
-  constructor (fullPath: string) {
+  /**
+   * @param supportDirectory Where the construct's own support files go; see
+   * `supportDirectory`. Absent, they go next to the construct file.
+   */
+  constructor (fullPath: string, supportDirectory?: string) {
     this.fullPath = fullPath
+    this.#supportDirectory = supportDirectory
   }
 
   get extless (): string {
     const [value] = splitExt(this.fullPath)
     return value
   }
+
+  /**
+   * The directory a construct's own support files (scripts, local snippet
+   * aliases, a dashboard's style) go to: the construct file's directory,
+   * unless the path came from `ContextOptions.constructFilePath`, which gives
+   * every construct a directory of its own (see `Context.constructFilePath`).
+   */
+  get supportDirectory (): string {
+    return this.#supportDirectory ?? path.dirname(this.fullPath)
+  }
+
+  /**
+   * The path, without extensions, of the construct's spec file: next to the
+   * construct file and named after it, or inside its own support directory
+   * when it has one (`foo/foo` for `foo.check.ts`). Its name may hold dots
+   * (`api.v1/api.v1`); `Program.staticSpecFile` adds the suffix whatever
+   * the name looks like.
+   */
+  get specPath (): string {
+    return this.#supportDirectory === undefined
+      ? this.extless
+      : path.join(this.#supportDirectory, path.basename(this.#supportDirectory))
+  }
+}
+
+// Where the codegen puts what resources share, lower-cased for
+// `Context.constructFilePath`'s comparisons: the snippets (`snippetFilePath`),
+// the `secrets` file of `secret()` references (`key-value-pair-codegen.ts`)
+// and the project's config (`generateChecklyConfigFile`).
+const SHARED_SNIPPETS = 'snippets'
+const SHARED_FILES = ['secrets.ts', 'checkly.config.ts']
+
+/**
+ * The support directory of a construct file named by the caller (see
+ * `Context.constructFilePath`): the file's path without its extension and a
+ * `.check` suffix, so `checks/foo.check.ts` gets `checks/foo`, and a name
+ * with dots of its own (`a.b.check.ts`) keeps them (`a.b`).
+ */
+function supportDirectoryOf (filePath: string): string {
+  const { dir, name } = path.parse(filePath)
+  return path.join(dir, name.endsWith('.check') ? name.slice(0, -'.check'.length) : name)
 }
 
 /**
@@ -219,6 +266,43 @@ export interface ContextOptions {
    * `PlaywrightCheckCodegen` (`constructs/playwright-check-codegen.ts`).
    */
   playwrightConfigRelativeTo?: PlaywrightConfigRelativeTo
+  /**
+   * Set by `generateConstructFiles` from `GenerateOptions.constructFilePath`,
+   * never by `checkly import` or the deploy preview: the construct file a
+   * resource is written to, relative to the root of the generated code and
+   * with its extension. It must answer for every resource that has a
+   * construct file of its own. See `Context.constructFilePath`.
+   */
+  constructFilePath?: (resource: CodegenResource) => string | undefined
+  /**
+   * Set by `generateConstructFiles` from `GenerateOptions.blankSecrets`,
+   * never by `checkly import`: a secret variable, header or query parameter,
+   * and a locked one whose value the reader may not see, is written with an
+   * empty string as its value (`{ key, value: '', secret: true }`), instead
+   * of a `secret('KEY')` reference from a generated `secrets` file, which
+   * fails to load unless `CHECKLY_SECRET_<KEY>` is set.
+   */
+  blankSecrets?: boolean
+  /**
+   * Set by `generateConstructFiles` from
+   * `GenerateOptions.secretEnvironmentVariables`, never by `checkly import`:
+   * the environment variable a resource's credential field is read from in
+   * the generated code instead of being written as a literal, or
+   * `undefined` to write the value. Asked only about alert channels; see
+   * `GenerateOptions.secretEnvironmentVariables`.
+   */
+  secretEnvironmentVariables?: (type: string, physicalId: string | number, field: string) => string | undefined
+}
+
+/**
+ * A resource as `generateIntoProgram` hands it to the codegens: what
+ * `ContextOptions.constructFilePath` is asked about.
+ */
+export interface CodegenResource {
+  type: string
+  logicalId: string
+  physicalId?: string | number
+  payload: unknown
 }
 
 /**
@@ -306,7 +390,21 @@ export class Context {
   /** See `ContextOptions.playwrightConfigRelativeTo`; `undefined` outside an export. */
   readonly playwrightConfigRelativeTo: PlaywrightConfigRelativeTo | undefined
 
+  readonly #constructFilePath: ((resource: CodegenResource) => string | undefined) | undefined
+  /** See `ContextOptions.blankSecrets`. */
+  readonly blankSecrets: boolean
+  readonly #secretEnvironmentVariables: ContextOptions['secretEnvironmentVariables']
+  #currentResource: CodegenResource | undefined
+  // The construct file and support directory `constructFilePath` gave each
+  // resource (`type:logicalId`), normalized and in lower case, so that paths
+  // differing only in case, which meet on a case-insensitive file system,
+  // count as the same.
+  #claims = new Map<string, { file: string, directory: string }>()
+
   constructor (options: ContextOptions = {}) {
+    this.#constructFilePath = options.constructFilePath
+    this.blankSecrets = options.blankSecrets ?? false
+    this.#secretEnvironmentVariables = options.secretEnvironmentVariables
     this.maskedValues = options.maskedValues
     this.playwrightConfigRelativeTo = options.playwrightConfigRelativeTo
     this.#spelledOut = options.spelledOut ?? new Set()
@@ -505,6 +603,96 @@ export class Context {
       candidate = path.join(...parts)
     // eslint-disable-next-line no-constant-condition
     } while (true)
+  }
+
+  /**
+   * Runs `fn` with `resource` as the resource being generated, which
+   * `constructFilePath` asks `ContextOptions.constructFilePath` about.
+   */
+  generating<T> (resource: CodegenResource, fn: () => T): T {
+    const previous = this.#currentResource
+    this.#currentResource = resource
+    try {
+      return fn()
+    } catch (err) {
+      // A resource that fails, in `prepare` or in `gencode`, gives back the
+      // path it claimed, for the resources judged after it.
+      this.#claims.delete(`${resource.type}:${resource.logicalId}`)
+      throw err
+    } finally {
+      this.#currentResource = previous
+    }
+  }
+
+  /**
+   * The file a resource's construct is written to. Without
+   * `ContextOptions.constructFilePath`, the codegen's own choice
+   * (`filePath`). With it, the path it gives for the resource being
+   * generated (see `generating`), and the construct's own support files go
+   * to a directory named after the file (`FilePath.supportDirectory`:
+   * `checks/foo/setup-script.ts` for `checks/foo.check.ts`), so that two
+   * constructs written to one directory never share a support file.
+   * Snippets the account shares stay where `snippetFilePath` puts them.
+   *
+   * @throws Error if the option gives no path for the resource, or one that
+   * is absolute, leaves the root (`..`), has no extension or no name before
+   * it, or meets another resource's files or the shared ones (see
+   * `GenerateOptions.constructFilePath`).
+   */
+  constructFilePath (parent: string, hint: string, options?: FilenameOptions): FilePath {
+    const resource = this.#currentResource
+    if (this.#constructFilePath === undefined || resource === undefined) {
+      return this.filePath(parent, hint, options)
+    }
+    const owner = `${resource.type}:${resource.logicalId}`
+
+    const chosen = this.#constructFilePath(resource)
+    if (chosen === undefined) {
+      throw new Error(`No construct file path was given for resource '${owner}'.`)
+    }
+    const relative = relativeFilename(chosen)
+    if (relative === undefined || path.extname(relative) === '') {
+      throw new Error(`Invalid construct file path '${chosen}': it must be relative to the root, `
+        + `stay below it and have an extension.`)
+    }
+    const fullPath = path.normalize(relative)
+    const supportDirectory = supportDirectoryOf(fullPath)
+    if (path.basename(supportDirectory) === '' || supportDirectory === path.dirname(fullPath)) {
+      throw new Error(`Invalid construct file path '${chosen}': it needs a name before its extension.`)
+    }
+
+    const file = fullPath.toLowerCase()
+    const directory = supportDirectory.toLowerCase()
+    const within = (candidate: string, folder: string) =>
+      candidate === folder || candidate.startsWith(folder + path.sep)
+
+    // The shared snippets (and their `snippets/snippets/` aliases), the
+    // shared `secrets` file and the project's config belong to no resource,
+    // and neither file can also be a directory.
+    if (within(file, SHARED_SNIPPETS) || within(directory, SHARED_SNIPPETS)
+      || SHARED_FILES.some(shared => within(file, shared) || directory === shared)) {
+      throw new Error(`Construct file path '${chosen}' collides with the shared snippets, secrets or project config.`)
+    }
+    for (const [other, claim] of this.#claims) {
+      // `within` the other's file as well: a file name used as a directory.
+      if (other !== owner && (within(file, claim.file)
+        || within(claim.file, file)
+        || within(file, claim.directory)
+        || within(directory, claim.directory)
+        || within(directory, claim.file)
+        || within(claim.file, directory)
+        || within(claim.directory, file))) {
+        throw new Error(`Construct file path '${chosen}' collides with the files of resource '${other}'.`)
+      }
+    }
+    this.#claims.set(owner, { file, directory })
+
+    return new FilePath(fullPath, supportDirectory)
+  }
+
+  /** See `ContextOptions.secretEnvironmentVariables`. */
+  secretEnvironmentVariable (type: string, physicalId: string | number, field: string): string | undefined {
+    return this.#secretEnvironmentVariables?.(type, physicalId, field)
   }
 
   importVariable (locator: GeneratedVariableLocator, file: GeneratedFile): IdentifierValue {

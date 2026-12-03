@@ -18,7 +18,7 @@ export class GrpcMonitorCodegen extends Codegen<GrpcMonitorResource> {
   }
 
   gencode (logicalId: string, resource: GrpcMonitorResource, context: Context): void {
-    const filePath = context.filePath('resources/grpc-monitors', resource.name, {
+    const filePath = context.constructFilePath('resources/grpc-monitors', resource.name, {
       tags: resource.tags,
       unique: true,
     })

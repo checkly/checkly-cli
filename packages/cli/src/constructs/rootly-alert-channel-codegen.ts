@@ -1,6 +1,6 @@
 import { Codegen, Context, ImportSafetyViolation } from './internal/codegen/index.js'
 import { decl, expr, ident } from '../sourcegen/index.js'
-import { buildAlertChannelProps } from './alert-channel-codegen.js'
+import { buildAlertChannelProps, valueForAlertChannelUrl } from './alert-channel-codegen.js'
 import { WebhookAlertChannelResource, WebhookAlertChannelResourceConfig } from './webhook-alert-channel-codegen.js'
 import { RootlyAlertChannel } from './rootly-alert-channel.js'
 
@@ -52,7 +52,7 @@ export class RootlyAlertChannelCodegen extends Codegen<RootlyAlertChannelResourc
 
     const { name } = resource.config
 
-    const filename = context.filePath('resources/alert-channels/rootly', name, {
+    const filename = context.constructFilePath('resources/alert-channels/rootly', name, {
       unique: true,
     })
 
@@ -78,7 +78,7 @@ export class RootlyAlertChannelCodegen extends Codegen<RootlyAlertChannelResourc
           builder.string(logicalId)
           builder.object(builder => {
             builder.string('name', config.name)
-            builder.string('url', config.url)
+            builder.value('url', valueForAlertChannelUrl(context, resource.id, config.url))
 
             // validateSafety guarantees exactly one `secret` header. In a
             // preview its value is the mask, which prints as is.
