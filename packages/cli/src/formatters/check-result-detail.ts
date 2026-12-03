@@ -449,7 +449,7 @@ function formatBrowserResultMd (browser: BrowserCheckResult): string[] {
     }
   }
 
-  if (browser.errors.length > 0) {
+  if (browser.errors?.length) {
     lines.push('')
     lines.push('### Errors')
     for (const err of browser.errors) {
@@ -1112,8 +1112,8 @@ function formatErrorEntry (err: unknown): string {
   return String(err)
 }
 
-function appendErrors (lines: string[], errors: unknown[]): void {
-  if (errors.length === 0) return
+function appendErrors (lines: string[], errors: unknown[] | undefined): void {
+  if (!errors?.length) return
   lines.push('', heading('ERRORS', 2, 'terminal'))
   for (const err of errors) lines.push(chalk.red(`  ${formatErrorEntry(err)}`))
 }

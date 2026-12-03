@@ -15,6 +15,8 @@ import {
   apiCheckResult,
   apiCheckResultWithError,
   apiCheckResultWithoutRunData,
+  browserCheckResultWithoutRunData,
+  multiStepCheckResultWithoutRunData,
   browserCheckResult,
   browserCheckResultWithObjectErrors,
   multiStepCheckResult,
@@ -92,7 +94,7 @@ describe('formatResultDetail', () => {
     })
   })
 
-  describe('API check result without run data', () => {
+  describe('Result without run data', () => {
     it.each(['terminal', 'md'] as const)('renders only the top-level fields in %s output', format => {
       const withoutSubResult = { ...apiCheckResultWithoutRunData, apiCheckResult: null }
       expect(formatResultDetail(apiCheckResultWithoutRunData, format))
@@ -108,6 +110,14 @@ describe('formatResultDetail', () => {
     it('shows a cancelled result as cancelled', () => {
       const result = formatResultDetail({ ...apiCheckResultWithoutRunData, status: 'CANCELLED' }, 'md')
       expect(result).toContain('| Status | cancelled |')
+    })
+
+    it.each([
+      ['browser', browserCheckResultWithoutRunData],
+      ['multi-step', multiStepCheckResultWithoutRunData],
+    ])('shows a running %s result as running', (_, result) => {
+      expect(stripAnsi(formatResultDetail(result, 'terminal'))).toMatch(/Status:\s+running/)
+      expect(formatResultDetail(result, 'md')).toContain('| Status | running |')
     })
 
     it('keeps the outcome of a finished test session result', () => {
