@@ -713,6 +713,64 @@ describe('generateConstructDiff', () => {
     expect(lines.at(-1)).toBe('note: /components/9f8e/componentId: {"$ref":"old-component"} -> {"$ref":"component"}')
   })
 
+  describe('a private location outside the code', () => {
+    const RACK = 'bbbbbbbb-0000-4000-8000-000000000002'
+    const auxiliary = [{ type: 'private-location', physicalId: RACK, payload: { id: RACK, name: 'Rack 2', slugName: 'rack-2' } }]
+    const assigned = () => apiCheck({
+      privateLocationAssignments: [{ id: 5, privateLocationId: RACK, checkId: 'chk-uuid' }],
+    })
+    // The assignment is reported on the deploy-only list, and the codegen
+    // renders the current assignments on both sides.
+    const assignmentChanges: GenerateDiffChange[] = [
+      { path: '/name', before: 'Old', after: 'Orders API' },
+      { path: '/privateLocations/7a7a', after: { $id: RACK } },
+    ]
+    const privateLocations = (lines: string[]) => {
+      const start = lines.findIndex(line => line.endsWith('privateLocations: ['))
+      return lines.slice(start, start + 3)
+    }
+
+    it('renders an assigned private location as its slug on both sides, as generateConstructFiles does', () => {
+      const lines = plain(drift(assigned(), assignmentChanges, { auxiliary }, { context: Infinity }))
+      expect(privateLocations(lines)).toEqual(['   privateLocations: [', '     \'rack-2\',', '   ],'])
+      expect(changedLines(lines)).toEqual(['-  name: \'Old\',', '+  name: \'Orders API\','])
+      // An import plan carries the assignment as a resource of its own.
+      const { files } = generateConstructFiles({
+        resources: [
+          { type: 'check', logicalId: 'orders-api', payload: assigned() },
+          {
+            type: 'private-location-check-assignment',
+            logicalId: 'assignment',
+            payload: { privateLocationId: RACK, checkId: 'chk-uuid' },
+          },
+        ],
+        auxiliary,
+      })
+      expect(files[0].content).toContain('  privateLocations: [\n    \'rack-2\',\n  ],\n')
+    })
+
+    it('renders it as fromId() when the project declares its slug', () => {
+      const lines = plain(drift(assigned(), assignmentChanges, { auxiliary }, {
+        context: Infinity,
+        declaredPrivateLocationSlugs: new Set(['rack-2']),
+      }))
+      expect(privateLocations(lines)).toEqual([
+        '   privateLocations: [',
+        `     PrivateLocation.fromId('${RACK}'),`,
+        '   ],',
+      ])
+    })
+
+    it('renders it as fromId() without the auxiliary private locations, as before', () => {
+      const lines = plain(drift(assigned(), assignmentChanges, {}, { context: Infinity }))
+      expect(privateLocations(lines)).toEqual([
+        '   privateLocations: [',
+        `     PrivateLocation.fromId('${RACK}'),`,
+        '   ],',
+      ])
+    })
+  })
+
   it('notes a change to the deploy-only private location list', () => {
     const lines = plain(drift(apiCheck({ name: 'New' }), [
       { path: '/name', before: 'Old', after: 'New' },
@@ -1053,6 +1111,94 @@ describe('generateConstructDiff', () => {
         deployed: page('Then'),
         changes: [{ path: '/description', before: 'Then', after: 'Now' }],
       })).toEqual([`context ${opener}`])
+    })
+  })
+
+  describe('a Playwright check suite', () => {
+    const SUITE_TEST_COMMAND = 'npx playwright test --config playwright.config.ts --project chromium mobile --grep \'@smoke|@critical\''
+
+    const suite = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+      id: 'suite-uuid',
+      checkType: 'PLAYWRIGHT',
+      name: 'Storefront smoke suite',
+      frequency: 10,
+      activated: true,
+      muted: false,
+      locations: ['eu-west-1'],
+      tags: [],
+      groupId: null,
+      testCommand: SUITE_TEST_COMMAND,
+      installCommand: 'npm ci',
+      useGlobalAlertSettings: true,
+      environmentVariables: [],
+      alertChannelSubscriptions: [],
+      privateLocationAssignments: [],
+      ...overrides,
+    })
+
+    const suiteDrift = (
+      payload: Record<string, unknown>,
+      deployed: Record<string, unknown>,
+      changes: GenerateDiffChange[],
+    ) =>
+      plain(generateConstructDiff({
+        resource: { type: 'check', logicalId: 'storefront-smoke', payload },
+        deployed,
+        changes,
+        redactions: CHECK_RULES,
+      }, { context: Infinity }))
+
+    it('draws a frequency change with the config path generateConstructFiles writes', () => {
+      const lines = suiteDrift(suite(), suite({ frequency: 5 }), [{ path: '/frequency', before: 5, after: 10 }])
+      expect(changedLines(lines)).toEqual([
+        '-  frequency: Frequency.EVERY_5M,',
+        '+  frequency: Frequency.EVERY_10M,',
+      ])
+      const configLine = '  playwrightConfigPath: \'../../../playwright.config.ts\','
+      expect(lines).toContain(` ${configLine}`)
+      const { files } = generateConstructFiles({ resources: [{ type: 'check', logicalId: 'storefront-smoke', payload: suite() }] })
+      expect(files[0].content).toContain(`${configLine}\n`)
+    })
+
+    it('keeps the config path on both sides when the file the construct is written to changed', () => {
+      // The tag names the file, two directories deeper than the default one.
+      const tagged = suite({ tags: ['checkly-import-filename:team/smoke'] })
+      const lines = suiteDrift(suite(), tagged, [{ path: '/tags', before: tagged.tags, after: [] }])
+      expect(lines).toContain('   playwrightConfigPath: \'../../../playwright.config.ts\',')
+      expect(changedLines(lines).filter(line => line.includes('playwrightConfigPath'))).toEqual([])
+    })
+
+    it('draws only the test command when a command without a config replaced the default one', () => {
+      const payload = suite({ testCommand: 'yarn playwright test' })
+      const lines = suiteDrift(payload, { ...payload, testCommand: 'npx playwright test' }, [
+        { path: '/testCommand', before: 'npx playwright test', after: 'yarn playwright test' },
+      ])
+      // The changed property is spelled out on both sides, the default included.
+      expect(changedLines(lines)).toEqual([
+        '-  testCommand: \'npx playwright test\',',
+        '+  testCommand: \'yarn playwright test\',',
+      ])
+    })
+
+    it('lists a deleted suite\'s changes, as for any resource without a current payload, without an import refusal', () => {
+      const lines = plain(generateConstructDiff({
+        deployed: suite({ frequency: 5 }),
+        changes: [{ path: '/frequency', before: 5 }],
+        redactions: CHECK_RULES,
+      } as unknown as GenerateDiffInput))
+      expect(lines).toEqual(['reason: (the resource has no payload to render)', 'note: /frequency: 5 -> (absent)'])
+    })
+
+    it('writes the placeholder config path on both sides for a test command that names none', () => {
+      const payload = suite({ testCommand: 'npx playwright test' })
+      const lines = suiteDrift(payload, { ...payload, frequency: 5 }, [{ path: '/frequency', before: 5, after: 10 }])
+      expect(changedLines(lines)).toEqual([
+        '-  frequency: Frequency.EVERY_5M,',
+        '+  frequency: Frequency.EVERY_10M,',
+      ])
+      expect(lines).toContain(
+        '   playwrightConfigPath: \'../../../playwright.config.ts\', // Placeholder: point this at the project\'s Playwright config.',
+      )
     })
   })
 })

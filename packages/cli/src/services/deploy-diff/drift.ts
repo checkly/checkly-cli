@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 
 import type { Resource, ResourceType } from '../../constructs/construct-codegen.js'
-import type { ProjectDefaults, ReferencedNames } from '../../constructs/internal/codegen/index.js'
+import type { PlaywrightConfigRelativeTo, ProjectDefaults, ReferencedNames } from '../../constructs/internal/codegen/index.js'
 import { SINGLE_RETRY_ELSEWHERE } from '../../constructs/internal/default-retry-strategy.js'
 import type { DiffChange, DiffEntry } from '../../rest/projects.js'
 import {
@@ -13,6 +13,7 @@ import {
   note,
   type OriginNote,
   type RenderedLine,
+  type RenderSettings,
   ruleReaches,
   valueAt,
 } from './construct-diff.js'
@@ -778,6 +779,12 @@ export interface DriftDiffInput {
    * a construct not named here goes by its logical id.
    */
   variableNames?: VariableNames
+  /** See `ContextOptions.playwrightConfigRelativeTo`. */
+  playwrightConfigRelativeTo?: PlaywrightConfigRelativeTo
+  /** See `ContextOptions.declaredPrivateLocationSlugs`. */
+  declaredPrivateLocationSlugs?: ReadonlySet<string>
+  /** See `RenderSettings.register`: called on each side's context before it is rendered. */
+  register?: RenderSettings['register']
 }
 
 /**
@@ -813,7 +820,7 @@ export function renderDriftDiff (input: DriftDiffInput): RenderedLine[] {
 
 function renderShown (input: DriftDiffInput, shown: readonly DiffChange[], marked: Set<DiffChange>): RenderedLine[] {
   const { entry, deployed: then, ids, projectDefaults, referencedNames, context, maxLines, keepEmpty = false } = input
-  const { variableNames } = input
+  const { variableNames, playwrightConfigRelativeTo, declaredPrivateLocationSlugs, register } = input
   const changes = entry.changes ?? []
   const secrets = changes.filter(change => change.secret === true)
   if (shown.length === 0 && secrets.length === 0) {
@@ -883,6 +890,9 @@ function renderShown (input: DriftDiffInput, shown: readonly DiffChange[], marke
       spelledOut: spelledOutFromDifference(type, deployed.payload, live.payload),
       projectDefaults,
       referencedNames,
+      playwrightConfigRelativeTo,
+      declaredPrivateLocationSlugs,
+      register,
     },
     originNote: NO_ORIGIN,
     maxLines,

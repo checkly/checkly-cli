@@ -1,5 +1,8 @@
+import path from 'node:path'
+
 import { Codegen, Context } from './internal/codegen/index.js'
-import { expr, GeneratedFile, ident, unknown, Value } from '../sourcegen/index.js'
+import type { FilePath } from './internal/codegen/context.js'
+import { expr, GeneratedFile, ident, lineComment, unknown, Value } from '../sourcegen/index.js'
 import { buildRuntimeCheckProps, type OmittableCheckProp, RuntimeCheckResource } from './check-codegen.js'
 import { PlaywrightCheck, type PlaywrightCheckOmittedProp } from './playwright-check.js'
 
@@ -13,14 +16,17 @@ export const PLAYWRIGHT_CHECK_OMITTED_PROPS = ['retryStrategy'] as const satisfi
  * Generates a `PlaywrightCheck` construct from a Playwright check suite's
  * API representation.
  *
- * The deploy preview is this codegen's consumer: it renders the deployed and
- * the local version of an updated suite as constructs and prints the
- * difference. `checkly import` never writes a suite: the API leaves them out
- * of import plans, because a suite is defined by its uploaded code bundle,
- * which an import plan cannot hand back as source, and the import command
- * refuses one on its own too (`PREVIEW_ONLY_CHECK_TYPES` in
- * `check-codegen.ts`). The code generated here is displayed, not written to
- * a project.
+ * Its consumers are the deploy preview, which renders the deployed and the
+ * local version of an updated suite as constructs and prints the
+ * difference, and the export entries of `checkly/codegen`
+ * (`generateConstructFiles`, `generateConstructDiff`), which hand the
+ * construct to a person to add to the project that holds the suite's
+ * Playwright config and tests. `checkly import` never writes a suite: the
+ * API leaves them out of import plans, because a suite is defined by its
+ * uploaded code bundle, which an import plan cannot hand back as source, and
+ * the import command refuses one on its own too (`IMPORT_REFUSED_CHECK_TYPES`
+ * in `check-codegen.ts`). The construct alone, without the Playwright
+ * project, cannot be deployed.
  *
  * What the API holds differs from what the construct takes. The construct's
  * `playwrightConfigPath`, `pwProjects` and `pwTags` are not stored: the CLI
@@ -31,11 +37,31 @@ export const PLAYWRIGHT_CHECK_OMITTED_PROPS = ['retryStrategy'] as const satisfi
  * wrote it, and prints `testCommand` only when the user's part differs from
  * the package manager's default (the project's current one: a suite deployed
  * under another package manager shows its old default as a `testCommand`
- * the new deploy removes). A command that is not in the CLI's own
- * format is printed whole and `playwrightConfigPath` is left out: the
- * construct requires the prop, but a made-up path would show a change that
- * did not happen. Such a construct would not type-check; the preview only
- * displays it.
+ * the new deploy removes).
+ *
+ * The stored config path is relative to the project root (the folder of the
+ * project's `package.json`), while the construct resolves its
+ * `playwrightConfigPath` relative to its own file. The deploy preview prints
+ * the stored path as it is, since both of its sides read it the same way.
+ * An export (`ContextOptions.playwrightConfigRelativeTo`, set by
+ * `generateConstructFiles` and `generateConstructDiff`) rebases it, assuming
+ * the root of the generated code is that project root: onto the directory
+ * of the file being written (`'generated-file'`), or onto a given directory
+ * (`{ directory }`), which a diff takes from the current suite's file
+ * (`playwrightCheckDirectory`) so that a file renamed since the deploy never
+ * reads as a changed path. A relative path with `\` separators is read with
+ * `/`; an absolute one is kept as it is.
+ *
+ * A command that names no config this codegen can read (one not in the
+ * CLI's own format is printed whole as `testCommand`) gets no
+ * `playwrightConfigPath` in the preview: the construct requires the prop,
+ * but a made-up path would show a change that did not happen, so such a
+ * construct would not type-check; the preview only displays it. An export
+ * writes a placeholder instead, so the construct type-checks: Playwright's
+ * default `playwright.config.ts` at the project root, rebased like a stored
+ * path, with a comment saying it must point at the project's Playwright
+ * config. The comment is the same whatever the command, so the two sides of
+ * a diff never differ by it.
  *
  * Deliberately not printed: the code bundle (`codeBundlePath`,
  * `codeBundleSha256`), the dependency cache hash, the Playwright version, the
@@ -208,17 +234,57 @@ export function unfoldTestCommand (testCommand: string): UnfoldedTestCommand {
 
 const construct = 'PlaywrightCheck'
 
+/** The file a suite's construct is generated into, taken from `context`'s known paths. */
+function constructFilePath (context: Context, resource: PlaywrightCheckResource): FilePath {
+  return context.filePath('resources/playwright-check-suites', resource.name, {
+    tags: resource.tags,
+    isolate: true,
+    unique: true,
+  })
+}
+
+const posixDirname = (filePath: string): string => path.posix.dirname(filePath.replace(/\\/g, '/'))
+
+/**
+ * The directory, with `/` separators, `generateConstructFiles` writes a lone
+ * suite's construct to: a diff's `PlaywrightConfigRelativeTo` directory (see
+ * {@link PlaywrightCheckCodegen}).
+ */
+export function playwrightCheckDirectory (resource: PlaywrightCheckResource): string {
+  return posixDirname(constructFilePath(new Context(), resource).fullPath)
+}
+
+/** An export's placeholder config, relative to the project root (see {@link PlaywrightCheckCodegen}). */
+const PLACEHOLDER_CONFIG_PATH = 'playwright.config.ts'
+
+const PLACEHOLDER_CONFIG_COMMENT = 'Placeholder: point this at the project\'s Playwright config.'
+
+/**
+ * The stored config path, relative to the project root, rebased onto
+ * `directory`. An absolute path is kept as it is: it is not relative to the
+ * project root, so rebasing it would change what it names.
+ */
+function rebasedConfigPath (configPath: string, directory: string): string {
+  const normalized = configPath.replace(/\\/g, '/')
+  if (path.posix.isAbsolute(normalized) || /^[A-Za-z]:/.test(normalized)) {
+    return configPath
+  }
+  return path.posix.relative(directory, normalized)
+}
+
 export class PlaywrightCheckCodegen extends Codegen<PlaywrightCheckResource> {
   describe (resource: PlaywrightCheckResource): string {
     return `Playwright Check Suite: ${resource.name}`
   }
 
   gencode (logicalId: string, resource: PlaywrightCheckResource, context: Context): void {
-    const filePath = context.filePath('resources/playwright-check-suites', resource.name, {
-      tags: resource.tags,
-      isolate: true,
-      unique: true,
-    })
+    const filePath = constructFilePath(context, resource)
+
+    // Where an export rebases the config path to; undefined outside an export.
+    const relativeTo = context.playwrightConfigRelativeTo
+    const configDirectory = relativeTo === undefined
+      ? undefined
+      : relativeTo === 'generated-file' ? posixDirname(filePath.fullPath) : relativeTo.directory
 
     const file = this.program.generatedConstructFile(filePath.fullPath)
 
@@ -232,7 +298,13 @@ export class PlaywrightCheckCodegen extends Codegen<PlaywrightCheckResource> {
             resource.testCommand != null ? unfoldTestCommand(resource.testCommand) : {}
 
           if (playwrightConfigPath !== undefined) {
-            builder.string('playwrightConfigPath', playwrightConfigPath)
+            builder.string('playwrightConfigPath', configDirectory === undefined
+              ? playwrightConfigPath
+              : rebasedConfigPath(playwrightConfigPath, configDirectory))
+          } else if (configDirectory !== undefined) {
+            builder.string('playwrightConfigPath', rebasedConfigPath(PLACEHOLDER_CONFIG_PATH, configDirectory), {
+              trailingComment: lineComment(PLACEHOLDER_CONFIG_COMMENT),
+            })
           }
 
           if (pwProjects !== undefined) {

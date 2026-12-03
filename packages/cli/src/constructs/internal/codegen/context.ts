@@ -210,7 +210,24 @@ export interface ContextOptions {
    * declare none.
    */
   declaredPrivateLocationSlugs?: ReadonlySet<string>
+  /**
+   * Set by the export entries (`generateConstructFiles`,
+   * `generateConstructDiff`), never by the deploy preview or `checkly
+   * import`: where a Playwright check suite's `playwrightConfigPath` is
+   * rebased to, with a placeholder when the suite names no config. Absent,
+   * the stored path is written as it is. The rule is explained at
+   * `PlaywrightCheckCodegen` (`constructs/playwright-check-codegen.ts`).
+   */
+  playwrightConfigRelativeTo?: PlaywrightConfigRelativeTo
 }
+
+/**
+ * Where an export rebases a Playwright check suite's config path to: the
+ * directory of the file being written, or a given directory relative to the
+ * root of the generated code with `/` separators. See
+ * `ContextOptions.playwrightConfigRelativeTo`.
+ */
+export type PlaywrightConfigRelativeTo = 'generated-file' | { directory: string }
 
 /**
  * The project-level check defaults of a `checkly.config`: the shared `checks`
@@ -286,9 +303,12 @@ export class Context {
   readonly projectDefaults: ProjectDefaults | undefined
   readonly #referencedNames: ReferencedNames
   readonly #declaredPrivateLocationSlugs: ReadonlySet<string>
+  /** See `ContextOptions.playwrightConfigRelativeTo`; `undefined` outside an export. */
+  readonly playwrightConfigRelativeTo: PlaywrightConfigRelativeTo | undefined
 
   constructor (options: ContextOptions = {}) {
     this.maskedValues = options.maskedValues
+    this.playwrightConfigRelativeTo = options.playwrightConfigRelativeTo
     this.#spelledOut = options.spelledOut ?? new Set()
     this.projectDefaults = options.projectDefaults
     this.#referencedNames = options.referencedNames ?? {}

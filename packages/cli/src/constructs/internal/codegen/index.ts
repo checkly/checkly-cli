@@ -5,6 +5,7 @@ export {
   type ContextOptions,
   MissingContextVariableMappingError,
   pathsUnder,
+  type PlaywrightConfigRelativeTo,
   type ProjectDefaults,
   type ReferencedNames,
   type ReferencedResourceType,

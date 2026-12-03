@@ -54,6 +54,7 @@ function file (files: GeneratedConstructFile[], filePath: string): string {
 const API_CHECK = 'resources/api-checks/orders-api/orders-api.check.ts'
 const URL_MONITOR = 'resources/url-monitors/homepage.check.ts'
 const RULE = 'resources/status-pages/automation-rules/api-outage.check.ts'
+const PLAYWRIGHT_SUITE = 'resources/playwright-check-suites/storefront-smoke-suite/storefront-smoke-suite.check.ts'
 
 describe('generateConstructFiles', () => {
   it('generates every file of the changes, with paths relative to the root', () => {
@@ -64,6 +65,7 @@ describe('generateConstructFiles', () => {
       'resources/api-checks/orders-api/setup-script.ts',
       'resources/api-checks/orders-api/snippets/auth-helper.ts',
       'resources/api-checks/orders-api/teardown-script.ts',
+      'resources/playwright-check-suites/e2-e-suite/e2-e-suite.check.ts',
       'resources/private-locations/office.check.ts',
       'resources/status-pages/acme-status.check.ts',
       'resources/status-pages/automation-rules/api-outage.check.ts',
@@ -140,14 +142,107 @@ describe('generateConstructFiles', () => {
     expect(file(files, API_CHECK)).toContain('  group: CheckGroupV2.fromId(42),\n')
   })
 
-  it('refuses a Playwright check suite and still generates the rest', () => {
+  it('generates a Playwright check suite\'s construct with its config path rebased onto the file\'s directory', () => {
+    const { files, failures } = generateConstructFiles({
+      resources: [{
+        type: 'check',
+        logicalId: 'storefront-smoke',
+        physicalId: 'eeeeeeee-0000-4000-8000-000000000001',
+        payload: {
+          id: 'eeeeeeee-0000-4000-8000-000000000001',
+          checkType: 'PLAYWRIGHT',
+          name: 'Storefront smoke suite',
+          frequency: 10,
+          activated: true,
+          muted: false,
+          locations: ['eu-west-1', 'us-east-1'],
+          tags: ['storefront'],
+          testCommand: 'npx playwright test --config playwright.config.ts --project chromium mobile --grep \'@smoke|@critical\'',
+          installCommand: 'npm ci',
+          useGlobalAlertSettings: true,
+          codeBundlePath: 'bundles/storefront.tar.gz',
+          codeBundleSha256: 'abc123',
+        },
+      }],
+    }, { projectDefaults: {} })
+    expect(failures).toEqual([])
+    expect(files.map(file => file.path)).toEqual([PLAYWRIGHT_SUITE])
+    expect(file(files, PLAYWRIGHT_SUITE)).toEqual([
+      'import { Frequency, PlaywrightCheck } from \'checkly/constructs\'',
+      '',
+      'new PlaywrightCheck(\'storefront-smoke\', {',
+      '  name: \'Storefront smoke suite\',',
+      '  playwrightConfigPath: \'../../../playwright.config.ts\',',
+      '  pwProjects: [',
+      '    \'chromium\',',
+      '    \'mobile\',',
+      '  ],',
+      '  pwTags: [',
+      '    \'@smoke\',',
+      '    \'@critical\',',
+      '  ],',
+      '  installCommand: \'npm ci\',',
+      '  locations: [',
+      '    \'eu-west-1\',',
+      '    \'us-east-1\',',
+      '  ],',
+      '  tags: [',
+      '    \'storefront\',',
+      '  ],',
+      '  frequency: Frequency.EVERY_10M,',
+      '})',
+      '',
+    ].join('\n'))
+  })
+
+  it('rebases the config path onto a file named by the suite\'s tag', () => {
+    const { files } = generateConstructFiles({
+      resources: [{
+        type: 'check',
+        logicalId: 'suite',
+        payload: {
+          id: 'suite',
+          checkType: 'PLAYWRIGHT',
+          name: 'Suite',
+          tags: ['checkly-import-filename:team/checkout'],
+          testCommand: 'npx playwright test --config e2e/playwright.config.ts',
+        },
+      }],
+    })
+    const [suite] = files
+    expect(suite.path).toEqual('resources/playwright-check-suites/team/checkout/team/checkout.check.ts')
+    expect(suite.content).toContain('  playwrightConfigPath: \'../../../../../e2e/playwright.config.ts\',\n')
+  })
+
+  it('writes a placeholder config path for a suite whose test command names none', () => {
     const { files, failures } = generateConstructFiles(fixture())
-    expect(failures).toHaveLength(1)
-    expect(failures[0].resource.logicalId).toEqual('playwright-suite')
-    expect(failures[0].cause.message)
-      .toEqual('Playwright check suites cannot be imported: their code bundle cannot be unpacked as source.')
-    expect(files.some(file => file.content.includes('PlaywrightCheck'))).toBe(false)
-    expect(files).toHaveLength(14)
+    expect(failures).toEqual([])
+    const source = file(files, 'resources/playwright-check-suites/e2-e-suite/e2-e-suite.check.ts')
+    expect(source).toContain('  playwrightConfigPath: \'../../../playwright.config.ts\', // Placeholder: point this at the project\'s Playwright config.\n')
+    expect(source).not.toContain('codeBundle')
+  })
+
+  it('refuses a Playwright check suite on `checkly import`\'s path and still generates the rest', async () => {
+    const rootDirectory = await mkdtemp(path.join(tmpdir(), 'generate-into-program-'))
+    try {
+      const program = new Program({
+        rootDirectory,
+        constructFileSuffix: '.check',
+        specFileSuffix: '.spec',
+        language: 'typescript',
+      })
+      // As `checkly import` calls it.
+      const failures = generateIntoProgram(fixture(), program, new ConstructCodegen(program), { projectDefaults: {} })
+      expect(failures).toHaveLength(1)
+      expect(failures[0].resource.logicalId).toEqual('playwright-suite')
+      expect(failures[0].cause.message)
+        .toEqual('Playwright check suites cannot be imported: their code bundle cannot be unpacked as source.')
+      await program.realize()
+      expect(program.paths.some(filePath => filePath.includes('playwright-check-suites'))).toBe(false)
+      expect(program.paths).toHaveLength(14)
+    } finally {
+      await rm(rootDirectory, { recursive: true, force: true })
+    }
   })
 
   it('tells the codegens\' failures apart by class', () => {
@@ -218,9 +313,9 @@ describe('generateConstructFiles', () => {
       payload: { id: 'b1', checkType: 'BROWSER', name: 'B1', script: '{{> foo}}' },
     })
     const { files, failures } = generateConstructFiles(changes)
-    expect(failures.map(failure => failure.resource.logicalId).sort()).toEqual(['b1', 'playwright-suite'])
+    expect(failures.map(failure => failure.resource.logicalId)).toEqual(['b1'])
     expect(files.some(file => file.path.includes('browser-checks'))).toBe(false)
-    expect(files).toHaveLength(14)
+    expect(files).toHaveLength(15)
   })
 
   it('names a file after a resource\'s tag only while the name stays inside the root', () => {
@@ -399,7 +494,7 @@ describe('generateConstructFiles', () => {
       const { files, failures } = generateConstructFiles(withRack(), {
         referencedNames: { 'private-location': { [OUTSIDE]: 'Rack 2' } },
       })
-      expect(failures.map(({ resource }) => resource.logicalId)).toEqual(['playwright-suite'])
+      expect(failures).toEqual([])
       const source = file(files, URL_MONITOR)
       expect(source).toContain([
         '  privateLocations: [',
@@ -408,6 +503,23 @@ describe('generateConstructFiles', () => {
         '  ],',
       ].join('\n'))
       expect(source).not.toContain('PrivateLocation')
+    })
+
+    it('refers to one assigned to a Playwright check suite by slug name', () => {
+      const changes = withRack()
+      changes.resources.push({
+        type: 'private-location-check-assignment',
+        logicalId: 'assignment-suite-outside-plan',
+        physicalId: 'assignment-suite-outside-plan',
+        payload: { privateLocationId: OUTSIDE, checkId: 'dddddddd-0000-4000-8000-000000000001' },
+      })
+      const { files, failures } = generateConstructFiles(changes)
+      expect(failures).toEqual([])
+      expect(file(files, 'resources/playwright-check-suites/e2-e-suite/e2-e-suite.check.ts')).toContain([
+        '  privateLocations: [',
+        '    \'rack-2\',',
+        '  ],',
+      ].join('\n'))
     })
 
     it('takes the physical ID of the resource when the payload has none', () => {

@@ -3,7 +3,7 @@ import path from 'node:path'
 import { docComment, Program } from '../sourcegen/index.js'
 import { ProgramFile, StaticAuxiliaryFile } from '../sourcegen/program.js'
 import { ConstructCodegen, sortResources } from '../constructs/construct-codegen.js'
-import { PREVIEW_ONLY_CHECK_TYPES } from '../constructs/check-codegen.js'
+import { IMPORT_REFUSED_CHECK_TYPES } from '../constructs/check-codegen.js'
 import { Context, type ProjectDefaults, type ReferencedNames } from '../constructs/internal/codegen/index.js'
 import { isSnippet, parseSnippetDependencies } from '../constructs/internal/codegen/snippet.js'
 import type { ConstructExport } from '../constructs/session.js'
@@ -101,6 +101,15 @@ export interface GenerateIntoProgramOptions extends GenerateOptions {
    * generation.
    */
   deferRefusedSnippets?: boolean
+  /**
+   * Whether a check of a type `checkly import` refuses
+   * (`IMPORT_REFUSED_CHECK_TYPES`, such as a Playwright check suite) is
+   * generated rather than reported as a failure with the import's reason.
+   * Off by default, as `checkly import` needs it; the export entries, which
+   * hand the construct to a person rather than write it into a project, turn
+   * it on.
+   */
+  generateImportRefusedCheckTypes?: boolean
 }
 
 /**
@@ -133,7 +142,7 @@ function snippetRefusal (snippet: unknown, parse: boolean): Error | undefined {
  *
  * @throws Error if the resource does not describe a private location.
  */
-function auxiliaryPrivateLocation (
+export function auxiliaryPrivateLocation (
   resource: AuxiliaryResourceSync,
 ): { physicalId: string, slugName: string } {
   const payload = resource.payload
@@ -325,15 +334,14 @@ export function generateIntoProgram<R extends GenerateResource> (
     }
 
     try {
-      // A codegen that exists for the deploy preview only must not
-      // write a construct here: a suite that reaches a plan (an API
-      // without the rule that leaves them out) is reported as not
-      // importable instead.
-      const previewOnly = resource.type === 'check'
-        ? PREVIEW_ONLY_CHECK_TYPES.get(resource.payload?.checkType)
+      // A check type `checkly import` refuses must not be written into a
+      // project: a suite that reaches a plan (an API without the rule that
+      // leaves them out) is reported as not importable instead.
+      const importRefusal = resource.type === 'check' && options.generateImportRefusedCheckTypes !== true
+        ? IMPORT_REFUSED_CHECK_TYPES.get(resource.payload?.checkType)
         : undefined
-      if (previewOnly !== undefined) {
-        throw new Error(previewOnly)
+      if (importRefusal !== undefined) {
+        throw new Error(importRefusal)
       }
       codegen.gencode(resource.logicalId, resource as any, context)
     } catch (cause) {
@@ -401,9 +409,8 @@ function unusedSnippetPaths (context: Context): Set<string> {
  * anything the failed resource would have contributed. The
  * reason is an `UnsupportedResourceTypeError` for a resource type no codegen
  * covers, an `ImportSafetyViolation` or `UnsupportedScriptError` for a
- * resource whose content cannot be converted, or a plain `Error` otherwise
- * (a Playwright check suite, whose code bundle cannot be unpacked as
- * source, among them). An error raised while a construct expression is
+ * resource whose content cannot be converted, or a plain `Error` otherwise.
+ * An error raised while a construct expression is
  * being built reaches `failures` wrapped in a plain `Error` that adds where
  * it happened, so look for these classes along the `cause` chain.
  *
@@ -412,6 +419,12 @@ function unusedSnippetPaths (context: Context): Set<string> {
  * snippet the codegen cannot convert fails only a resource that uses it,
  * with the reason (such as an `UnsupportedScriptError`) on the `cause`
  * chain.
+ *
+ * A Playwright check suite is generated as its `PlaywrightCheck` construct
+ * alone, without the Playwright project its code bundle holds (config,
+ * tests, dependencies), which cannot be unpacked as source. Its
+ * `playwrightConfigPath` assumes the root of the generated code is the
+ * project's `package.json` folder (see `PlaywrightCheckCodegen`).
  *
  * Friends (resources an import plan says the project already declares) are
  * not accepted, since there is no project to import them from: a `friends`
@@ -450,13 +463,18 @@ export function generateConstructFiles (
       language: 'typescript',
     })
     const codegen = new ConstructCodegen(program)
-    const context = new Context({ projectDefaults, referencedNames, declaredPrivateLocationSlugs })
+    const context = new Context({
+      projectDefaults,
+      referencedNames,
+      declaredPrivateLocationSlugs,
+      playwrightConfigRelativeTo: 'generated-file',
+    })
 
     const round = generateIntoProgram(
       { resources, auxiliary: changes.auxiliary },
       program,
       codegen,
-      { context, deferRefusedSnippets: true },
+      { context, deferRefusedSnippets: true, generateImportRefusedCheckTypes: true },
     )
 
     if (round.length === 0) {

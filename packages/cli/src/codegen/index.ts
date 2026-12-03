@@ -5,6 +5,12 @@
  * Importing this entry has no side effects: it reads no configuration or
  * credentials and touches no disk, and generating code does neither.
  *
+ * Unlike `checkly import`, it also generates a Playwright check suite: its
+ * `PlaywrightCheck` construct alone, without the Playwright project (config,
+ * tests, dependencies) its code bundle holds, assuming the root of the
+ * generated code is the project's `package.json` folder (see
+ * `generateConstructFiles`).
+ *
  * Unlike `checkly import`, it knows no project, so it accepts no resources
  * the project already declares (an import plan's `friends`): a reference to
  * a resource the generated code does not declare renders as `fromId()`.
@@ -17,6 +23,10 @@
  * Checkly since its last deploy) as a diff of the same generated code, from
  * the resource as it is now, the resource as its last deploy left it (in
  * the deploy payload's vocabulary) and the changes a deploy plan reports.
+ * Given the same auxiliary private locations and
+ * `declaredPrivateLocationSlugs`, it refers to private locations as
+ * `generateConstructFiles` does; an entry `generateConstructFiles` would
+ * refuse is skipped instead, and its references stay `fromId()`.
  *
  * @experimental Intended for Checkly's own services. Its API is not covered
  * by semver guarantees until stated otherwise, and may change in any
