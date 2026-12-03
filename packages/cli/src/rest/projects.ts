@@ -367,6 +367,13 @@ export interface ImportPlanOptions {
   preview?: boolean
   filters?: ImportPlanFilter[]
   friends?: ImportPlanFriend[]
+  /**
+   * The auxiliary resource types the client can generate code for besides
+   * snippets, which the plan then lists in `changes.auxiliary`. Only
+   * `private-location` exists: the private locations the plan's checks and
+   * groups are assigned to that are neither in the plan nor friends.
+   */
+  auxiliaryTypes?: Array<'private-location'>
 }
 
 export interface ImportPlanChanges {
@@ -1121,6 +1128,7 @@ class Projects extends RestResource {
     const payload = {
       filters: options?.filters,
       friends: options?.friends,
+      auxiliaryTypes: options?.auxiliaryTypes,
     }
     try {
       const logicalIdParam = encodeURIComponent(logicalId)

@@ -8,8 +8,6 @@ import { Session } from '../../../constructs/session.js'
 import ImportPlanCommand from '../plan.js'
 import { createCommandContext } from '../../__tests__/helpers/command-context.js'
 
-// `checkly import` generates code to live in the loaded project, so a check
-// prop the project's `checks` defaults supply is left out of the construct.
 describe('import plan code generation', () => {
   let directory: string
 
@@ -23,29 +21,11 @@ describe('import plan code generation', () => {
     await rm(directory, { recursive: true, force: true })
   })
 
-  it('generates against the loaded project\'s check defaults', async () => {
-    Session.checkDefaults = { muted: true }
-
+  // Runs `checkly import` on a debug import plan file holding `changes` and
+  // returns the directory the code is written to.
+  async function generateFromPlanFile (changes: unknown): Promise<string> {
     const planFile = path.join(directory, 'plan.json')
-    await writeFile(planFile, JSON.stringify({
-      id: 'plan',
-      changes: {
-        resources: [{
-          type: 'check',
-          logicalId: 'homepage',
-          physicalId: 'homepage',
-          payload: {
-            id: 'homepage',
-            checkType: 'URL',
-            name: 'Homepage',
-            muted: true,
-            activated: true,
-            frequency: 10,
-            request: { url: 'https://www.example.com' },
-          },
-        }],
-      },
-    }))
+    await writeFile(planFile, JSON.stringify({ id: 'plan', changes }))
 
     const root = path.join(directory, 'out')
     const ctx = createCommandContext({
@@ -70,6 +50,31 @@ describe('import plan code generation', () => {
       Object.defineProperty(command, name, { value: ctx[name], writable: true })
     }
     await command.run()
+    return root
+  }
+
+  const homepage = (payload: Record<string, unknown> = {}) => ({
+    type: 'check',
+    logicalId: 'homepage',
+    physicalId: 'homepage',
+    payload: {
+      id: 'homepage',
+      checkType: 'URL',
+      name: 'Homepage',
+      muted: true,
+      activated: true,
+      frequency: 10,
+      request: { url: 'https://www.example.com' },
+      ...payload,
+    },
+  })
+
+  // `checkly import` generates code to live in the loaded project, so a check
+  // prop the project's `checks` defaults supply is left out of the construct.
+  it('generates against the loaded project\'s check defaults', async () => {
+    Session.checkDefaults = { muted: true }
+
+    const root = await generateFromPlanFile({ resources: [homepage()] })
 
     const source = await readFile(path.join(root, 'resources/url-monitors/homepage.check.ts'), 'utf8')
     expect(source).toContain('new UrlMonitor(\'homepage\', {')
@@ -78,5 +83,26 @@ describe('import plan code generation', () => {
     // A project without the default would spell out `activated` only when it
     // differs from the backend's; it does not.
     expect(source).not.toContain('activated')
+  })
+
+  // A debug plan file is generated without a project, so no slug counts as
+  // declared by it.
+  it('refers to an auxiliary private location by slug name', async () => {
+    const id = 'bbbbbbbb-0000-4000-8000-000000000002'
+    const root = await generateFromPlanFile({
+      resources: [
+        homepage(),
+        {
+          type: 'private-location-check-assignment',
+          logicalId: 'assignment',
+          physicalId: 'assignment',
+          payload: { privateLocationId: id, checkId: 'homepage' },
+        },
+      ],
+      auxiliary: [{ type: 'private-location', physicalId: id, payload: { id, name: 'Rack 2', slugName: 'rack-2' } }],
+    })
+
+    const source = await readFile(path.join(root, 'resources/url-monitors/homepage.check.ts'), 'utf8')
+    expect(source).toContain('  privateLocations: [\n    \'rack-2\',\n  ],\n')
   })
 })

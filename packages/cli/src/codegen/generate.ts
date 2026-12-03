@@ -20,7 +20,11 @@ export interface GenerateResource {
 /**
  * The resources to generate code for, in the shape of an import plan's
  * `changes`: the resources themselves and the account data they refer to
- * (`auxiliary`, such as the snippets a check's scripts use).
+ * (`auxiliary`): the snippets a check's scripts use (`snippet`, the stored
+ * snippet as its payload), and the private locations a check or group is
+ * assigned to that are not among the resources (`private-location`, with
+ * the payload `{ id, slugName }`; other fields are ignored), which the
+ * generated code then refers to by slug name.
  */
 export interface GenerateChanges<R extends GenerateResource = GenerateResource> {
   resources: R[]
@@ -51,6 +55,14 @@ export interface GenerateOptions {
    * name in a trailing comment.
    */
   referencedNames?: ReferencedNames
+  /**
+   * The slug names of the private locations the project the code is
+   * generated for declares, exported or not. An auxiliary private location
+   * with one of these slugs is referred to with `fromId()` instead of its
+   * slug, which the deploy of such a project refuses. Absent, the project is
+   * taken to declare none.
+   */
+  declaredPrivateLocationSlugs?: ReadonlySet<string>
 }
 
 /** A resource the codegen could not generate, and why. */
@@ -79,8 +91,8 @@ export interface GenerateIntoProgramOptions extends GenerateOptions {
   friendExport?: (type: FriendResourceSync['type'], logicalId: string) => ConstructExport | undefined
   /**
    * The context to generate against, for a caller that reads it afterwards.
-   * Without it, one is created from `projectDefaults` and `referencedNames`,
-   * which are then the only options it takes.
+   * Without it, one is created from `projectDefaults`, `referencedNames` and
+   * `declaredPrivateLocationSlugs`, which are then the only options it takes.
    */
   context?: Context
   /**
@@ -112,6 +124,25 @@ function snippetRefusal (snippet: unknown, parse: boolean): Error | undefined {
     }
     return cause
   }
+}
+
+/**
+ * The private location an auxiliary `private-location` resource describes.
+ * Its ID (the payload's `id`, or the resource's physical ID) and slug name
+ * must be strings.
+ *
+ * @throws Error if the resource does not describe a private location.
+ */
+function auxiliaryPrivateLocation (
+  resource: AuxiliaryResourceSync,
+): { physicalId: string, slugName: string } {
+  const payload = resource.payload
+  const physicalId = payload?.id ?? resource.physicalId
+  const slugName = payload?.slugName
+  if (typeof physicalId !== 'string' || typeof slugName !== 'string') {
+    throw new Error(`Invalid auxiliary private location`)
+  }
+  return { physicalId, slugName }
 }
 
 type FriendType = FriendResourceSync['type']
@@ -157,6 +188,7 @@ export function generateIntoProgram<R extends GenerateResource> (
   const context = options.context ?? new Context({
     projectDefaults: options.projectDefaults,
     referencedNames: options.referencedNames,
+    declaredPrivateLocationSlugs: options.declaredPrivateLocationSlugs,
   })
 
   const failures = new Map<string, GenerateFailure<R>>()
@@ -219,6 +251,11 @@ export function generateIntoProgram<R extends GenerateResource> (
 
             context.registerAuxiliarySnippetFile(snippet.id, snippetFile)
 
+            break
+          }
+          case 'private-location': {
+            const { physicalId, slugName } = auxiliaryPrivateLocation(resource)
+            context.registerAuxiliaryPrivateLocationSlug(physicalId, slugName)
             break
           }
           default:
@@ -379,12 +416,16 @@ function unusedSnippetPaths (context: Context): Set<string> {
  * Friends (resources an import plan says the project already declares) are
  * not accepted, since there is no project to import them from: a `friends`
  * field is ignored, and a reference to any resource outside `changes`
- * renders as `fromId()`, with its name from `referencedNames` when given.
+ * renders as `fromId()`, with its name from `referencedNames` when given. A
+ * private location outside `changes` that `auxiliary` lists renders as its
+ * slug name instead, unless its slug is in `declaredPrivateLocationSlugs`.
  *
  * @experimental See the `checkly/codegen` entry: intended for Checkly's own
  * services, and not covered by semver guarantees until stated otherwise.
  *
- * @throws Error if an auxiliary resource is of a type other than `snippet`.
+ * @throws Error if an auxiliary resource is of a type other than `snippet`
+ * or `private-location`, or an auxiliary private location lacks its ID or
+ * slug name.
  */
 export function generateConstructFiles (
   changes: GenerateChanges,
@@ -392,7 +433,7 @@ export function generateConstructFiles (
 ): GenerateResult {
   // Only the fields the entry documents are passed on, whatever a caller
   // from plain JavaScript hands in.
-  const { projectDefaults, referencedNames } = options
+  const { projectDefaults, referencedNames, declaredPrivateLocationSlugs } = options
   const failures: GenerateFailure[] = []
   let resources = changes.resources
 
@@ -409,7 +450,7 @@ export function generateConstructFiles (
       language: 'typescript',
     })
     const codegen = new ConstructCodegen(program)
-    const context = new Context({ projectDefaults, referencedNames })
+    const context = new Context({ projectDefaults, referencedNames, declaredPrivateLocationSlugs })
 
     const round = generateIntoProgram(
       { resources, auxiliary: changes.auxiliary },

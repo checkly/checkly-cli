@@ -7,7 +7,7 @@ import { EnvironmentVariable } from './environment-variable.js'
 import { FrequencyResource, valueForFrequency } from './frequency-codegen.js'
 import { valueForKeyValuePair } from './key-value-pair-codegen.js'
 import { RetryStrategyResource, valueForRetryStrategy } from './retry-strategy-codegen.js'
-import { valueForPrivateLocationFromId } from './private-location-codegen.js'
+import { valueForPrivateLocationReference } from './private-location-codegen.js'
 import { valueForAlertChannelFromId } from './alert-channel-codegen.js'
 import { isRetiredRegion } from '../helpers/constants.js'
 
@@ -105,23 +105,7 @@ function buildCheckGroupProps (
   if (privateLocationIds !== undefined) {
     builder.array('privateLocations', builder => {
       for (const privateLocationId of privateLocationIds) {
-        try {
-          const privateLocationVariable = context.lookupPrivateLocation(privateLocationId)
-          const id = context.importVariable(privateLocationVariable, genfile)
-          builder.value(id)
-        } catch {
-          try {
-            const privateLocationVariable = context.lookupFriendPrivateLocation(privateLocationId)
-            const id = context.importFriendVariable(privateLocationVariable, genfile)
-            builder.value(id)
-          } catch {
-            builder.value(valueForPrivateLocationFromId(
-              genfile,
-              privateLocationId,
-              context.referencedName('private-location', privateLocationId),
-            ))
-          }
-        }
+        builder.value(valueForPrivateLocationReference(genfile, privateLocationId, context))
       }
     })
   }

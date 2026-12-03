@@ -151,6 +151,54 @@ describe('parseProject()', () => {
     })
   })
 
+  // Generated code refers to a private location outside the project by its
+  // slug name, while an import plan pre-creates the assignments that a
+  // `PrivateLocation.fromId()` reference makes. The two must agree, or the
+  // first deploy after an import would duplicate the assignments.
+  describe('external-private-location-project', () => {
+    const externalId = '6a1fbd84-7d43-4c0e-9d1e-0b6f6c0b2a11'
+    let fixt: FixtureSandbox
+
+    beforeAll(async () => {
+      fixt = await FixtureSandbox.create({
+        source: path.join(__dirname, 'project-parser-fixtures', 'external-private-location-project'),
+      })
+    }, DEFAULT_FIXT_TIMEOUT)
+
+    afterAll(async () => {
+      await fixt?.destroy()
+    })
+
+    it('assigns a location referred to by slug name as one referred to by ID', async () => {
+      const output = await parseProject(
+        fixt,
+        '--inject-private-location',
+        `${externalId}:external-location`,
+      )
+
+      expect(output.diagnostics.fatal).toBe(false)
+      const assignments = output.payload.resources
+        .filter(({ type }) => type.startsWith('private-location'))
+        .map(({ type, logicalId }) => ({ type, logicalId }))
+        .sort((a, b) => a.logicalId.localeCompare(b.logicalId))
+      expect(assignments).toEqual([
+        { type: 'private-location', logicalId: `private-location-${externalId}` },
+        {
+          type: 'private-location-check-assignment',
+          logicalId: `private-location-check-assignment#from-id-check#private-location-${externalId}`,
+        },
+        {
+          type: 'private-location-check-assignment',
+          logicalId: `private-location-check-assignment#slug-check#private-location-${externalId}`,
+        },
+        {
+          type: 'private-location-group-assignment',
+          logicalId: `private-location-group-assignment#slug-group#private-location-${externalId}`,
+        },
+      ])
+    })
+  })
+
   describe('typescript-project', () => {
     let fixt: FixtureSandbox
 
