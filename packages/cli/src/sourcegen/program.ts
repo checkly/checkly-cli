@@ -16,6 +16,11 @@ export interface ProgramOptions {
   constructHeaders?: Header[]
   specFileSuffix: string
   language: 'typescript' | 'javascript'
+  /**
+   * The longest line, in characters, a named import may take before its
+   * items are put on lines of their own. Defaults to 80.
+   */
+  maxLineLength?: number
 }
 
 export class Program {
@@ -150,7 +155,7 @@ export class Program {
     for (const file of this.#generatedFiles.values()) {
       const output = new Output()
       try {
-        file.render(output)
+        file.render(output, { maxLineLength: this.#options.maxLineLength })
       } catch (cause) {
         const fullFilePath = path.resolve(this.#options.rootDirectory, file.path)
         throw new Error(`Failed to render output file '${fullFilePath}': ${cause}`, { cause })
@@ -304,9 +309,11 @@ export class GeneratedFile extends ProgramFile {
    * of what a deploy would change, say — passes false: the generated-file
    * header and the import list belong to the file, not to the construct, and
    * an import path invented for an in-memory render would be noise.
+   * `maxLineLength` defaults to 80; a named import longer than that is
+   * rendered with one imported item per line.
    */
-  render (output: Output, options: { scaffolding?: boolean } = {}): void {
-    const { scaffolding = true } = options
+  render (output: Output, options: { scaffolding?: boolean, maxLineLength?: number } = {}): void {
+    const { scaffolding = true, maxLineLength = 80 } = options
 
     if (scaffolding) {
       for (const header of this.#headers) {
@@ -318,30 +325,25 @@ export class GeneratedFile extends ProgramFile {
 
     if (scaffolding && this.#namedImports.size > 0) {
       for (const [pkg, imports] of this.#namedImports.entries()) {
-        output.append('import')
-        output.cosmeticWhitespace()
-        output.append('{')
-        let first = true
-        for (const { identifier, alias } of sortNamedImports(imports)) {
-          if (!first) {
-            output.append(',')
-          }
-          output.cosmeticWhitespace()
-          first = false
-          output.append(identifier)
-          if (alias !== undefined) {
-            output.significantWhitespace()
-            output.append('as')
-            output.significantWhitespace()
-            output.append(alias)
-          }
+        const items = sortNamedImports(imports).map(({ identifier, alias }) => {
+          return alias === undefined ? identifier : `${identifier} as ${alias}`
+        })
+        const from = `from '${pkg}'`
+        const line = `import { ${items.join(', ')} } ${from}`
+        if (line.length <= maxLineLength) {
+          output.append(line)
+          output.endLine()
+          continue
         }
-        output.cosmeticWhitespace()
-        output.append('}')
-        output.significantWhitespace()
-        output.append('from')
-        output.significantWhitespace()
-        output.append(`'${pkg}'`)
+        output.append('import {')
+        output.increaseIndent()
+        for (const item of items) {
+          output.endLine()
+          output.append(`${item},`)
+        }
+        output.decreaseIndent()
+        output.endLine()
+        output.append(`} ${from}`)
         output.endLine()
       }
     }
