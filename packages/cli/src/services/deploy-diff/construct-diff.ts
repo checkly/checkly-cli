@@ -201,6 +201,8 @@ export interface RenderSettings {
   referencedNames?: ReferencedNames
   /** See `ContextOptions.playwrightConfigRelativeTo`; never set by the deploy preview. */
   playwrightConfigRelativeTo?: PlaywrightConfigRelativeTo
+  /** See `ContextOptions.declaredPrivateLocationSlugs`; never set by the deploy preview. */
+  declaredPrivateLocationSlugs?: ReadonlySet<string>
   /**
    * Registers what the construct may refer to (other resources of the
    * project) before it is rendered. Without it a reference is rendered by
@@ -220,7 +222,8 @@ function renderSide (
   maskedValues: ReadonlySet<string>,
   settings: RenderSettings,
 ): string {
-  const { variableNames, spelledOut, projectDefaults, referencedNames, playwrightConfigRelativeTo, register } = settings
+  const { variableNames, spelledOut, projectDefaults, referencedNames, register } = settings
+  const { playwrightConfigRelativeTo, declaredPrivateLocationSlugs } = settings
   const program = new Program({
     rootDirectory: '.',
     constructFileSuffix: '.check',
@@ -233,6 +236,7 @@ function renderSide (
     projectDefaults,
     referencedNames,
     playwrightConfigRelativeTo,
+    declaredPrivateLocationSlugs,
   })
   const codegen = new SideCodegen(program, variableNames)
   register?.(context, program)

@@ -23,6 +23,10 @@
  * Checkly since its last deploy) as a diff of the same generated code, from
  * the resource as it is now, the resource as its last deploy left it (in
  * the deploy payload's vocabulary) and the changes a deploy plan reports.
+ * Given the same auxiliary private locations and
+ * `declaredPrivateLocationSlugs`, it refers to private locations as
+ * `generateConstructFiles` does; an entry `generateConstructFiles` would
+ * refuse is skipped instead, and its references stay `fromId()`.
  *
  * @experimental Intended for Checkly's own services. Its API is not covered
  * by semver guarantees until stated otherwise, and may change in any

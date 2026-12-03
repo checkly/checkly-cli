@@ -713,6 +713,64 @@ describe('generateConstructDiff', () => {
     expect(lines.at(-1)).toBe('note: /components/9f8e/componentId: {"$ref":"old-component"} -> {"$ref":"component"}')
   })
 
+  describe('a private location outside the code', () => {
+    const RACK = 'bbbbbbbb-0000-4000-8000-000000000002'
+    const auxiliary = [{ type: 'private-location', physicalId: RACK, payload: { id: RACK, name: 'Rack 2', slugName: 'rack-2' } }]
+    const assigned = () => apiCheck({
+      privateLocationAssignments: [{ id: 5, privateLocationId: RACK, checkId: 'chk-uuid' }],
+    })
+    // The assignment is reported on the deploy-only list, and the codegen
+    // renders the current assignments on both sides.
+    const assignmentChanges: GenerateDiffChange[] = [
+      { path: '/name', before: 'Old', after: 'Orders API' },
+      { path: '/privateLocations/7a7a', after: { $id: RACK } },
+    ]
+    const privateLocations = (lines: string[]) => {
+      const start = lines.findIndex(line => line.endsWith('privateLocations: ['))
+      return lines.slice(start, start + 3)
+    }
+
+    it('renders an assigned private location as its slug on both sides, as generateConstructFiles does', () => {
+      const lines = plain(drift(assigned(), assignmentChanges, { auxiliary }, { context: Infinity }))
+      expect(privateLocations(lines)).toEqual(['   privateLocations: [', '     \'rack-2\',', '   ],'])
+      expect(changedLines(lines)).toEqual(['-  name: \'Old\',', '+  name: \'Orders API\','])
+      // An import plan carries the assignment as a resource of its own.
+      const { files } = generateConstructFiles({
+        resources: [
+          { type: 'check', logicalId: 'orders-api', payload: assigned() },
+          {
+            type: 'private-location-check-assignment',
+            logicalId: 'assignment',
+            payload: { privateLocationId: RACK, checkId: 'chk-uuid' },
+          },
+        ],
+        auxiliary,
+      })
+      expect(files[0].content).toContain('  privateLocations: [\n    \'rack-2\',\n  ],\n')
+    })
+
+    it('renders it as fromId() when the project declares its slug', () => {
+      const lines = plain(drift(assigned(), assignmentChanges, { auxiliary }, {
+        context: Infinity,
+        declaredPrivateLocationSlugs: new Set(['rack-2']),
+      }))
+      expect(privateLocations(lines)).toEqual([
+        '   privateLocations: [',
+        `     PrivateLocation.fromId('${RACK}'),`,
+        '   ],',
+      ])
+    })
+
+    it('renders it as fromId() without the auxiliary private locations, as before', () => {
+      const lines = plain(drift(assigned(), assignmentChanges, {}, { context: Infinity }))
+      expect(privateLocations(lines)).toEqual([
+        '   privateLocations: [',
+        `     PrivateLocation.fromId('${RACK}'),`,
+        '   ],',
+      ])
+    })
+  })
+
   it('notes a change to the deploy-only private location list', () => {
     const lines = plain(drift(apiCheck({ name: 'New' }), [
       { path: '/name', before: 'Old', after: 'New' },

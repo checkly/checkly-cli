@@ -142,7 +142,7 @@ function snippetRefusal (snippet: unknown, parse: boolean): Error | undefined {
  *
  * @throws Error if the resource does not describe a private location.
  */
-function auxiliaryPrivateLocation (
+export function auxiliaryPrivateLocation (
   resource: AuxiliaryResourceSync,
 ): { physicalId: string, slugName: string } {
   const payload = resource.payload
