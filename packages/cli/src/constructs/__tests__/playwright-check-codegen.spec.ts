@@ -5,9 +5,9 @@ import path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { PlaywrightCheckCodegen, PlaywrightCheckResource, unfoldTestCommand } from '../playwright-check-codegen.js'
-import { PREVIEW_ONLY_CHECK_TYPES } from '../check-codegen.js'
+import { IMPORT_REFUSED_CHECK_TYPES } from '../check-codegen.js'
 import { CheckGroupCodegen, CheckGroupResource } from '../check-group-codegen.js'
-import { Context } from '../internal/codegen/context.js'
+import { Context, type ContextOptions } from '../internal/codegen/context.js'
 import { Session } from '../session.js'
 import { Program } from '../../sourcegen/index.js'
 
@@ -36,6 +36,7 @@ afterEach(() => {
 async function render (
   resource: PlaywrightCheckResource,
   prepare?: (program: Program, context: Context) => void,
+  options: ContextOptions = {},
 ): Promise<string> {
   const program = new Program({
     rootDirectory: await mkdtemp(path.join(rootDirectory, 'render-')),
@@ -43,7 +44,7 @@ async function render (
     specFileSuffix: '.spec',
     language: 'typescript',
   })
-  const context = new Context()
+  const context = new Context(options)
   prepare?.(program, context)
   new PlaywrightCheckCodegen(program).gencode(resource.id, resource, context)
   await program.realize()
@@ -152,8 +153,8 @@ describe('unfoldTestCommand', () => {
 })
 
 describe('PlaywrightCheckCodegen', () => {
-  it('is a preview-only codegen, which checkly import refuses', () => {
-    expect(PREVIEW_ONLY_CHECK_TYPES.get('PLAYWRIGHT')).toMatch(/cannot be imported/)
+  it('is a codegen whose check type checkly import refuses', () => {
+    expect(IMPORT_REFUSED_CHECK_TYPES.get('PLAYWRIGHT')).toMatch(/cannot be imported/)
   })
 
   it('describes the suite', () => {
@@ -234,5 +235,57 @@ describe('PlaywrightCheckCodegen', () => {
     const source = await render(suite({ engine: 'deno', engineVersion: '2' }))
     expect(source).toContain('engine: {\n    name: \'deno\',\n    version: \'2\',\n  }')
     expect(source).not.toContain('Engine')
+  })
+
+  describe('in an export', () => {
+    const exporting = (relativeTo: ContextOptions['playwrightConfigRelativeTo'] = 'generated-file') =>
+      ({ playwrightConfigRelativeTo: relativeTo })
+
+    it('rebases the config path onto the directory of the construct\'s file', async () => {
+      const source = await render(suite({
+        testCommand: `${DEFAULT_TEST_COMMAND} --config 'e2e/pw config.ts' --project chromium`,
+      }), undefined, exporting())
+      // resources/playwright-check-suites/checkout-flows/checkout-flows.check.ts
+      expect(source).toContain('playwrightConfigPath: \'../../../e2e/pw config.ts\',\n')
+    })
+
+    it('rebases the config path onto a given directory, whatever file the construct gets', async () => {
+      const source = await render(suite({ testCommand: `${DEFAULT_TEST_COMMAND} --config playwright.config.ts` }),
+        undefined, exporting({ directory: 'resources/playwright-check-suites/team/checkout' }))
+      expect(source).toContain('playwrightConfigPath: \'../../../../playwright.config.ts\',\n')
+    })
+
+    it('keeps an absolute config path as it is', async () => {
+      const source = await render(suite({ testCommand: `${DEFAULT_TEST_COMMAND} --config /work/playwright.config.ts` }),
+        undefined, exporting())
+      expect(source).toContain('playwrightConfigPath: \'/work/playwright.config.ts\',\n')
+    })
+
+    it('keeps a config path with a drive letter as it is', async () => {
+      const source = await render(suite({ testCommand: `${DEFAULT_TEST_COMMAND} --config C:/work/pw.ts` }),
+        undefined, exporting())
+      expect(source).toContain('playwrightConfigPath: \'C:/work/pw.ts\',\n')
+    })
+
+    it('reads a relative config path with backslash separators with slashes', async () => {
+      const source = await render(suite({ testCommand: `${DEFAULT_TEST_COMMAND} --config 'e2e\\config.ts'` }),
+        undefined, exporting())
+      expect(source).toContain('playwrightConfigPath: \'../../../e2e/config.ts\',\n')
+    })
+
+    it('writes Playwright\'s default config at the project root as a placeholder for a command that names none', async () => {
+      for (const testCommand of [DEFAULT_TEST_COMMAND, null]) {
+        const source = await render(suite({ testCommand }), undefined, exporting())
+        expect(source, String(testCommand)).toContain('playwrightConfigPath: \'../../../playwright.config.ts\','
+          + ' // Placeholder: point this at the project\'s Playwright config.\n')
+      }
+    })
+
+    it('writes the same placeholder beside a command it cannot split, which is kept whole', async () => {
+      const source = await render(suite({ testCommand: 'npx playwright test --workers 2' }), undefined, exporting())
+      expect(source).toContain('playwrightConfigPath: \'../../../playwright.config.ts\','
+        + ' // Placeholder: point this at the project\'s Playwright config.\n')
+      expect(source).toContain('testCommand: \'npx playwright test --workers 2\'')
+    })
   })
 })

@@ -77,9 +77,10 @@ describe('generated code compiles', () => {
     Session.checkDefaults = { shouldFail: true }
     // A Playwright suite's props are unfolded from its test command; the
     // engine is spelled as the construct's own `Engine` for the engines it
-    // offers and as a plain object otherwise. A command that cannot be
-    // unfolded leaves the required `playwrightConfigPath` out and is not
-    // expected to compile, so it is not part of this program.
+    // offers and as a plain object otherwise. In the deploy preview, a
+    // command that names no config leaves the required `playwrightConfigPath`
+    // out and is not expected to compile, so it is generated here only as an
+    // export does it (`exportContext`), with a placeholder path.
     const suite: PlaywrightCheckResource = {
       id: 'suite',
       checkType: 'PLAYWRIGHT',
@@ -100,6 +101,19 @@ describe('generated code compiles', () => {
       engine: 'deno',
       engineVersion: '2',
     }
+    const suiteWithoutConfig: PlaywrightCheckResource = {
+      id: 'suite-without-config',
+      checkType: 'PLAYWRIGHT',
+      name: 'Suite without config',
+      testCommand: 'npx playwright test',
+    }
+    const suiteWithOwnCommand: PlaywrightCheckResource = {
+      id: 'suite-own-command',
+      checkType: 'PLAYWRIGHT',
+      name: 'Suite with its own command',
+      testCommand: 'npx playwright test --workers 2',
+    }
+    const exportContext = new Context({ playwrightConfigRelativeTo: 'generated-file' })
     const group: CheckGroupResource = {
       id: 7,
       name: 'Group',
@@ -173,6 +187,8 @@ describe('generated code compiles', () => {
     new ApiCheckCodegen(program).gencode('sub-minute', subMinute, context)
     new PlaywrightCheckCodegen(program).gencode('suite', suite, context)
     new PlaywrightCheckCodegen(program).gencode('suite-deno', suiteOnUnknownEngine, context)
+    new PlaywrightCheckCodegen(program).gencode('suite-without-config', suiteWithoutConfig, exportContext)
+    new PlaywrightCheckCodegen(program).gencode('suite-own-command', suiteWithOwnCommand, exportContext)
     groupCodegen.gencode('group', group, context)
     new ApiCheckCodegen(program).gencode('retired', onRetiredLocation, context)
     groupCodegen.gencode('group-retired', groupOnRetiredLocation, context)
@@ -181,7 +197,7 @@ describe('generated code compiles', () => {
     await program.realize()
 
     const generated = program.paths.filter(file => file.endsWith('.ts'))
-    expect(generated.length).toBeGreaterThanOrEqual(8)
+    expect(generated.length).toBeGreaterThanOrEqual(10)
     // TypeScript reports file names with forward slashes on every platform.
     const generatedNames = new Set(generated.map(file => file.replaceAll('\\', '/')))
 

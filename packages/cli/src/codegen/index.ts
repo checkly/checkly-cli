@@ -5,6 +5,12 @@
  * Importing this entry has no side effects: it reads no configuration or
  * credentials and touches no disk, and generating code does neither.
  *
+ * Unlike `checkly import`, it also generates a Playwright check suite: its
+ * `PlaywrightCheck` construct alone, without the Playwright project (config,
+ * tests, dependencies) its code bundle holds, assuming the root of the
+ * generated code is the project's `package.json` folder (see
+ * `generateConstructFiles`).
+ *
  * Unlike `checkly import`, it knows no project, so it accepts no resources
  * the project already declares (an import plan's `friends`): a reference to
  * a resource the generated code does not declare renders as `fromId()`.

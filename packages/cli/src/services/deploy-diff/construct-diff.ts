@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { ConstructCodegen } from '../../constructs/construct-codegen.js'
 import type { Resource } from '../../constructs/construct-codegen.js'
-import { Context, renderConstruct, type ProjectDefaults, type ReferencedNames } from '../../constructs/internal/codegen/index.js'
+import {
+  Context,
+  type PlaywrightConfigRelativeTo,
+  type ProjectDefaults,
+  type ReferencedNames,
+  renderConstruct,
+} from '../../constructs/internal/codegen/index.js'
 import type { DiffChange, DiffEntry } from '../../rest/projects.js'
 import { Program } from '../../sourcegen/index.js'
 import { idKey, isMaskedMarker, markChanged, MASK, nodeAt, pointerSegments, preparedVariable, registerUnderCodeName } from './import-shape.js'
@@ -193,6 +199,8 @@ export interface RenderSettings {
   projectDefaults: ProjectDefaults | undefined
   /** See `ContextOptions.referencedNames`: the names a `fromId()` reference carries in a comment. */
   referencedNames?: ReferencedNames
+  /** See `ContextOptions.playwrightConfigRelativeTo`; never set by the deploy preview. */
+  playwrightConfigRelativeTo?: PlaywrightConfigRelativeTo
   /**
    * Registers what the construct may refer to (other resources of the
    * project) before it is rendered. Without it a reference is rendered by
@@ -212,14 +220,20 @@ function renderSide (
   maskedValues: ReadonlySet<string>,
   settings: RenderSettings,
 ): string {
-  const { variableNames, spelledOut, projectDefaults, referencedNames, register } = settings
+  const { variableNames, spelledOut, projectDefaults, referencedNames, playwrightConfigRelativeTo, register } = settings
   const program = new Program({
     rootDirectory: '.',
     constructFileSuffix: '.check',
     specFileSuffix: '.spec',
     language: 'typescript',
   })
-  const context = new Context({ maskedValues, spelledOut, projectDefaults, referencedNames })
+  const context = new Context({
+    maskedValues,
+    spelledOut,
+    projectDefaults,
+    referencedNames,
+    playwrightConfigRelativeTo,
+  })
   const codegen = new SideCodegen(program, variableNames)
   register?.(context, program)
   for (const relation of relations) {

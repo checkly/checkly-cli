@@ -416,14 +416,17 @@ export function buildRuntimeCheckProps (
 }
 
 /**
- * Check types whose codegen exists for the deploy preview only, with the
- * reason `checkly import` gives when it refuses one. A check of such a type
- * is defined by an uploaded code bundle, which an import plan cannot hand
- * back as source, so the import refuses the resource instead of generating
- * a construct without its files (the API leaves such checks out of import
- * plans as well).
+ * Check types `checkly import` refuses, with the reason it gives. A check of
+ * such a type is defined by an uploaded code bundle, which an import plan
+ * cannot hand back as source, so the import refuses the resource instead of
+ * writing a construct without its files into the project (the API leaves
+ * such checks out of import plans as well).
+ *
+ * Their codegen still serves the deploy preview and the export entries of
+ * `checkly/codegen`, which opt out of the refusal
+ * (`GenerateIntoProgramOptions.generateImportRefusedCheckTypes`).
  */
-export const PREVIEW_ONLY_CHECK_TYPES: ReadonlyMap<string, string> = new Map([
+export const IMPORT_REFUSED_CHECK_TYPES: ReadonlyMap<string, string> = new Map([
   ['PLAYWRIGHT', 'Playwright check suites cannot be imported: their code bundle cannot be unpacked as source.'],
 ])
 
