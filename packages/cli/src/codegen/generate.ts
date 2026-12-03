@@ -23,8 +23,8 @@ export interface GenerateResource {
  * (`auxiliary`): the snippets a check's scripts use (`snippet`, the stored
  * snippet as its payload), and the private locations a check or group is
  * assigned to that are not among the resources (`private-location`, with
- * the payload `{ id, name, slugName }`), which the generated code then
- * refers to by slug name.
+ * the payload `{ id, slugName }`; other fields are ignored), which the
+ * generated code then refers to by slug name.
  */
 export interface GenerateChanges<R extends GenerateResource = GenerateResource> {
   resources: R[]
@@ -129,24 +129,20 @@ function snippetRefusal (snippet: unknown, parse: boolean): Error | undefined {
 /**
  * The private location an auxiliary `private-location` resource describes.
  * Its ID (the payload's `id`, or the resource's physical ID) and slug name
- * must be strings; a name is optional, and a null one counts as absent.
+ * must be strings.
  *
  * @throws Error if the resource does not describe a private location.
  */
 function auxiliaryPrivateLocation (
   resource: AuxiliaryResourceSync,
-): { physicalId: string, name?: string, slugName: string } {
+): { physicalId: string, slugName: string } {
   const payload = resource.payload
   const physicalId = payload?.id ?? resource.physicalId
-  const name = payload?.name ?? undefined
-  if (
-    typeof physicalId !== 'string'
-    || typeof payload?.slugName !== 'string'
-    || (name !== undefined && typeof name !== 'string')
-  ) {
+  const slugName = payload?.slugName
+  if (typeof physicalId !== 'string' || typeof slugName !== 'string') {
     throw new Error(`Invalid auxiliary private location`)
   }
-  return { physicalId, name, slugName: payload.slugName }
+  return { physicalId, slugName }
 }
 
 type FriendType = FriendResourceSync['type']
@@ -258,8 +254,8 @@ export function generateIntoProgram<R extends GenerateResource> (
             break
           }
           case 'private-location': {
-            const { physicalId, ...privateLocation } = auxiliaryPrivateLocation(resource)
-            context.registerAuxiliaryPrivateLocation(physicalId, privateLocation)
+            const { physicalId, slugName } = auxiliaryPrivateLocation(resource)
+            context.registerAuxiliaryPrivateLocationSlug(physicalId, slugName)
             break
           }
           default:
@@ -422,8 +418,7 @@ function unusedSnippetPaths (context: Context): Set<string> {
  * field is ignored, and a reference to any resource outside `changes`
  * renders as `fromId()`, with its name from `referencedNames` when given. A
  * private location outside `changes` that `auxiliary` lists renders as its
- * slug name instead, with its name in a trailing comment, unless its slug is
- * in `declaredPrivateLocationSlugs`.
+ * slug name instead, unless its slug is in `declaredPrivateLocationSlugs`.
  *
  * @experimental See the `checkly/codegen` entry: intended for Checkly's own
  * services, and not covered by semver guarantees until stated otherwise.

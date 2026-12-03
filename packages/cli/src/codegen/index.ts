@@ -9,7 +9,7 @@
  * the project already declares (an import plan's `friends`): a reference to
  * a resource the generated code does not declare renders as `fromId()`.
  * The exception is a private location the changes list as auxiliary data
- * (type `private-location`, payload `{ id, name, slugName }`): it renders
+ * (type `private-location`, payload `{ id, slugName }`): it renders
  * as its slug name, unless `GenerateOptions.declaredPrivateLocationSlugs`
  * holds that slug.
  *

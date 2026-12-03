@@ -103,6 +103,6 @@ describe('import plan code generation', () => {
     })
 
     const source = await readFile(path.join(root, 'resources/url-monitors/homepage.check.ts'), 'utf8')
-    expect(source).toContain('  privateLocations: [\n    \'rack-2\', // Rack 2\n  ],\n')
+    expect(source).toContain('  privateLocations: [\n    \'rack-2\',\n  ],\n')
   })
 })

@@ -206,20 +206,10 @@ export interface ContextOptions {
    * a check's or group's `privateLocations` fails the deploy when the project
    * declares a private location with that slug, so a reference to such a
    * location is never written as its slug (see
-   * `lookupAuxiliaryPrivateLocation`). Absent, the project is taken to
+   * `lookupAuxiliaryPrivateLocationSlug`). Absent, the project is taken to
    * declare none.
    */
   declaredPrivateLocationSlugs?: ReadonlySet<string>
-}
-
-/**
- * A private location of the account that the generated code may refer to by
- * its slug name: one an import plan lists as auxiliary data because a
- * resource of the plan is assigned to it.
- */
-export interface AuxiliaryPrivateLocation {
-  name?: string
-  slugName: string
 }
 
 /**
@@ -348,7 +338,7 @@ export class Context {
 
   #privateLocationVariablesByPhysicalId = new Map<string, GeneratedVariableLocator>()
   #privateLocationFriendVariablesByPhysicalId = new Map<string, FriendVariableLocator>()
-  #auxiliaryPrivateLocationsByPhysicalId = new Map<string, AuxiliaryPrivateLocation>()
+  #auxiliaryPrivateLocationSlugsByPhysicalId = new Map<string, string>()
 
   #statusPageServiceVariablesByPhysicalId = new Map<string, GeneratedVariableLocator>()
   #statusPageServiceFriendVariablesByPhysicalId = new Map<string, FriendVariableLocator>()
@@ -624,21 +614,25 @@ export class Context {
     return locator
   }
 
-  registerAuxiliaryPrivateLocation (physicalId: string, privateLocation: AuxiliaryPrivateLocation): void {
-    this.#auxiliaryPrivateLocationsByPhysicalId.set(physicalId, privateLocation)
+  /**
+   * Records the slug name of a private location of the account that the
+   * generated code may refer to by slug: one an import plan lists as
+   * auxiliary data because a resource of the plan is assigned to it.
+   */
+  registerAuxiliaryPrivateLocationSlug (physicalId: string, slugName: string): void {
+    this.#auxiliaryPrivateLocationSlugsByPhysicalId.set(physicalId, slugName)
   }
 
   /**
-   * The auxiliary private location to refer to by its slug name, if any: not
-   * one whose slug the project declares (see
-   * `ContextOptions.declaredPrivateLocationSlugs`).
+   * The slug name to refer to an auxiliary private location by, if any: not
+   * one the project declares (see `ContextOptions.declaredPrivateLocationSlugs`).
    */
-  lookupAuxiliaryPrivateLocation (physicalId: string): AuxiliaryPrivateLocation | undefined {
-    const privateLocation = this.#auxiliaryPrivateLocationsByPhysicalId.get(physicalId)
-    if (privateLocation === undefined || this.#declaredPrivateLocationSlugs.has(privateLocation.slugName)) {
+  lookupAuxiliaryPrivateLocationSlug (physicalId: string): string | undefined {
+    const slugName = this.#auxiliaryPrivateLocationSlugsByPhysicalId.get(physicalId)
+    if (slugName === undefined || this.#declaredPrivateLocationSlugs.has(slugName)) {
       return undefined
     }
-    return privateLocation
+    return slugName
   }
 
   registerPrivateLocationGroupAssignment (privateLocationPhysicalId: string, groupPhysicalId: number) {

@@ -395,7 +395,7 @@ describe('generateConstructFiles', () => {
       ],
     })
 
-    it('refers to one outside the changes by slug name, with its name in a trailing comment', () => {
+    it('refers to one outside the changes by slug name alone, though its name is known', () => {
       const { files, failures } = generateConstructFiles(withRack(), {
         referencedNames: { 'private-location': { [OUTSIDE]: 'Rack 2' } },
       })
@@ -404,17 +404,10 @@ describe('generateConstructFiles', () => {
       expect(source).toContain([
         '  privateLocations: [',
         '    officeLocation,',
-        '    \'rack-2\', // Rack 2',
+        '    \'rack-2\',',
         '  ],',
       ].join('\n'))
       expect(source).not.toContain('PrivateLocation')
-    })
-
-    it('writes the slug name alone for one without a name', () => {
-      const changes = fixture()
-      changes.auxiliary = [auxiliaryLocation(OUTSIDE, { name: null, slugName: 'rack-2' })]
-      const { files } = generateConstructFiles(changes)
-      expect(file(files, URL_MONITOR)).toContain('    \'rack-2\',\n  ],\n')
     })
 
     it('takes the physical ID of the resource when the payload has none', () => {
@@ -431,7 +424,7 @@ describe('generateConstructFiles', () => {
         slugName: 'office',
       }))
       const { files } = generateConstructFiles(changes)
-      expect(file(files, URL_MONITOR)).toContain('    officeLocation,\n    \'rack-2\', // Rack 2\n')
+      expect(file(files, URL_MONITOR)).toContain('    officeLocation,\n    \'rack-2\',\n')
     })
 
     it('refers to one whose slug the project declares by ID', () => {
@@ -479,7 +472,7 @@ describe('generateConstructFiles', () => {
       expect(failures).toEqual([])
       expect(files.map(({ content }) => content).join('\n')).toContain([
         '  privateLocations: [',
-        '    \'rack-2\', // Rack 2',
+        '    \'rack-2\',',
         '  ],',
       ].join('\n'))
     })
@@ -487,7 +480,6 @@ describe('generateConstructFiles', () => {
     it.each([
       ['without a slug name', { id: OUTSIDE, name: 'Rack 2' }],
       ['with a slug name that is not a string', { id: OUTSIDE, slugName: 2 }],
-      ['with a name that is not a string', { id: OUTSIDE, slugName: 'rack-2', name: 2 }],
       ['without an ID', { slugName: 'rack-2' }],
       ['without a payload', undefined],
     ])('refuses one %s', (_, payload) => {

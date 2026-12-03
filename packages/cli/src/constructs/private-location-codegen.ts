@@ -30,8 +30,8 @@ export function valueForPrivateLocationFromId (genfile: GeneratedFile, physicalI
  * A reference to the private location `physicalId` for a `privateLocations`
  * list in `genfile`, in order of preference: the variable of the private
  * location generated in this run, the project's own export of it (a friend),
- * its slug name with its name as a trailing comment (an auxiliary private
- * location whose slug the project does not declare), or `fromId()`.
+ * its slug name (an auxiliary private location whose slug the project does
+ * not declare), or `fromId()` with its name as a trailing comment.
  */
 export function valueForPrivateLocationReference (
   genfile: GeneratedFile,
@@ -52,9 +52,9 @@ export function valueForPrivateLocationReference (
     }
   }
 
-  const auxiliary = context.lookupAuxiliaryPrivateLocation(physicalId)
-  if (auxiliary !== undefined) {
-    return namedReference(new StringValue(auxiliary.slugName), auxiliary.name)
+  const slugName = context.lookupAuxiliaryPrivateLocationSlug(physicalId)
+  if (slugName !== undefined) {
+    return new StringValue(slugName)
   }
 
   return valueForPrivateLocationFromId(
