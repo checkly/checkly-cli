@@ -14,6 +14,7 @@ import type { CheckResult } from '../../rest/check-results.js'
 import {
   apiCheckResult,
   apiCheckResultWithError,
+  apiCheckResultWithoutRunData,
   browserCheckResult,
   browserCheckResultWithObjectErrors,
   multiStepCheckResult,
@@ -88,6 +89,22 @@ describe('formatResultDetail', () => {
     it('renders terminal snapshot', () => {
       const result = stripAnsi(formatResultDetail(apiCheckResultWithError, 'terminal'))
       expect(result).toMatchSnapshot('api-result-with-error-terminal')
+    })
+  })
+
+  describe('API check result without run data', () => {
+    it('renders terminal output without request and response sections', () => {
+      const result = stripAnsi(formatResultDetail(apiCheckResultWithoutRunData, 'terminal'))
+      expect(result).toContain('My API Check')
+      expect(result).not.toContain('REQUEST')
+      expect(result).not.toContain('RESPONSE')
+    })
+
+    it('renders markdown output without request and response sections', () => {
+      const result = formatResultDetail(apiCheckResultWithoutRunData, 'md')
+      expect(result).toContain('# My API Check')
+      expect(result).not.toContain('## Request')
+      expect(result).not.toContain('## Response')
     })
   })
 
