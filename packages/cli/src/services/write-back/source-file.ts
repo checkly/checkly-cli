@@ -304,15 +304,20 @@ export function isChecklyRequire (node: Node | null | undefined): boolean {
 /** A name that can be written as an identifier: a variable, or an object key without quotes. */
 export const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
 
-/** The names `checkly/constructs` exports for a construct's class; empty for a class of the user's own. */
-export function exportedNamesOf (construct: Construct): Set<string> {
+/** The names `checkly/constructs` exports a class under; empty for a class of the user's own. */
+export function exportedNamesOfClass (constructClass: unknown): Set<string> {
   const names = new Set<string>()
   for (const [name, value] of Object.entries(constructs)) {
-    if (value === construct.constructor) {
+    if (value === constructClass) {
       names.add(name)
     }
   }
   return names
+}
+
+/** The names `checkly/constructs` exports for a construct's class; empty for a class of the user's own. */
+export function exportedNamesOf (construct: Construct): Set<string> {
+  return exportedNamesOfClass(construct.constructor)
 }
 
 /** Whether a node is `new <Class>('<logicalId>', …)` of a class one of `locals` is bound to. */
@@ -336,21 +341,16 @@ function isConstructCall (
  * without guessing what the code means.
  */
 export function findConstructOptions (
-  { program }: ParsedSource,
+  source: ParsedSource,
   logicalId: string,
   exportedNames: ReadonlySet<string>,
 ): TSESTree.ObjectExpression {
-  const locals = checklyBindings(program, exportedNames)
+  const locals = checklyBindings(source.program, exportedNames)
   const names = [...exportedNames].sort().join(' or ')
   if (locals.size === 0) {
     throw new WriteBackSkipped(`${names} is not imported from checkly in this file`)
   }
-  const matches: TSESTree.NewExpression[] = []
-  for (const node of walk(program)) {
-    if (isConstructCall(node, locals, logicalId)) {
-      matches.push(node)
-    }
-  }
+  const matches = findConstructCalls(source, logicalId, exportedNames)
   if (matches.length === 0) {
     throw new WriteBackSkipped(`no \`new ${[...locals].sort().join('|')}('${logicalId}', …)\` found in this file`)
   }
@@ -365,6 +365,28 @@ export function findConstructOptions (
     throw new WriteBackSkipped('its options spread another object')
   }
   return options
+}
+
+/**
+ * Every `new <Class>('<logicalId>', …)` in the file, where `<Class>` is
+ * bound to one of `exportedNames` from a checkly package, in source order.
+ */
+export function findConstructCalls (
+  { program }: ParsedSource,
+  logicalId: string,
+  exportedNames: ReadonlySet<string>,
+): TSESTree.NewExpression[] {
+  const locals = checklyBindings(program, exportedNames)
+  const matches: TSESTree.NewExpression[] = []
+  if (locals.size === 0) {
+    return matches
+  }
+  for (const node of walk(program)) {
+    if (isConstructCall(node, locals, logicalId)) {
+      matches.push(node)
+    }
+  }
+  return matches
 }
 
 /**

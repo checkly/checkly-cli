@@ -61,7 +61,7 @@ import { WebhookAlertChannel } from '../../../constructs/webhook-alert-channel.j
 
 vi.mock('../literal-edit.js', async importOriginal => {
   const original = await importOriginal<typeof import('../literal-edit.js')>()
-  return { ...original, evaluateLiteral: vi.fn(original.evaluateLiteral) }
+  return { ...original, holdsValue: vi.fn(original.holdsValue) }
 })
 
 /**
@@ -359,11 +359,11 @@ describe('planWriteBack', () => {
       groupId: 7,
       retryStrategy: { type: 'FIXED' },
       script: 'console.log(1)',
-      environmentVariables: [{ key: 'TOKEN', value: 'shh', locked: true }],
+      environmentVariables: [{ key: 'TOKEN', value: '', locked: true }],
       request: {
         url: 'https://example.com',
         method: 'GET',
-        headers: [{ key: 'auth', value: 'shh', locked: true }],
+        headers: [{ key: 'auth', value: '', locked: true }],
         basicAuth: { username: 'u', password: 'p' },
       },
     }
@@ -404,11 +404,105 @@ describe('planWriteBack', () => {
       'check api /script: not a property this tool can update',
       'check api /environmentVariables: a secret changed; Checkly does not return its value',
       'check api /codeBundle: a new code bundle: content, not a property',
-      'check api request.headers: contains a locked or secret value that Checkly does not return',
       'check api request.basicAuth: contains a locked or secret value that Checkly does not return',
       'check api request.url: Checkly reported two different current values',
       'check api activated: Checkly reported two different current values',
+      // The code holds no header list to keep the locked value from.
+      'check api request.headers: contains a locked or secret value that Checkly does not return',
     ])
+  })
+
+  it('writes a list holding a locked value with the value the code holds for it', async () => {
+    const source = `import { ApiCheck } from 'checkly/constructs'
+
+new ApiCheck('api', {
+  name: 'API',
+  environmentVariables: [{ key: 'STAGE', value: 'prod' }, { key: 'TOKEN', value: 'in-code', locked: true }],
+  request: { url: 'https://example.com', method: 'GET' },
+})
+`
+    await declare('api.check.ts', source, () => {
+      new ApiCheck('api', {
+        name: 'API',
+        environmentVariables: [{ key: 'STAGE', value: 'prod' }, { key: 'TOKEN', value: 'in-code', locked: true }],
+        request: { url: 'https://example.com', method: 'GET' },
+      })
+    })
+    const masked = { $masked: 'same' }
+    const plan = await planWriteBack({
+      diff: [apiEntry({
+        before: {
+          ...apiEntry().before,
+          environmentVariables: [{ key: 'STAGE', value: 'staging', locked: false }, { key: 'TOKEN', value: '', locked: true }],
+        },
+        changes: [{
+          path: '/environmentVariables',
+          origin: 'remote',
+          before: [{ key: 'STAGE', value: 'prod', locked: false }, { key: 'TOKEN', value: masked, locked: true }],
+          after: [{ key: 'STAGE', value: 'staging', locked: false }, { key: 'TOKEN', value: masked, locked: true }],
+        }],
+      })],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([])
+    expect(plan.applied.map(line => [line.property, line.rendered])).toEqual([[
+      'environmentVariables',
+      '[{ key: \'STAGE\', value: \'staging\', locked: false }, { key: \'TOKEN\', value: \'in-code\', locked: true }]',
+    ]])
+  })
+
+  it('writes a list holding a secret with the expression the code reads it through', async () => {
+    const source = `import { ApiCheck } from 'checkly/constructs'
+import { secret } from 'checkly/util'
+
+new ApiCheck('api', {
+  name: 'API',
+  environmentVariables: [{ key: 'STAGE', value: 'prod' }, { key: 'TOKEN', value: secret('TOKEN'), secret: true }],
+  request: { url: 'https://example.com', method: 'GET' },
+})
+`
+    await declare('api.check.ts', source, () => {
+      new ApiCheck('api', {
+        name: 'API',
+        environmentVariables: [{ key: 'STAGE', value: 'prod' }, { key: 'TOKEN', value: 'from-the-environment', secret: true }],
+        request: { url: 'https://example.com', method: 'GET' },
+      })
+    })
+    const masked = { $masked: 'same' }
+    const plan = await planWriteBack({
+      diff: [apiEntry({
+        before: {
+          ...apiEntry().before,
+          environmentVariables: [{ key: 'STAGE', value: 'staging' }, { key: 'TOKEN', value: '', secret: true }],
+        },
+        changes: [{
+          path: '/environmentVariables',
+          origin: 'remote',
+          before: [{ key: 'STAGE', value: 'prod' }, { key: 'TOKEN', value: masked, secret: true }],
+          after: [{ key: 'STAGE', value: 'staging' }, { key: 'TOKEN', value: masked, secret: true }],
+        }],
+      })],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([])
+    expect(plan.files[0].text).toBe(source.replace('value: \'prod\'', 'value: \'staging\''))
+  })
+
+  it('has nothing to keep for an empty basic auth the code leaves out', async () => {
+    await declare('api.check.ts', API_SOURCE, () => {
+      new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
+    })
+    const plan = await planWriteBack({
+      diff: [apiEntry({
+        changes: [{ path: '/request/basicAuth/username', origin: 'remote', before: 'u', after: '' }],
+      })],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([])
+    expect(plan.files).toEqual([])
   })
 
   it('writes a long value from `before` when the change only carries its hash', async () => {
@@ -1363,8 +1457,8 @@ new DnsMonitor('dns', { name: 'Dns', request: { recordType: 'A', query: 'example
     expect(plan.applied).toEqual([])
     expect(plan.skipped.map(describeSkip)).toEqual([
       'check grpc /request/grpcConfig/metadata: a secret changed; Checkly does not return its value',
-      'check grpc2 request.grpcConfig.metadata: contains a locked or secret value that Checkly does not return',
       'check ssl request.sslConfig.securityBaseline: Checkly reported two different current values',
+      'check grpc2 request.grpcConfig.metadata: contains a locked or secret value that Checkly does not return',
       'check ssl request.sslConfig.serverName: Checkly has no value for request.sslConfig.serverName; edit the property by hand',
       'check dns request.nameServer: written together with request.port',
       'check dns request.port: request.port is the variable dnsPort, not a plain literal',
@@ -1468,12 +1562,12 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
         channel('slackapp', { slackChannels: ['C1', 'C2'] }, [remote('/config/slackChannels', ['C1'], ['C1', 'C2'])]),
         // A header list whose values are all secret is reported as a secret; a
         // list change that somehow is not still cannot be written from the
-        // blanked values.
+        // blanked values when the code holds no literal to keep them from.
         channel('webhook', { url: '', method: 'PUT', headers: [{ key: 'k', value: '', locked: false }] }, [
           remote('/config/method', 'POST', 'PUT'), remote('/config/headers', undefined, undefined, true),
         ]),
         channel('webhook2', { url: '', name: 'Hook 2', headers: [{ key: 'k', value: '', locked: false }] }, [
-          remote('/config/name', 'Hook2', 'Hook 2'), remote('/config/headers', [], [{ key: 'k', value: '' }]),
+          remote('/config/name', 'Hook2', 'Hook 2'), remote('/config/headers', [], [{ key: 'k', value: '', locked: false }]),
         ]),
         channel('opsgenie', { apiKey: '', region: 'US' }, [
           remote('/config/region', 'EU', 'US'), remote('/config/apiKey', { $masked: 'same' }, { $masked: 'changed' }, true),
@@ -1506,7 +1600,6 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
       'alert-channel email /type: the channel type is the construct\'s class; change the class by hand',
       'alert-channel slack /config/url: a secret changed; Checkly does not return its value',
       'alert-channel webhook /config/headers: a secret changed; Checkly does not return its value',
-      'alert-channel webhook2 headers: contains a locked or secret value that Checkly does not return',
       'alert-channel opsgenie /config/apiKey: a secret changed; Checkly does not return its value',
       'alert-channel pagerduty serviceKey: contains a locked or secret value that Checkly does not return',
       'alert-channel teams /config/method: fixed by the construct; it cannot be changed in the code',
@@ -1514,6 +1607,7 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
       'alert-channel telegram /config/template: built from chatId, messageThreadId and payload; edit them by hand',
       'alert-channel incidentio /config/headers: built from apiKey; edit it by hand',
       'alert-channel rootly /config/headers: built from secret; edit it by hand',
+      'alert-channel webhook2 headers: contains a locked or secret value that Checkly does not return',
     ])
     expect(plan.applied.map(line => [line.logicalId, line.property, line.previous, line.rendered])).toEqual([
       ['email', 'address', '\'a@b.c\'', '\'x@b.c\''],
@@ -1800,8 +1894,9 @@ new ApiCheck('other', opts)
       new ApiCheck('other', { name: 'Other', request: { url: 'https://example.com/other', method: 'GET' } })
     })
     // The first construct reads back; the second's read-back is made to lie.
-    vi.mocked(literalEdit.evaluateLiteral).mockImplementationOnce(node => literalEdit.evaluateLiteral(node))
-      .mockImplementationOnce(() => 'something else')
+    const holds = vi.mocked(literalEdit.holdsValue)
+    holds.mockImplementationOnce((node, value, text) => literalEdit.holdsValue(node, value, text))
+      .mockImplementationOnce(() => false)
     const plan = await planWriteBack({
       diff: [
         apiEntry(),
