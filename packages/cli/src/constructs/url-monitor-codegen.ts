@@ -7,8 +7,8 @@ import { valueForUrlRequest } from './url-request-codegen.js'
 export interface UrlMonitorResource extends MonitorResource {
   checkType: 'URL'
   request: UrlRequest
-  degradedResponseTime?: number
-  maxResponseTime?: number
+  degradedResponseTime?: number | null
+  maxResponseTime?: number | null
 }
 
 const construct = 'UrlMonitor'
@@ -34,11 +34,11 @@ export class UrlMonitorCodegen extends Codegen<UrlMonitorResource> {
         builder.object(builder => {
           buildMonitorProps(this.program, file, builder, resource, context, { includeShouldFail: true })
 
-          if (resource.degradedResponseTime !== undefined) {
+          if (resource.degradedResponseTime != null) {
             builder.number('degradedResponseTime', resource.degradedResponseTime)
           }
 
-          if (resource.maxResponseTime !== undefined) {
+          if (resource.maxResponseTime != null) {
             builder.number('maxResponseTime', resource.maxResponseTime)
           }
 

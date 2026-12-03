@@ -15,7 +15,7 @@ export interface DashboardResource {
   paginate?: boolean
   paginationRate?: number
   checksPerPage?: number
-  useTagsAndOperator?: boolean
+  useTagsAndOperator?: boolean | null
   hideTags?: boolean
   enableIncidents?: boolean
   expandChecks?: boolean
@@ -113,7 +113,7 @@ export class DashboardCodegen extends Codegen<DashboardResource> {
             builder.number('checksPerPage', resource.checksPerPage)
           }
 
-          if (resource.useTagsAndOperator !== undefined) {
+          if (resource.useTagsAndOperator != null) {
             builder.boolean('useTagsAndOperator', resource.useTagsAndOperator)
           }
 

@@ -1,14 +1,13 @@
 import { Codegen, Context } from './internal/codegen/index.js'
 import { expr, ident } from '../sourcegen/index.js'
 import { buildMonitorProps, MonitorResource } from './monitor-codegen.js'
-import { GrpcRequest } from './grpc-request.js'
-import { valueForGrpcRequest } from './grpc-request-codegen.js'
+import { GrpcRequestResource, valueForGrpcRequest } from './grpc-request-codegen.js'
 
 export interface GrpcMonitorResource extends MonitorResource {
   checkType: 'GRPC'
-  request: GrpcRequest
-  degradedResponseTime?: number
-  maxResponseTime?: number
+  request: GrpcRequestResource
+  degradedResponseTime?: number | null
+  maxResponseTime?: number | null
 }
 
 const construct = 'GrpcMonitor'
@@ -32,11 +31,11 @@ export class GrpcMonitorCodegen extends Codegen<GrpcMonitorResource> {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {
-          if (resource.degradedResponseTime !== undefined) {
+          if (resource.degradedResponseTime != null) {
             builder.number('degradedResponseTime', resource.degradedResponseTime)
           }
 
-          if (resource.maxResponseTime !== undefined) {
+          if (resource.maxResponseTime != null) {
             builder.number('maxResponseTime', resource.maxResponseTime)
           }
 

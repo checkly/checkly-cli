@@ -76,7 +76,7 @@ export interface CheckResource {
   useGlobalAlertSettings?: boolean | null
   testOnly?: boolean
   retryStrategy?: RetryStrategyResource
-  runParallel?: boolean
+  runParallel?: boolean | null
 }
 
 /**
@@ -391,7 +391,7 @@ export function buildCheckProps (
     ))
   }
 
-  if (resource.runParallel !== undefined
+  if (resource.runParallel != null
     && (resource.runParallel !== false || context.spelledOut('runParallel'))) {
     builder.boolean('runParallel', resource.runParallel)
   }

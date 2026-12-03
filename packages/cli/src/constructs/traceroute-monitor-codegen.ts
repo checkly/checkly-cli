@@ -1,14 +1,13 @@
 import { Codegen, Context } from './internal/codegen/index.js'
 import { expr, ident } from '../sourcegen/index.js'
 import { buildMonitorProps, MonitorResource } from './monitor-codegen.js'
-import { TracerouteRequest } from './traceroute-request.js'
-import { valueForTracerouteRequest } from './traceroute-request-codegen.js'
+import { TracerouteRequestResource, valueForTracerouteRequest } from './traceroute-request-codegen.js'
 
 export interface TracerouteMonitorResource extends MonitorResource {
   checkType: 'TRACEROUTE'
-  request: TracerouteRequest
-  degradedResponseTime?: number
-  maxResponseTime?: number
+  request: TracerouteRequestResource
+  degradedResponseTime?: number | null
+  maxResponseTime?: number | null
 }
 
 const construct = 'TracerouteMonitor'
@@ -32,11 +31,11 @@ export class TracerouteMonitorCodegen extends Codegen<TracerouteMonitorResource>
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {
-          if (resource.degradedResponseTime !== undefined) {
+          if (resource.degradedResponseTime != null) {
             builder.number('degradedResponseTime', resource.degradedResponseTime)
           }
 
-          if (resource.maxResponseTime !== undefined) {
+          if (resource.maxResponseTime != null) {
             builder.number('maxResponseTime', resource.maxResponseTime)
           }
 

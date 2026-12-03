@@ -13,8 +13,8 @@ export interface ApiCheckResource extends RuntimeCheckResource {
   localTearDownScript?: string
   tearDownScriptPath?: string
   tearDownSnippetId?: number | null
-  degradedResponseTime?: number
-  maxResponseTime?: number
+  degradedResponseTime?: number | null
+  maxResponseTime?: number | null
 }
 
 const construct = 'ApiCheck'
@@ -95,11 +95,11 @@ export class ApiCheckCodegen extends Codegen<ApiCheckResource> {
             })
           }
 
-          if (resource.degradedResponseTime !== undefined) {
+          if (resource.degradedResponseTime != null) {
             builder.number('degradedResponseTime', resource.degradedResponseTime)
           }
 
-          if (resource.maxResponseTime !== undefined) {
+          if (resource.maxResponseTime != null) {
             builder.number('maxResponseTime', resource.maxResponseTime)
           }
 

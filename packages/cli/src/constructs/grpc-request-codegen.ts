@@ -3,11 +3,16 @@ import { valueForGrpcAssertion } from './grpc-assertion-codegen.js'
 import { GrpcRequest } from './grpc-request.js'
 import { Context } from './internal/codegen/index.js'
 
+/** The request as the API returns it: a stored row, whose nullable columns can be null. */
+export type GrpcRequestResource = Omit<GrpcRequest, 'timeout'> & {
+  timeout?: number | null
+}
+
 export function valueForGrpcRequest (
   program: Program,
   genfile: GeneratedFile,
   context: Context,
-  request: GrpcRequest,
+  request: GrpcRequestResource,
 ): Value {
   return object(builder => {
     builder.string('url', request.url)
@@ -21,7 +26,7 @@ export function valueForGrpcRequest (
       builder.boolean('skipSSL', request.skipSSL)
     }
 
-    if (request.timeout !== undefined) {
+    if (request.timeout != null) {
       builder.number('timeout', request.timeout)
     }
 
