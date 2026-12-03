@@ -35,6 +35,17 @@
  * release whose deploy reports a blank alert channel credential read from an
  * unset variable.
  *
+ * `patchConstructSource` writes what Checkly holds for a resource into the
+ * construct that declares it in a file's source text, with the planning
+ * `checkly deploy` writes remote changes back into the code with: the
+ * changes since the last deploy, or, without them, every property the
+ * construct's class writes. A credential Checkly blanks is written as the
+ * code spells it (`process.env.TOKEN ?? ''`, `secret('TOKEN')`, a literal),
+ * verbatim. `readConstructStringProp` reads a string property off
+ * a construct as written; `fieldFor`, `writableFields`, `fieldsCarryingSecrets`,
+ * `desiredPropsFor` and `unsupportedResourceReason` answer, in the
+ * resource's import-format field names, what such a patch writes.
+ *
  * `generateConstructDiff` renders a resource's drift (what changed in
  * Checkly since its last deploy) as a diff of the same generated code, from
  * the resource as it is now, the resource as its last deploy left it (in
@@ -69,6 +80,23 @@ export {
   type GenerateDiffReference,
   type GenerateDiffTextLine,
 } from './diff.js'
+export {
+  desiredPropsFor,
+  fieldFor,
+  fieldsCarryingSecrets,
+  patchConstructSource,
+  type PatchConstructEntry,
+  type PatchConstructResult,
+  type PatchConstructTarget,
+  type PatchedProperty,
+  type PatchSkip,
+  readConstructStringProp,
+  type ReadConstructStringPropResult,
+  type ReadPropFailureReason,
+  unsupportedResourceReason,
+  writableFields,
+} from '../services/write-back/patch-source.js'
+export type { WriteBackSkipKind } from '../services/write-back/plan.js'
 export type { ProjectDefaults, ReferencedNames, ReferencedResourceType } from '../constructs/internal/codegen/index.js'
 export { UnsupportedResourceTypeError } from '../constructs/construct-codegen.js'
 export { ImportSafetyViolation } from '../constructs/internal/codegen/safety.js'

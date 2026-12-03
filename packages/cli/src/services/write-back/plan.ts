@@ -3,6 +3,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
+import type { TSESTree } from '@typescript-eslint/types'
+
 import { ApiCheck, type ApiCheckDefaultConfig, type ApiCheckProps } from '../../constructs/api-check.js'
 import type { Request } from '../../constructs/api-request.js'
 import { BrowserCheck, type BrowserCheckProps } from '../../constructs/browser-check.js'
@@ -57,14 +59,19 @@ import { TracerouteMonitor, type TracerouteMonitorProps } from '../../constructs
 import type { TracerouteRequest } from '../../constructs/traceroute-request.js'
 import { UrlMonitor, type UrlMonitorProps } from '../../constructs/url-monitor.js'
 import type { UrlRequest } from '../../constructs/url-request.js'
-import type { DiffChange, DiffEntry } from '../../rest/projects.js'
+import type { DiffChange, DiffEntry, DiffRedaction } from '../../rest/projects.js'
 import { hasEscalationPolicy } from '../../constructs/alert-escalation-policy-codegen.js'
 import { PLAYWRIGHT_CHECK_OMITTED_PROPS } from '../../constructs/playwright-check-codegen.js'
 import { blankRedacted, nodeAt, pointerSegments, UnshapeableError } from '../deploy-diff/import-shape.js'
 import { asStoredRetryStrategy } from '../deploy-diff/double-check.js'
 import { applyEdits, readsBack, type SourceEdit } from './apply-edits.js'
-import type { AssertionBuilderName } from './helper-edit.js'
-import { exportedNamesOf, findConstructOptions, parseSource, WriteBackSkipped } from './source-file.js'
+import { type AssertionBuilderName, isHelperEdit } from './helper-edit.js'
+import {
+  type AppliedEdit, describe, type EditResult, evaluateLiteral, holdsValue, isPlainLiteral, resolvePath, SourceText,
+} from './literal-edit.js'
+import {
+  exportedNamesOf, findConstructOptions, memberName, type Node, type ParsedSource, parseSource, WriteBackSkipped,
+} from './source-file.js'
 
 /**
  * Turns the remote changes of a deploy plan into edits of the construct
@@ -87,9 +94,18 @@ import { exportedNamesOf, findConstructOptions, parseSource, WriteBackSkipped } 
  * `RetryStrategyBuilder`, `AlertEscalationBuilder`, an assertion builder —
  * that `helper-edit.ts` renders from the value the way `checkly import`
  * would; a value Checkly withholds — a credential the redaction table
- * blanks, a masked secret, a hash — is never written; and when the change's
- * own report of the current value disagrees with `before`, neither is
- * trusted. Everything refused is listed with its reason.
+ * blanks, a masked secret, a hash — is never written: a value holding a
+ * blanked credential is written with what the code holds at the same place
+ * (a list element matched by its `key`) kept verbatim, a literal or an
+ * expression such as `process.env.TOKEN ?? ''`, and refused when the code
+ * holds nothing there; and when the change's own report of the current value
+ * disagrees with `before`, neither is trusted. Everything refused is listed
+ * with its reason.
+ *
+ * The same planning serves `patchConstructSource` (`checkly/codegen`), which
+ * edits one construct's source text with no project behind it, and can write
+ * every property `before` holds rather than the ones a deploy plan's changes
+ * name.
  */
 
 export interface WriteBackOptions {
@@ -114,13 +130,40 @@ export interface WriteBackLine {
   replacesLocalEdit: boolean
 }
 
+/**
+ * Why something was not written:
+ *
+ * - `refused`: a property that cannot be written faithfully (a change named
+ *   it, or every property is written), because of what the account reports
+ *   or because the code spells it in a way the splicer cannot replace (a
+ *   variable, a call, a spread, an overlapping edit, a conflicting sibling);
+ *   writing every property, code that evaluates statically to what Checkly
+ *   holds is left as it is, without a skip. Also the whole resource;
+ * - `secret`: a property whose value holds a credential Checkly does not
+ *   return, and that the code holds nothing for either (a new list element,
+ *   a property it leaves out);
+ * - `note`: a property the account's own state leaves nothing to write for,
+ *   when every property is written: a check or v1 group on the global alert
+ *   policy, or one without an alert policy of its own. (With changes, the
+ *   same cases are `refused`.)
+ */
+export type WriteBackSkipKind = 'refused' | 'secret' | 'note'
+
 /** A remote change that was not written, or a resource none could be written for. */
 export interface WriteBackSkip {
   type: string
   logicalId: string
   /** The property or path the reason is about; none when it is about the whole resource. */
   property?: string
+  /**
+   * The top-level key of the resource (in the import format) the skip is
+   * about, with a key written through another one named as that one
+   * (`frequencyOffset` as `frequency`); none when it is about the whole
+   * resource.
+   */
+  field?: string
   reason: string
+  kind: WriteBackSkipKind
 }
 
 /**
@@ -335,8 +378,8 @@ const DNS_REQUEST_KEYS = [
 ] as const satisfies readonly (keyof DnsRequest)[]
 const ICMP_REQUEST_KEYS = ['hostname', 'ipFamily', 'pingCount'] as const satisfies readonly (keyof IcmpRequest)[]
 const GRPC_REQUEST_KEYS = ['url', 'port', 'ipFamily', 'skipSSL', 'timeout'] as const satisfies readonly (keyof GrpcRequest)[]
-// `metadata` is never written — the account blanks every metadata value —
-// but with a rule the refusal names that reason rather than a generic one.
+// The account blanks every `metadata` value; the list is written with what
+// the code holds for the same keys, or refused when it holds nothing there.
 const GRPC_CONFIG_KEYS = [
   'mode', 'tls', 'metadata', 'encoding', 'serviceDefinition', 'method', 'protoContent', 'bfbsContent', 'message',
   'service',
@@ -415,8 +458,8 @@ const FIXED = 'fixed by the construct; it cannot be changed in the code'
 // `config/<key>` onto the top-level prop. A credential key (`url`, `apiKey`,
 // `serviceKey`, `webhookSecret`, the values of `headers` and
 // `queryParameters`) is listed like any other: the account blanks it, so
-// the redaction check refuses it by name, and a change at the leaf itself
-// arrives flagged as a secret and never reaches a rule.
+// it is written only as the code spells it (kept verbatim), and a change at
+// the leaf itself arrives flagged as a secret and never reaches a rule.
 const config = (keys: readonly string[]): Rule[] => keys.map(key => ({ pointer: ['config', key], target: [key] }))
 const ALERT_CHANNEL_KEYS = [
   'sendRecovery', 'sendFailure', 'sendDegraded', 'sslExpiry', 'sslExpiryThreshold',
@@ -933,17 +976,100 @@ function refusedProperty (change: DiffChange, segments: readonly string[]): stri
   return reference === undefined ? change.path : [reference, ...segments.slice(1)].join('.')
 }
 
-class EntryContext {
-  constructor (readonly entry: DiffEntry, readonly skipped: WriteBackSkip[]) {}
+/** What one construct's write-back is planned from. */
+export interface WriteBackEntry {
+  type: string
+  logicalId: string
+  /** The resource as Checkly holds it now, in the import format, credentials blanked. */
+  before?: unknown
+  /** The redaction table applied to `before`. */
+  redactions?: readonly DiffRedaction[]
+  /** What moved since the last deploy; only the remote side is written. */
+  changes?: readonly DiffChange[]
+}
 
-  skip (reason: string, property?: string): void {
+class EntryContext {
+  /**
+   * @param writeAll Write every property the class's table knows that
+   * `before` holds, rather than the ones the entry's changes name.
+   */
+  constructor (readonly entry: WriteBackEntry, readonly skipped: WriteBackSkip[], readonly writeAll = false) {}
+
+  skip (reason: string, property?: string, { kind = 'refused', field }: { kind?: WriteBackSkipKind, field?: string } = {}): void {
     const { type, logicalId } = this.entry
-    this.skipped.push(property === undefined ? { type, logicalId, reason } : { type, logicalId, property, reason })
+    this.skipped.push({
+      type,
+      logicalId,
+      ...(property === undefined ? {} : { property }),
+      ...(field === undefined ? {} : { field }),
+      reason,
+      kind,
+    })
   }
+
+  /** A note when every property is written, where the account's state leaves nothing to write; otherwise a refusal. */
+  get accountKind (): WriteBackSkipKind {
+    return this.writeAll ? 'note' : 'refused'
+  }
+}
+
+const ruleFor = (rules: readonly Rule[], segments: readonly string[]): Rule | undefined =>
+  rules.find(rule => startsWith(segments, rule.pointer))
+
+const primaryOf = (rules: readonly Rule[], rule: Rule): Rule | undefined => rule.companion === undefined
+  ? rule
+  : rules.find(other => other.companion === undefined && isDeepStrictEqual(other.target, rule.target))
+
+/**
+ * The top-level key of the resource a path belongs to, a companion's as its
+ * primary's (`frequencyOffset` as `frequency`, `doubleCheck` as
+ * `retryStrategy`): the key whose rule writes it.
+ */
+export function fieldOf (rules: readonly Rule[], segments: readonly string[]): string | undefined {
+  const rule = ruleFor(rules, segments)
+  const primary = rule === undefined ? undefined : primaryOf(rules, rule)
+  return (primary ?? rule)?.pointer[0] ?? segments[0]
+}
+
+/**
+ * The top-level key of the resource a top-level key of it is written
+ * through: itself when a rule writes under it, its primary's for a
+ * companion (`frequencyOffset` through `frequency`, `doubleCheck` through
+ * `retryStrategy`); undefined when no rule writes it.
+ */
+export function writtenThrough (rules: readonly Rule[], key: string): string | undefined {
+  const own = rules.filter(rule => rule.pointer[0] === key)
+  if (own.some(rule => rule.companion === undefined)) {
+    return key
+  }
+  for (const rule of own) {
+    const primary = primaryOf(rules, rule)
+    if (primary !== undefined) {
+      return primary.pointer[0]
+    }
+  }
+  return undefined
+}
+
+/**
+ * Every property of the class's table that `before` holds, as a candidate
+ * of its own with no change behind it: what a write of every property
+ * starts from. A companion is never one; its primary reads it. A property
+ * Checkly holds no value for (null) is a candidate too, so that a code that
+ * sets it is told it cannot be cleared; one the code does not set is
+ * dropped once the file is read.
+ */
+function everyCandidate (context: EntryContext, rules: readonly Rule[]): Candidate[] {
+  return rules
+    .filter(rule => rule.companion === undefined && nodeAt(context.entry.before, rule.pointer) !== undefined)
+    .map(rule => ({ rule, changes: [], local: [] }))
 }
 
 /** The remote changes of an entry grouped by the construct path they write, or the reasons they cannot be. */
 function candidates (context: EntryContext, rules: readonly Rule[]): Candidate[] {
+  if (context.writeAll) {
+    return everyCandidate(context, rules)
+  }
   const byPath = new Map<string, Candidate>()
   const segmentsOf = (change: DiffChange): string[] | undefined => {
     try {
@@ -952,11 +1078,6 @@ function candidates (context: EntryContext, rules: readonly Rule[]): Candidate[]
       return undefined
     }
   }
-  const ruleFor = (segments: readonly string[]): Rule | undefined =>
-    rules.find(rule => startsWith(segments, rule.pointer))
-  const primaryOf = (rule: Rule): Rule | undefined => rule.companion === undefined
-    ? rule
-    : rules.find(other => other.companion === undefined && isDeepStrictEqual(other.target, rule.target))
   for (const change of context.entry.changes ?? []) {
     if (change.origin !== 'remote' && change.origin !== 'both') {
       continue
@@ -966,26 +1087,27 @@ function candidates (context: EntryContext, rules: readonly Rule[]): Candidate[]
       context.skip('not a property path', change.path)
       continue
     }
+    const field = fieldOf(rules, segments)
     const reason = refusal(change, segments)
     if (reason !== undefined) {
-      context.skip(reason, refusedProperty(change, segments))
+      context.skip(reason, refusedProperty(change, segments), { kind: change.secret === true ? 'secret' : 'refused', field })
       continue
     }
-    const rule = ruleFor(segments)
+    const rule = ruleFor(rules, segments)
     // A refusing rule has a reason of its own and may have no primary.
     const refused = rule?.refuse?.(context.entry.before)
     if (refused !== undefined) {
-      context.skip(refused, change.path)
+      context.skip(refused, change.path, { field })
       continue
     }
-    const primary = rule === undefined ? undefined : primaryOf(rule)
+    const primary = rule === undefined ? undefined : primaryOf(rules, rule)
     if (rule === undefined || primary === undefined) {
       // An intent on a class that takes none (a heartbeat, SSL or traceroute
       // monitor, which root cause analysis and repair do not read it for) has
       // nothing in the code to hold it; the deploy clears it.
       context.skip(segments[0] === 'intent' && rule === undefined
         ? 'this construct takes no intent; the deploy clears the one Checkly holds'
-        : 'not a property this tool can update', change.path)
+        : 'not a property this tool can update', change.path, { field })
       continue
     }
     const key = primary.target.join('.')
@@ -1003,12 +1125,13 @@ function candidates (context: EntryContext, rules: readonly Rule[]): Candidate[]
       continue
     }
     const segments = segmentsOf(change)
-    const rule = segments === undefined ? undefined : ruleFor(segments)
+    const rule = segments === undefined ? undefined : ruleFor(rules, segments)
     if (rule === undefined) {
       continue
     }
     for (const candidate of byPath.values()) {
-      if (candidate.rule === primaryOf(rule) || (rule.group !== undefined && candidate.rule.group === rule.group)) {
+      const sameGroup = rule.group !== undefined && candidate.rule.group === rule.group
+      if (candidate.rule === primaryOf(rules, rule) || sameGroup) {
         candidate.local.push(change)
       }
     }
@@ -1017,15 +1140,43 @@ function candidates (context: EntryContext, rules: readonly Rule[]): Candidate[]
 }
 
 /**
+ * The positions inside `held` where `blanked` holds something else: the
+ * leaves the redaction table blanked, as segment paths relative to `held`
+ * (an empty path when `held` itself is one).
+ */
+function blankedPositions (held: unknown, blanked: unknown, at: string[] = []): string[][] {
+  if (isDeepStrictEqual(held, blanked)) {
+    return []
+  }
+  if (Array.isArray(held) && Array.isArray(blanked) && held.length === blanked.length) {
+    return held.flatMap((element, index) => blankedPositions(element, blanked[index], [...at, String(index)]))
+  }
+  if (isRecord(held) && isRecord(blanked)
+    && isDeepStrictEqual(Object.keys(held).sort(), Object.keys(blanked).sort())) {
+    return Object.keys(held).flatMap(key => blankedPositions(held[key], blanked[key], [...at, key]))
+  }
+  return [at]
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+const LOCKED_OR_SECRET = 'contains a locked or secret value that Checkly does not return'
+
+/**
  * The value `before` holds at a candidate's path, or the reason it cannot be
- * written: the redaction table blanked something under it, the API withheld
- * it, or a change disagrees with it.
+ * written: the API withheld it, a change disagrees with it, or it holds a
+ * credential the redaction table blanked in a value only a helper can spell.
+ * A blanked credential in a literal value is kept: `credentials` names where
+ * it is, and what the code holds there is written in its place, verbatim,
+ * once the file is read (`keepCredentialsFromFile`).
  */
 interface Found {
   value: unknown
   helper?: Rule['helper']
   unless?: string[]
   literalAlternative?: unknown
+  credentials?: string[][]
 }
 
 function valueFor (
@@ -1036,18 +1187,28 @@ function valueFor (
 ): Found | undefined {
   const { rule } = candidate
   const property = rule.target.join('.')
+  const field = rule.pointer[0]
   if (candidate.local.length > 0) {
-    context.skip('your code also changed it since the last deploy; merge by hand', property)
+    context.skip('your code also changed it since the last deploy; merge by hand', property, { field })
     return undefined
   }
+  let credentials: string[][] = []
   for (const segments of [rule.pointer, ...(rule.reads ?? [])]) {
     const held = nodeAt(before, segments)
-    if (!isDeepStrictEqual(held, nodeAt(blanked, segments))) {
-      context.skip('contains a locked or secret value that Checkly does not return', property)
+    const positions = blankedPositions(held, nodeAt(blanked, segments))
+    // Only a literal is written with the code's own credential in it; a
+    // value a helper spells, or one respelled for the construct, has no
+    // place to put the code's spelling of it.
+    const literal = segments === rule.pointer && rule.helper === undefined && rule.reshape === undefined
+    if (positions.length > 0 && !literal) {
+      context.skip(LOCKED_OR_SECRET, property, { kind: 'secret', field })
       return undefined
     }
+    if (segments === rule.pointer) {
+      credentials = positions
+    }
     if (withheld(held)) {
-      context.skip('contains a value Checkly does not return in full', property)
+      context.skip('contains a value Checkly does not return in full', property, { field })
       return undefined
     }
   }
@@ -1058,12 +1219,19 @@ function valueFor (
   const views = [before, asStoredRetryStrategy(before), withStoredIntent(before)]
   for (const { change, rule: own } of candidate.changes) {
     if (change.origin === 'both' && change.remote === undefined) {
-      context.skip('Checkly did not report the value it holds', property)
+      context.skip('Checkly did not report the value it holds', property, { field })
       return undefined
     }
     const remaining = pointerSegments(change.path).slice(own.pointer.length)
+    // A change at a credential, or inside one, reports a value `before`
+    // cannot hold; a change above it (the list a locked variable is in)
+    // reports it masked, which `agrees` accepts.
+    if (own === rule && credentials.some(position => startsWith(remaining, position))) {
+      context.skip(LOCKED_OR_SECRET, property, { kind: 'secret', field })
+      return undefined
+    }
     if (!views.some(view => agrees(change, own, remaining, nodeAt(view, own.pointer)))) {
-      context.skip('Checkly reported two different current values', property)
+      context.skip('Checkly reported two different current values', property, { field })
       return undefined
     }
   }
@@ -1072,6 +1240,7 @@ function valueFor (
     value: rule.reshape === undefined ? raw : rule.reshape(raw),
     helper: rule.helper,
     unless: rule.unless,
+    ...(credentials.length > 0 ? { credentials } : {}),
   }
   switch (rule.helper?.kind) {
     case 'frequency':
@@ -1085,7 +1254,7 @@ function valueFor (
       const { policy } = rule.helper
       if (nodeAt(before, ['useGlobalAlertSettings']) === true) {
         if (policy !== 'group-v2') {
-          context.skip(GLOBAL_POLICY, property)
+          context.skip(GLOBAL_POLICY, property, { kind: context.accountKind, field })
           return undefined
         }
         found.value = 'global'
@@ -1096,7 +1265,8 @@ function valueFor (
         // theirs, which the construct spells by having none.
         context.skip(policy === 'check'
           ? 'Checkly did not report an alert policy'
-          : 'the group has no alert policy of its own; remove alertEscalationPolicy from the code by hand', property)
+          : 'the group has no alert policy of its own; remove alertEscalationPolicy from the code by hand',
+        property, { kind: context.accountKind, field })
         return undefined
       }
       break
@@ -1118,11 +1288,464 @@ function editFor (path: string[], found: Found): SourceEdit {
     : { path, value, helper: helper.kind, unless, literalAlternative }
 }
 
+/** An edit planned for one construct, with what the file step and the report need to know of it. */
+export type PlannedEdit = SourceEdit & {
+  replacesLocalEdit: boolean
+  group?: string
+  /** A list the API reports per element, whose order means nothing (`Rule.set`). */
+  set?: boolean
+  /** The resource's top-level key the edit writes (`fieldOf`). */
+  field: string
+  /** Where the value holds a credential the code's own spelling of it is written in place of. */
+  credentials?: string[][]
+}
+
+/**
+ * The edits for one construct: the remote changes (or, writing every
+ * property, the properties) the class's table covers, each with the value
+ * it writes, and the reasons for the rest on `context`. Undefined when
+ * nothing about the resource can be planned (no `before`, no redaction
+ * table), with the reason skipped.
+ */
+function planEdits (context: EntryContext, rules: readonly Rule[]): PlannedEdit[] | undefined {
+  const { before, redactions } = context.entry
+  if (before === undefined) {
+    context.skip('Checkly did not report its current state')
+    return undefined
+  }
+  let blanked: unknown
+  try {
+    blanked = blankRedacted(before, redactions)
+  } catch (err) {
+    if (err instanceof UnshapeableError) {
+      context.skip('Checkly did not report which of its values are secret')
+      return undefined
+    }
+    throw err
+  }
+  const found = candidates(context, rules).map(candidate => ({
+    candidate, found: valueFor(context, candidate, before, blanked),
+  }))
+  // A member of a group refused here takes the rest of its group with it,
+  // as one the splicer refuses does later.
+  const refusedGroups = new Set(found.filter(entry => entry.found === undefined)
+    .map(entry => entry.candidate.rule.group))
+  const edits: PlannedEdit[] = []
+  for (const { candidate, found: value } of found) {
+    const { group, target, pointer } = candidate.rule
+    if (value === undefined) {
+      continue
+    }
+    if (group !== undefined && refusedGroups.has(group)) {
+      const others = found.filter(entry => entry.candidate.rule.group === group && entry.candidate !== candidate)
+      context.skip(`written together with ${others.map(entry => entry.candidate.rule.target.join('.')).join(', ')}`,
+        target.join('.'), { field: pointer[0] })
+      continue
+    }
+    edits.push({
+      ...editFor(target, value),
+      replacesLocalEdit: candidate.changes.some(({ change }) => change.origin === 'both'),
+      group,
+      ...(candidate.rule.set === true ? { set: true } : {}),
+      field: pointer[0],
+      ...(value.credentials === undefined ? {} : { credentials: value.credentials }),
+    })
+  }
+  return edits
+}
+
+/** The string a key-value element's `key` spells in the code, if it is a plain literal. */
+function keyLiteral (node: Node): string | undefined {
+  if (node.type !== 'ObjectExpression') {
+    return undefined
+  }
+  const resolution = resolvePath(node, ['key'])
+  if (resolution.kind !== 'found') {
+    return undefined
+  }
+  const key = evaluateLiteral(resolution.node)
+  return typeof key === 'string' ? key : undefined
+}
+
+/**
+ * Where the code stands at a credential's position: the node it holds there;
+ * `missing` when it holds none (a new list element, a property it leaves
+ * out), which writing the blank would erase; or `refused` with the reason
+ * when the code spells the way there as something this module cannot read
+ * (a variable, a spread, a call, a key set twice), so whether it holds the
+ * credential cannot be told.
+ */
+type InCode = { node: Node } | { missing: true } | { refused: string }
+
+/**
+ * The node the code holds at `position` inside the edit's value, the path to
+ * it walked in the code alongside the value: an object member by name, a
+ * list element by its `key` (an environment variable, a header), which has
+ * to name exactly one element of the code's list; an element without a key
+ * cannot be told apart from its neighbours and is not matched by its index.
+ */
+function nodeInCode (options: TSESTree.ObjectExpression, edit: PlannedEdit, position: readonly string[]): InCode {
+  let node: Node = options
+  let held: unknown = edit.value
+  const at: string[] = []
+  const dotted = (segments: readonly string[]) => segments.join('.').replaceAll('.[', '[')
+  const unreadable = (what: string): InCode => ({ refused: `${dotted(at)} ${what}` })
+  // The code spelling a container as null holds nothing in it.
+  const isNull = (inner: Node) => inner.type === 'Literal' && inner.value === null
+  /** `last`: the credential's own position, where any spelling is kept as it is, a shorthand included. */
+  const member = (name: string, last: boolean): InCode => {
+    if (isNull(node)) {
+      return { missing: true }
+    }
+    if (node.type !== 'ObjectExpression') {
+      return unreadable(`is ${describe(node)}, not an object literal`)
+    }
+    const properties = node.properties
+    const matches = properties.filter(property => memberName(property) === name)
+    at.push(name)
+    if (matches.length > 1) {
+      return unreadable('is set twice in the code')
+    }
+    if (matches.length === 0) {
+      return properties.some(property => memberName(property) === undefined)
+        ? { refused: `${dotted(at.slice(0, -1)) || 'the options'} has members this tool cannot read` }
+        : { missing: true }
+    }
+    const index = properties.indexOf(matches[0])
+    const property = matches[0] as TSESTree.Property
+    if (property.shorthand && !last) {
+      return unreadable(`is the variable ${name}, not a literal`)
+    }
+    if (properties.slice(index + 1).some(later => memberName(later) === undefined)) {
+      return unreadable('may be overridden by a later member')
+    }
+    return { node: property.value }
+  }
+  const element = (key: string | undefined, list: readonly unknown[]): InCode => {
+    if (isNull(node)) {
+      return { missing: true }
+    }
+    // Two of Checkly's elements with one key cannot share the code's one.
+    if (key !== undefined && list.filter(other => isRecord(other) && other.key === key).length > 1) {
+      return { missing: true }
+    }
+    if (node.type !== 'ArrayExpression') {
+      return unreadable(`is ${describe(node)}, not a list literal`)
+    }
+    if (key === undefined) {
+      return unreadable('holds elements without a key, which cannot be told apart')
+    }
+    if (node.elements.some(member => member?.type === 'SpreadElement')) {
+      return unreadable('spreads another list')
+    }
+    const elements = node.elements.filter((member): member is TSESTree.Expression => member !== null)
+    const matches = elements.filter(member => keyLiteral(member) === key)
+    at.push(`[${key}]`)
+    if (matches.length > 1) {
+      return unreadable('is set twice in the code')
+    }
+    if (matches.length === 0) {
+      return elements.some(member => keyLiteral(member) === undefined)
+        ? { refused: `${dotted(at.slice(0, -1))} has elements whose key this tool cannot read` }
+        : { missing: true }
+    }
+    return { node: matches[0] }
+  }
+  for (const [index, segment] of edit.path.entries()) {
+    const step = member(segment, position.length === 0 && index === edit.path.length - 1)
+    if (!('node' in step)) {
+      return step
+    }
+    node = step.node
+  }
+  for (const [index, segment] of position.entries()) {
+    let step: InCode
+    if (Array.isArray(held)) {
+      const value: unknown = held[Number(segment)]
+      step = element(isRecord(value) && typeof value.key === 'string' ? value.key : undefined, held)
+      held = value
+    } else {
+      step = member(segment, index === position.length - 1)
+      held = isRecord(held) ? held[segment] : undefined
+    }
+    if (!('node' in step)) {
+      return step
+    }
+    node = step.node
+  }
+  return { node }
+}
+
+/**
+ * Whether a value holds nothing but empty strings, nulls, empty lists and
+ * objects of them, the blanked credentials at `credentials` aside.
+ */
+function emptyApartFrom (value: unknown, credentials: readonly string[][], at: string[] = []): boolean {
+  if (credentials.some(position => isDeepStrictEqual(position, at))) {
+    return true
+  }
+  if (value === null || value === undefined || value === '') {
+    return true
+  }
+  if (Array.isArray(value)) {
+    return value.every((element, index) => emptyApartFrom(element, credentials, [...at, String(index)]))
+  }
+  if (isRecord(value)) {
+    return Object.entries(value).every(([key, member]) => emptyApartFrom(member, credentials, [...at, key]))
+  }
+  return false
+}
+
+/**
+ * The edit with every credential the redaction table blanked in its value
+ * written as the code spells it at the same place, verbatim: a literal, or
+ * an expression such as `process.env.TOKEN ?? ''` or `secret('TOKEN')`. So
+ * writing the rest of the value (a renamed variable beside a locked one, a
+ * header beside a secret one) keeps the code's credentials as they are.
+ * `held` when the whole value is the credential, which the code then keeps
+ * as it is: nothing to write. A skip when the code holds no node for one of
+ * them (`secret`: writing the blank would erase the credential) or spells
+ * the way to it as something unreadable (`refused`).
+ */
+function keepCredentialsFromFile (
+  source: ParsedSource, options: TSESTree.ObjectExpression, edit: PlannedEdit,
+): PlannedEdit | 'held' | { reason: string, kind: WriteBackSkipKind } {
+  if (edit.credentials === undefined) {
+    return edit
+  }
+  const value: unknown = structuredClone(edit.value)
+  for (const position of edit.credentials) {
+    const found = nodeInCode(options, edit, position)
+    if ('missing' in found) {
+      // A property the code leaves out, which Checkly holds nothing for but
+      // blanks (no proxy URL, a basic auth of empty strings), has no
+      // credential to keep: the code already says the same. A whole value
+      // that is the credential is empty only as null: the API blanks a real
+      // one to ''.
+      const empty = position.length === 0
+        ? edit.value === null || edit.value === undefined
+        : emptyApartFrom(edit.value, edit.credentials)
+      if (empty && 'missing' in nodeInCode(options, edit, [])) {
+        return 'held'
+      }
+      return { reason: LOCKED_OR_SECRET, kind: 'secret' }
+    }
+    if ('refused' in found) {
+      return { reason: found.refused, kind: 'refused' }
+    }
+    if (position.length === 0) {
+      return 'held'
+    }
+    const { node } = found
+    const parent = nodeAt(value, position.slice(0, -1)) as Record<string, unknown>
+    parent[position[position.length - 1]] = new SourceText(source.text.slice(node.range[0], node.range[1]), node.range)
+  }
+  return { ...edit, value }
+}
+
+/**
+ * Whether the code already says what a literal edit would write, by value
+ * rather than by text (and a credential kept from the code by its text), so
+ * writing every property leaves code that agrees with Checkly as it is
+ * spelled; and for a value Checkly holds none of, whether the code leaves the
+ * property out (or spells it as null) too. A helper edit is compared by the
+ * splicer itself; a null retry strategy is a value of its own (no retries),
+ * which the helper spells.
+ */
+function alreadyHeld (source: ParsedSource, options: TSESTree.ObjectExpression, edit: PlannedEdit): boolean {
+  const noRetries = isHelperEdit(edit) && edit.helper === 'retryStrategy'
+  if ((edit.value === null || edit.value === undefined) && !noRetries) {
+    // Left out (the object holding it included), or spelled as null. Code
+    // this module cannot read is left to the splicer, which says why.
+    const found = nodeInCode(options, edit, [])
+    return 'missing' in found || ('node' in found && found.node.type === 'Literal' && found.node.value === null)
+  }
+  const resolution = resolvePath(options, edit.path, { replaceable: () => true, replaceNull: true })
+  if (isHelperEdit(edit) || resolution.kind !== 'found') {
+    return false
+  }
+  // A set (tags, locations) holds the same elements in any order.
+  if (edit.set === true && Array.isArray(edit.value) && isPlainLiteral(resolution.node)) {
+    const held = evaluateLiteral(resolution.node)
+    return Array.isArray(held) && sameMultiset(held, edit.value)
+  }
+  return holdsValue(resolution.node, edit.value, source.text)
+}
+
+/** Whether two lists hold the same elements, as often each, in any order. */
+function sameMultiset (a: readonly unknown[], b: readonly unknown[]): boolean {
+  const rest = [...b]
+  for (const element of a) {
+    const index = rest.findIndex(other => isDeepStrictEqual(other, element))
+    if (index === -1) {
+      return false
+    }
+    rest.splice(index, 1)
+  }
+  return rest.length === 0
+}
+
+interface ConstructWrite {
+  result: EditResult
+  /** The construct's options in the edited text. */
+  reparsed: TSESTree.ObjectExpression
+  /** The edits handed to the splicer, credentials filled in. */
+  edits: readonly PlannedEdit[]
+}
+
+/**
+ * Applies a construct's planned edits to its options in `source`, keeping
+ * the code's credentials and reporting every edit not applied on
+ * `context`. A member of a group that is not applied takes the rest of its
+ * group with it: a period without its unit would mean something else.
+ * Undefined when nothing was written.
+ *
+ * @throws WriteBackSkipped when the edited text does not read back as
+ * meant: a splice that produced something else is a bug, and the user's
+ * source is not the place to find out.
+ */
+function writeConstruct (
+  filePath: string,
+  source: ParsedSource,
+  options: TSESTree.ObjectExpression,
+  names: ReadonlySet<string>,
+  context: EntryContext,
+  planned: readonly PlannedEdit[],
+): ConstructWrite | undefined {
+  const kept: PlannedEdit[] = []
+  const skippedGroups = new Set<string>()
+  for (const edit of planned) {
+    const withCredentials = keepCredentialsFromFile(source, options, edit)
+    if (withCredentials === 'held') {
+      continue
+    }
+    if ('reason' in withCredentials) {
+      context.skip(withCredentials.reason, edit.path.join('.'), { kind: withCredentials.kind, field: edit.field })
+      if (edit.group !== undefined) {
+        skippedGroups.add(edit.group)
+      }
+      continue
+    }
+    if (!context.writeAll || !alreadyHeld(source, options, withCredentials)) {
+      kept.push(withCredentials)
+    }
+  }
+  const togetherWith = (edit: PlannedEdit, among: readonly PlannedEdit[]) =>
+    `written together with ${among.filter(e => e.group === edit.group && e !== edit).map(e => e.path.join('.')).join(', ')}`
+  let attempt = kept.filter(edit => {
+    if (edit.group === undefined || !skippedGroups.has(edit.group)) {
+      return true
+    }
+    context.skip(togetherWith(edit, planned), edit.path.join('.'), { field: edit.field })
+    return false
+  })
+  if (attempt.length === 0) {
+    return undefined
+  }
+  let result = applyEdits(source, options, attempt)
+  const editOf = (skip: { path: string[] }) => attempt.find(edit => edit.path === skip.path)
+  for (;;) {
+    const refused = new Set(result.skipped.map(skip => editOf(skip)?.group)
+      .filter((group): group is string => group !== undefined))
+    const dropped = attempt.filter(edit => edit.group !== undefined && refused.has(edit.group)
+      && !result.skipped.some(skip => skip.path === edit.path))
+    if (dropped.length === 0) {
+      break
+    }
+    for (const edit of dropped) {
+      context.skip(togetherWith(edit, attempt), edit.path.join('.'), { field: edit.field })
+    }
+    attempt = attempt.filter(edit => !dropped.includes(edit))
+    result = applyEdits(source, options, attempt)
+  }
+  for (const skip of result.skipped) {
+    context.skip(skip.reason, skip.path.join('.'), { field: editOf(skip)?.field })
+  }
+  if (result.applied.length === 0) {
+    return undefined
+  }
+  const reparsed = findConstructOptions(parseSource(filePath, result.text), context.entry.logicalId, names)
+  for (const edit of result.applied) {
+    if (!readsBack(reparsed, edit, result.text)) {
+      throw new WriteBackSkipped(`the edited file did not read back as expected at ${edit.path.join('.')}`)
+    }
+  }
+  return { result, reparsed, edits: attempt }
+}
+
+/**
+ * Saving a retry strategy in Checkly also moves the legacy `doubleCheck`
+ * flag it replaced. Once the strategy itself is written, telling the user
+ * to set it by hand would be wrong: the skips without that advice.
+ */
+function withoutWrittenDoubleCheck (
+  skipped: readonly WriteBackSkip[],
+  applied: readonly { type: string, logicalId: string, property: string }[],
+): WriteBackSkip[] {
+  const wroteRetryStrategy = (skip: WriteBackSkip) => applied.some(line =>
+    line.type === skip.type && line.logicalId === skip.logicalId && line.property === 'retryStrategy')
+  return skipped.filter(skip => !(skip.property === '/doubleCheck' && wroteRetryStrategy(skip)))
+}
+
+/** One construct's write-back applied to its source text. */
+export interface ConstructPatch {
+  /** The edited text; the text given when nothing was written. */
+  text: string
+  applied: (AppliedEdit & { field: string })[]
+  skipped: WriteBackSkip[]
+  /** The helper classes added to the file's `checkly/constructs` import. */
+  imports: string[]
+}
+
+/**
+ * Plans one construct's write-back from `entry` and applies it to `options`,
+ * the construct's options in `source`, with no project, disk or evaluation
+ * behind it: what `planWriteBack` does for each construct of a deploy plan.
+ * Without `writeAll`, only the entry's remote changes are written; with it,
+ * every property of the class's table that `before` holds.
+ */
+export function patchConstructOptions (
+  filePath: string,
+  source: ParsedSource,
+  options: TSESTree.ObjectExpression,
+  names: ReadonlySet<string>,
+  rules: readonly Rule[],
+  entry: WriteBackEntry,
+  writeAll: boolean,
+): ConstructPatch {
+  const skipped: WriteBackSkip[] = []
+  const context = new EntryContext(entry, skipped, writeAll)
+  const unchanged = (): ConstructPatch => ({ text: source.text, applied: [], skipped, imports: [] })
+  const edits = planEdits(context, rules)
+  if (edits === undefined || edits.length === 0) {
+    return unchanged()
+  }
+  let written: ConstructWrite | undefined
+  try {
+    written = writeConstruct(filePath, source, options, names, context, edits)
+  } catch (err) {
+    if (!(err instanceof WriteBackSkipped)) {
+      throw err
+    }
+    context.skip(err.message)
+    return unchanged()
+  }
+  if (written === undefined) {
+    return unchanged()
+  }
+  const { result, edits: attempt } = written
+  const applied = result.applied.map(edit => ({
+    ...edit, field: attempt.find(planned => planned.path === edit.path)?.field ?? edit.path[0],
+  }))
+  const lines = applied.map(edit => ({ type: entry.type, logicalId: entry.logicalId, property: edit.path.join('.') }))
+  return { text: result.text, applied, skipped: withoutWrittenDoubleCheck(skipped, lines), imports: result.imports }
+}
+
 interface FileWork {
   /** The names `checkly/constructs` exports for the construct's class. */
   names: ReadonlySet<string>
   context: EntryContext
-  edits: (SourceEdit & { replacesLocalEdit: boolean, group?: string })[]
+  edits: PlannedEdit[]
 }
 
 /**
@@ -1176,45 +1799,8 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
       context.skip('the file that declares it is not known')
       continue
     }
-    if (entry.before === undefined) {
-      context.skip('Checkly did not report its current state')
-      continue
-    }
-    let blanked: unknown
-    try {
-      blanked = blankRedacted(entry.before, entry.redactions)
-    } catch (err) {
-      if (err instanceof UnshapeableError) {
-        context.skip('Checkly did not report which of its values are secret')
-        continue
-      }
-      throw err
-    }
-    const found = candidates(context, rules).map(candidate => ({
-      candidate, found: valueFor(context, candidate, entry.before, blanked),
-    }))
-    // A member of a group refused here takes the rest of its group with it,
-    // as one the splicer refuses does below.
-    const refusedGroups = new Set(found.filter(entry => entry.found === undefined)
-      .map(entry => entry.candidate.rule.group))
-    const edits: FileWork['edits'] = []
-    for (const { candidate, found: value } of found) {
-      const { group, target } = candidate.rule
-      if (value === undefined) {
-        continue
-      }
-      if (group !== undefined && refusedGroups.has(group)) {
-        const others = found.filter(entry => entry.candidate.rule.group === group && entry.candidate !== candidate)
-        context.skip(`written together with ${others.map(entry => entry.candidate.rule.target.join('.')).join(', ')}`, target.join('.'))
-        continue
-      }
-      edits.push({
-        ...editFor(target, value),
-        replacesLocalEdit: candidate.changes.some(({ change }) => change.origin === 'both'),
-        group,
-      })
-    }
-    if (edits.length === 0) {
+    const edits = planEdits(context, rules)
+    if (edits === undefined || edits.length === 0) {
       continue
     }
     const work = byFile.get(construct.checkFileAbsolutePath) ?? []
@@ -1258,39 +1844,11 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
         continue
       }
       try {
-        // A member of a group the splicer refuses takes the rest of its group
-        // with it: a period without its unit would mean something else.
-        let attempt = edits
-        let result = applyEdits(source, options, attempt)
-        for (;;) {
-          const refused = new Set(result.skipped.map(skip => attempt.find(edit => edit.path === skip.path)?.group)
-            .filter((group): group is string => group !== undefined))
-          const dropped = attempt.filter(edit => edit.group !== undefined && refused.has(edit.group)
-            && !result.skipped.some(skip => skip.path === edit.path))
-          if (dropped.length === 0) {
-            break
-          }
-          for (const edit of dropped) {
-            context.skip(`written together with ${attempt.filter(e => e.group === edit.group && e !== edit).map(e => e.path.join('.')).join(', ')}`, edit.path.join('.'))
-          }
-          attempt = attempt.filter(edit => !dropped.includes(edit))
-          result = applyEdits(source, options, attempt)
-        }
-        for (const skip of result.skipped) {
-          context.skip(skip.reason, skip.path.join('.'))
-        }
-        if (result.applied.length === 0) {
+        const written = writeConstruct(filePath, source, options, names, context, edits)
+        if (written === undefined) {
           continue
         }
-        // What was written must read back as what was meant, or the file is
-        // left alone: a splice that produced something else is a bug, and the
-        // user's source is not the place to find out.
-        const reparsed = findConstructOptions(parseSource(filePath, result.text), logicalId, names)
-        for (const edit of result.applied) {
-          if (!readsBack(reparsed, edit)) {
-            throw new WriteBackSkipped(`the edited file did not read back as expected at ${edit.path.join('.')}`)
-          }
-        }
+        const { result, reparsed } = written
         edited.push({
           file,
           type: context.entry.type,
@@ -1336,13 +1894,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
       }
     }
   }
-  // Saving a retry strategy in Checkly also moves the legacy `doubleCheck`
-  // flag it replaced. Once the strategy itself is written, telling the user
-  // to set it by hand would be wrong.
-  const wroteRetryStrategy = (skip: WriteBackSkip) => applied.some(line =>
-    line.type === skip.type && line.logicalId === skip.logicalId && line.property === 'retryStrategy')
-  const reported = skipped.filter(skip => !(skip.property === '/doubleCheck' && wroteRetryStrategy(skip)))
-  return { files, applied, constructs, skipped: reported, imports }
+  return { files, applied, constructs, skipped: withoutWrittenDoubleCheck(skipped, applied), imports }
 }
 
 /**
