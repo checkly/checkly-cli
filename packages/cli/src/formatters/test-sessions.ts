@@ -36,7 +36,7 @@ interface ErrorGroupReference {
   sources: string[]
 }
 
-function formatStatus (status: TestSessionStatus, format: OutputFormat): string {
+export function formatStatus (status: TestSessionStatus, format: OutputFormat): string {
   const normalized = status.toLowerCase()
   if (format === 'md') return normalized
 

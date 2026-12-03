@@ -379,6 +379,9 @@ export const minimalCheckResult: CheckResult = {
 export const apiCheckResultWithoutRunData: CheckResult = {
   ...apiCheckResult,
   id: 'result-7',
+  status: 'RUNNING',
+  resultType: 'PENDING',
+  responseTime: null,
   apiCheckResult: {
     assertions: [],
     requestError: null,
