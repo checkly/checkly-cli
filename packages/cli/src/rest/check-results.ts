@@ -90,7 +90,8 @@ export interface BrowserCheckResult {
     documentErrors: number
     userScriptErrors: number
   }
-  errors: string[]
+  // Absent while the result has no run data, as for request and response on ApiCheckResult.
+  errors?: string[]
   pages: Array<{
     url: string
     webVitals: {
@@ -114,7 +115,8 @@ export interface BrowserCheckResult {
 // --- Multi-step check result ---
 
 export interface MultiStepCheckResult {
-  errors: string[]
+  // Absent while the result has no run data.
+  errors?: string[]
   startTime: number
   endTime: number
   runtimeVersion: string

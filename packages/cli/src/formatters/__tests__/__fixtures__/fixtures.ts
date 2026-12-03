@@ -390,6 +390,35 @@ export const apiCheckResultWithoutRunData: CheckResult = {
   } as ApiCheckResult,
 }
 
+// The API builds these from the run data, so a running result has only the job fields.
+export const browserCheckResultWithoutRunData: CheckResult = {
+  ...browserCheckResult,
+  id: 'result-8',
+  status: 'RUNNING',
+  resultType: 'PENDING',
+  responseTime: null,
+  browserCheckResult: {
+    jobLog: null,
+    jobAssets: null,
+    playwrightTestVideos: [],
+    playwrightTestTraces: [],
+  } as unknown as BrowserCheckResult,
+}
+
+export const multiStepCheckResultWithoutRunData: CheckResult = {
+  ...multiStepCheckResult,
+  id: 'result-9',
+  status: 'RUNNING',
+  resultType: 'PENDING',
+  responseTime: null,
+  multiStepCheckResult: {
+    jobLog: null,
+    jobAssets: null,
+    playwrightTestVideos: [],
+    playwrightTestTraces: [],
+  } as unknown as MultiStepCheckResult,
+}
+
 // --- Error groups ---
 
 export const activeErrorGroup: ErrorGroup = {
