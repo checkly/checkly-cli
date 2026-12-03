@@ -374,6 +374,19 @@ export const minimalCheckResult: CheckResult = {
   resultType: 'FINAL',
 }
 
+// The API returns this for an API check result that has no run data yet, such as a
+// result of a test session that is still running.
+export const apiCheckResultWithoutRunData: CheckResult = {
+  ...apiCheckResult,
+  id: 'result-7',
+  apiCheckResult: {
+    assertions: [],
+    requestError: null,
+    jobLog: null,
+    jobAssets: null,
+  } as ApiCheckResult,
+}
+
 // --- Error groups ---
 
 export const activeErrorGroup: ErrorGroup = {
