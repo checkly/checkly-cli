@@ -27,7 +27,7 @@ export class SmsAlertChannelCodegen extends Codegen<SmsAlertChannelResource> {
     const last4Digits = number.slice(-4)
     const fallbackName = `sms-${last4Digits}`
 
-    const filename = context.filePath('resources/alert-channels/sms', name || fallbackName, {
+    const filename = context.constructFilePath('resources/alert-channels/sms', name || fallbackName, {
       unique: true,
     })
 

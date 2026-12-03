@@ -27,7 +27,7 @@ export class BrowserCheckCodegen extends Codegen<BrowserCheckResource> {
   }
 
   gencode (logicalId: string, resource: BrowserCheckResource, context: Context): void {
-    const filePath = context.filePath('resources/browser-checks', resource.name, {
+    const filePath = context.constructFilePath('resources/browser-checks', resource.name, {
       tags: resource.tags,
       isolate: true,
       unique: true,
@@ -48,11 +48,11 @@ export class BrowserCheckCodegen extends Codegen<BrowserCheckResource> {
 
             const snippetFiles = context.findScriptSnippetFiles(script)
             for (const snippetFile of snippetFiles) {
-              const localSnippetFile = this.program.generatedSupportFile(`${file.dirname}/snippets/${snippetFile.basename}`)
+              const localSnippetFile = this.program.generatedSupportFile(`${filePath.supportDirectory}/snippets/${snippetFile.basename}`)
               localSnippetFile.plainImport(localSnippetFile.relativePath(snippetFile))
             }
 
-            const scriptFile = this.program.staticSpecFile(filePath.extless, script)
+            const scriptFile = this.program.staticSpecFile(filePath.specPath, script)
             builder.string('entrypoint', file.relativePath(scriptFile))
           })
 

@@ -1,5 +1,5 @@
 import { decl, expr, GeneratedFile, ident, ObjectValueBuilder, Program } from '../sourcegen/index.js'
-import { buildAlertChannelProps, AlertChannelResource } from './alert-channel-codegen.js'
+import { buildAlertChannelProps, AlertChannelResource, valueForAlertChannelUrl } from './alert-channel-codegen.js'
 import { HttpHeader } from './http-header.js'
 import { valueForKeyValuePair } from './key-value-pair-codegen.js'
 import { QueryParam } from './query-param.js'
@@ -32,12 +32,17 @@ export interface WebhookAlertChannelResource extends AlertChannelResource {
   config: WebhookAlertChannelResourceConfig
 }
 
+/**
+ * @param physicalId The channel's ID, by which `valueForAlertChannelUrl`
+ * may read its `url` from the environment.
+ */
 export function buildWebhookAlertChannelConfig (
   program: Program,
   genfile: GeneratedFile,
   context: Context,
   builder: ObjectValueBuilder,
   config: WebhookAlertChannelResourceConfig,
+  physicalId: number,
 ): void {
   builder.string('name', config.name)
 
@@ -45,7 +50,7 @@ export function buildWebhookAlertChannelConfig (
     builder.string('webhookType', config.webhookType)
   }
 
-  builder.string('url', config.url)
+  builder.value('url', valueForAlertChannelUrl(context, physicalId, config.url))
 
   if (config.template) {
     builder.string('template', config.template)
@@ -150,7 +155,7 @@ export class WebhookAlertChannelCodegen extends Codegen<WebhookAlertChannelResou
 
     const { name } = resource.config
 
-    const filename = context.filePath('resources/alert-channels/webhook', name, {
+    const filename = context.constructFilePath('resources/alert-channels/webhook', name, {
       unique: true,
     })
 
@@ -190,7 +195,7 @@ export class WebhookAlertChannelCodegen extends Codegen<WebhookAlertChannelResou
         builder.new(builder => {
           builder.string(logicalId)
           builder.object(builder => {
-            buildWebhookAlertChannelConfig(this.program, file, context, builder, resource.config)
+            buildWebhookAlertChannelConfig(this.program, file, context, builder, resource.config, resource.id)
             buildAlertChannelProps(builder, resource, context)
           })
         })

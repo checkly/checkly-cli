@@ -67,6 +67,80 @@ export interface GenerateOptions {
    * taken to declare none.
    */
   declaredPrivateLocationSlugs?: ReadonlySet<string>
+  /**
+   * The construct file each resource is written to, relative to the root
+   * of the generated code with `/` separators and with its extension
+   * (`checks/orders-api.check.ts`). Absent, the codegen chooses
+   * (`resources/<kind>/<name>/<name>.check.ts`). Given, it must answer for
+   * every resource that has a construct file of its own: a resource it
+   * returns `undefined` for fails, so the caller's paths and the codegen's
+   * never mix. A resource without a construct file of its own (an alert
+   * channel subscription, a private location assignment) is not asked.
+   *
+   * Each construct file gets a support directory of its own, named after
+   * the file without its extension and `.check` suffix, for the files only
+   * it uses: its setup and teardown scripts, its spec file, the aliases its
+   * scripts require snippets through, a dashboard's style
+   * (`checks/orders-api/setup-script.ts`). Snippets the account shares stay
+   * in the root's `snippets/` folder.
+   *
+   * A path fails its resource when it is absolute, leaves the root, has no
+   * extension or no name before it (`checks/.check.ts`), when it or its
+   * support directory is or lies in the shared `snippets/` folder, when it
+   * or its support directory is the shared `secrets.ts` or the project's
+   * `checkly.config.ts` (or lies in a folder of that name), or when it meets another resource's path: the same
+   * file, a file or support directory inside the other's support directory,
+   * or a support directory holding the other's file. Paths are compared
+   * ignoring case, as a case-insensitive file system would, and a file
+   * name used as a directory by the other path counts as meeting it. A
+   * resource that fails, for whatever reason, releases its path for the
+   * resources judged after it in the same round; one already refused for
+   * meeting it earlier in that round stays failed.
+   */
+  constructFilePath?: (resource: GenerateResource) => string | undefined
+  /**
+   * Whether a secret environment variable, header or query parameter, and a
+   * locked one whose value the payload does not carry (`null`), is written
+   * with an empty value (`{ key: 'TOKEN', value: '', secret: true }`)
+   * instead of `secret('TOKEN')` from a generated `secrets` file, which
+   * fails the load of the whole project unless `CHECKLY_SECRET_TOKEN` is
+   * set. Off by default.
+   *
+   * Only one of these blanks is harmless on deploy: a blank `secret: true`
+   * environment variable of a check or group keeps the value stored under
+   * its key (a new one without a stored value is refused). Every other
+   * blank, a locked variable, a locked header or query parameter, or a
+   * header or query parameter marked secret (the API keeps no secret
+   * values for those), is deployed as written and overwrites the stored
+   * value. A caller that turns this on must tell the person who receives
+   * the code which values to fill in before they deploy.
+   */
+  blankSecrets?: boolean
+  /**
+   * The environment variable a resource's credential field is read from in
+   * the generated code, or `undefined` to write the field's value. Asked
+   * only about alert channels (`type` `alert-channel`, `physicalId` the
+   * channel's ID): `field` `url` for a channel whose URL is written (Slack,
+   * webhook, MS Teams, incident.io, Rootly, and a Telegram channel that
+   * falls back to a plain webhook), and `field` `apiKey` for a Telegram
+   * channel, whose URL carries its bot's API key. The field is then written
+   * as `process.env.NAME ?? ''`: the value exactly as set, unparsed, so
+   * template variables such as `{{CHECK_NAME}}` stay as they are. With the
+   * variable unset the code still loads, and `checkly deploy` and
+   * `checkly validate` report the blank as an empty property of that
+   * channel; that check first shipped in `BLANK_CREDENTIAL_REPORT_VERSION`
+   * (10.7.0), and older releases leave it to the API's validation of the
+   * whole deploy. The name must be a valid identifier. A Telegram channel
+   * whose URL is neither blank nor a bot URL is written as a plain webhook,
+   * asked about its `url`.
+   *
+   * No other credential is asked about: a Rootly channel's `secret`, an
+   * incident.io or Opsgenie `apiKey`, a PagerDuty `serviceKey`, a webhook's
+   * headers, query parameters and `webhookSecret` are written as the payload
+   * has them, so a caller that must keep them out of the code blanks them
+   * in the payload itself.
+   */
+  secretEnvironmentVariables?: (type: string, physicalId: string | number, field: string) => string | undefined
 }
 
 /** A resource the codegen could not generate, and why. */
@@ -79,6 +153,12 @@ export interface GeneratedConstructFile {
   /** Relative to the root of the generated code, with `/` separators. */
   path: string
   content: string
+  /**
+   * Set on a file copied as Checkly stores it (a check's script or spec
+   * file, a snippet, a dashboard's stylesheet) rather than written by the
+   * codegen. `minimumChecklyVersion` reads only the files without it.
+   */
+  verbatim?: true
 }
 
 export interface GenerateResult {
@@ -389,7 +469,7 @@ export function generateIntoProgram<R extends GenerateResource> (
 
   for (const resource of resources) {
     try {
-      codegen.prepare(resource.logicalId, resource as any, context)
+      context.generating(resource, () => codegen.prepare(resource.logicalId, resource as any, context))
     } catch (cause) {
       if (!(cause instanceof Error)) {
         throw cause
@@ -417,7 +497,7 @@ export function generateIntoProgram<R extends GenerateResource> (
       if (importRefusal !== undefined) {
         throw new Error(importRefusal)
       }
-      codegen.gencode(resource.logicalId, resource as any, context)
+      context.generating(resource, () => codegen.gencode(resource.logicalId, resource as any, context))
     } catch (cause) {
       if (!(cause instanceof Error)) {
         throw cause
@@ -520,7 +600,14 @@ export function generateConstructFiles (
 ): GenerateResult {
   // Only the fields the entry documents are passed on, whatever a caller
   // from plain JavaScript hands in.
-  const { projectDefaults, referencedNames, declaredPrivateLocationSlugs } = options
+  const {
+    projectDefaults,
+    referencedNames,
+    declaredPrivateLocationSlugs,
+    constructFilePath,
+    blankSecrets,
+    secretEnvironmentVariables,
+  } = options
   const failures: GenerateFailure[] = []
   let resources = changes.resources
 
@@ -542,6 +629,9 @@ export function generateConstructFiles (
       referencedNames,
       declaredPrivateLocationSlugs,
       playwrightConfigRelativeTo: 'generated-file',
+      constructFilePath,
+      blankSecrets,
+      secretEnvironmentVariables,
     })
 
     const round = generateIntoProgram(
@@ -556,6 +646,7 @@ export function generateConstructFiles (
       const files = program.render().filter(file => !unused.has(path.normalize(file.path))).map(file => ({
         path: file.path.replace(/\\/g, '/'),
         content: file.content.toString(),
+        ...(file.verbatim === true ? { verbatim: true as const } : {}),
       }))
       return { files, failures }
     }
