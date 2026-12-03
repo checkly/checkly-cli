@@ -7,8 +7,8 @@ import { TcpAssertion, TcpRequest } from './tcp-monitor.js'
 export interface TcpMonitorResource extends MonitorResource {
   checkType: 'TCP'
   request: TcpRequest
-  degradedResponseTime?: number
-  maxResponseTime?: number
+  degradedResponseTime?: number | null
+  maxResponseTime?: number | null
 }
 
 export function valueForTcpAssertion (genfile: GeneratedFile, assertion: TcpAssertion): Value {
@@ -45,11 +45,11 @@ export class TcpMonitorCodegen extends Codegen<TcpMonitorResource> {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {
-          if (resource.degradedResponseTime !== undefined) {
+          if (resource.degradedResponseTime != null) {
             builder.number('degradedResponseTime', resource.degradedResponseTime)
           }
 
-          if (resource.maxResponseTime !== undefined) {
+          if (resource.maxResponseTime != null) {
             builder.number('maxResponseTime', resource.maxResponseTime)
           }
 

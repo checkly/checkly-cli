@@ -1,14 +1,13 @@
 import { Codegen, Context } from './internal/codegen/index.js'
 import { expr, ident } from '../sourcegen/index.js'
 import { buildMonitorProps, MonitorResource } from './monitor-codegen.js'
-import { IcmpRequest } from './icmp-request.js'
-import { valueForIcmpRequest } from './icmp-request-codegen.js'
+import { IcmpRequestResource, valueForIcmpRequest } from './icmp-request-codegen.js'
 
 export interface IcmpMonitorResource extends MonitorResource {
   checkType: 'ICMP'
-  request: IcmpRequest
-  degradedPacketLossThreshold?: number
-  maxPacketLossThreshold?: number
+  request: IcmpRequestResource
+  degradedPacketLossThreshold?: number | null
+  maxPacketLossThreshold?: number | null
 }
 
 const construct = 'IcmpMonitor'
@@ -34,11 +33,11 @@ export class IcmpMonitorCodegen extends Codegen<IcmpMonitorResource> {
         builder.object(builder => {
           builder.value('request', valueForIcmpRequest(this.program, file, context, resource.request))
 
-          if (resource.degradedPacketLossThreshold !== undefined) {
+          if (resource.degradedPacketLossThreshold != null) {
             builder.number('degradedPacketLossThreshold', resource.degradedPacketLossThreshold)
           }
 
-          if (resource.maxPacketLossThreshold !== undefined) {
+          if (resource.maxPacketLossThreshold != null) {
             builder.number('maxPacketLossThreshold', resource.maxPacketLossThreshold)
           }
 

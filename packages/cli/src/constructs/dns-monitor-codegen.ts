@@ -7,8 +7,8 @@ import { valueForDnsRequest } from './dns-request-codegen.js'
 export interface DnsMonitorResource extends MonitorResource {
   checkType: 'DNS'
   request: DnsRequest
-  degradedResponseTime?: number
-  maxResponseTime?: number
+  degradedResponseTime?: number | null
+  maxResponseTime?: number | null
 }
 
 const construct = 'DnsMonitor'
@@ -32,11 +32,11 @@ export class DnsMonitorCodegen extends Codegen<DnsMonitorResource> {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {
-          if (resource.degradedResponseTime !== undefined) {
+          if (resource.degradedResponseTime != null) {
             builder.number('degradedResponseTime', resource.degradedResponseTime)
           }
 
-          if (resource.maxResponseTime !== undefined) {
+          if (resource.maxResponseTime != null) {
             builder.number('maxResponseTime', resource.maxResponseTime)
           }
 

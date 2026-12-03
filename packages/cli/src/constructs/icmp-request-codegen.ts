@@ -3,11 +3,16 @@ import { valueForIcmpAssertion } from './icmp-assertion-codegen.js'
 import { IcmpRequest } from './icmp-request.js'
 import { Context } from './internal/codegen/index.js'
 
+/** The request as the API returns it: a stored row, whose nullable columns can be null. */
+export type IcmpRequestResource = Omit<IcmpRequest, 'pingCount'> & {
+  pingCount?: number | null
+}
+
 export function valueForIcmpRequest (
   program: Program,
   genfile: GeneratedFile,
   context: Context,
-  request: IcmpRequest,
+  request: IcmpRequestResource,
 ): Value {
   return object(builder => {
     builder.string('hostname', request.hostname)
@@ -16,7 +21,7 @@ export function valueForIcmpRequest (
       builder.string('ipFamily', request.ipFamily)
     }
 
-    if (request.pingCount !== undefined) {
+    if (request.pingCount != null) {
       builder.number('pingCount', request.pingCount)
     }
 

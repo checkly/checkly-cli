@@ -3,11 +3,19 @@ import { valueForTracerouteAssertion } from './traceroute-assertion-codegen.js'
 import { TracerouteRequest } from './traceroute-request.js'
 import { Context } from './internal/codegen/index.js'
 
+/** The request as the API returns it: a stored row, whose nullable columns can be null. */
+export type TracerouteRequestResource = Omit<TracerouteRequest, 'maxHops' | 'maxUnknownHops' | 'ptrLookup' | 'timeout'> & {
+  maxHops?: number | null
+  maxUnknownHops?: number | null
+  ptrLookup?: boolean | null
+  timeout?: number | null
+}
+
 export function valueForTracerouteRequest (
   program: Program,
   genfile: GeneratedFile,
   context: Context,
-  request: TracerouteRequest,
+  request: TracerouteRequestResource,
 ): Value {
   return object(builder => {
     builder.string('url', request.url)
@@ -26,19 +34,19 @@ export function valueForTracerouteRequest (
       builder.string('ipFamily', request.ipFamily)
     }
 
-    if (request.maxHops !== undefined) {
+    if (request.maxHops != null) {
       builder.number('maxHops', request.maxHops)
     }
 
-    if (request.maxUnknownHops !== undefined) {
+    if (request.maxUnknownHops != null) {
       builder.number('maxUnknownHops', request.maxUnknownHops)
     }
 
-    if (request.ptrLookup !== undefined) {
+    if (request.ptrLookup != null) {
       builder.boolean('ptrLookup', request.ptrLookup)
     }
 
-    if (request.timeout !== undefined) {
+    if (request.timeout != null) {
       builder.number('timeout', request.timeout)
     }
 
