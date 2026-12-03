@@ -374,6 +374,51 @@ export const minimalCheckResult: CheckResult = {
   resultType: 'FINAL',
 }
 
+// The API returns this for an API check result that has no run data yet, such as a
+// result of a test session that is still running.
+export const apiCheckResultWithoutRunData: CheckResult = {
+  ...apiCheckResult,
+  id: 'result-7',
+  status: 'RUNNING',
+  resultType: 'PENDING',
+  responseTime: null,
+  apiCheckResult: {
+    assertions: [],
+    requestError: null,
+    jobLog: null,
+    jobAssets: null,
+  } as ApiCheckResult,
+}
+
+// The API builds these from the run data, so a running result has only the job fields.
+export const browserCheckResultWithoutRunData: CheckResult = {
+  ...browserCheckResult,
+  id: 'result-8',
+  status: 'RUNNING',
+  resultType: 'PENDING',
+  responseTime: null,
+  browserCheckResult: {
+    jobLog: null,
+    jobAssets: null,
+    playwrightTestVideos: [],
+    playwrightTestTraces: [],
+  } as unknown as BrowserCheckResult,
+}
+
+export const multiStepCheckResultWithoutRunData: CheckResult = {
+  ...multiStepCheckResult,
+  id: 'result-9',
+  status: 'RUNNING',
+  resultType: 'PENDING',
+  responseTime: null,
+  multiStepCheckResult: {
+    jobLog: null,
+    jobAssets: null,
+    playwrightTestVideos: [],
+    playwrightTestTraces: [],
+  } as unknown as MultiStepCheckResult,
+}
+
 // --- Error groups ---
 
 export const activeErrorGroup: ErrorGroup = {

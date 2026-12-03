@@ -14,6 +14,9 @@ import type { CheckResult } from '../../rest/check-results.js'
 import {
   apiCheckResult,
   apiCheckResultWithError,
+  apiCheckResultWithoutRunData,
+  browserCheckResultWithoutRunData,
+  multiStepCheckResultWithoutRunData,
   browserCheckResult,
   browserCheckResultWithObjectErrors,
   multiStepCheckResult,
@@ -88,6 +91,38 @@ describe('formatResultDetail', () => {
     it('renders terminal snapshot', () => {
       const result = stripAnsi(formatResultDetail(apiCheckResultWithError, 'terminal'))
       expect(result).toMatchSnapshot('api-result-with-error-terminal')
+    })
+  })
+
+  describe('Result without run data', () => {
+    it.each(['terminal', 'md'] as const)('renders only the top-level fields in %s output', format => {
+      const withoutSubResult = { ...apiCheckResultWithoutRunData, apiCheckResult: null }
+      expect(formatResultDetail(apiCheckResultWithoutRunData, format))
+        .toBe(formatResultDetail(withoutSubResult, format))
+    })
+
+    it('shows a running result as running, with no response time', () => {
+      const result = formatResultDetail(apiCheckResultWithoutRunData, 'md')
+      expect(result).toContain('| Status | running |')
+      expect(result).toContain('| Response time | - |')
+    })
+
+    it('shows a cancelled result as cancelled', () => {
+      const result = formatResultDetail({ ...apiCheckResultWithoutRunData, status: 'CANCELLED' }, 'md')
+      expect(result).toContain('| Status | cancelled |')
+    })
+
+    it.each([
+      ['browser', browserCheckResultWithoutRunData],
+      ['multi-step', multiStepCheckResultWithoutRunData],
+    ])('shows a running %s result as running', (_, result) => {
+      expect(stripAnsi(formatResultDetail(result, 'terminal'))).toMatch(/Status:\s+running/)
+      expect(formatResultDetail(result, 'md')).toContain('| Status | running |')
+    })
+
+    it('keeps the outcome of a finished test session result', () => {
+      const result = formatResultDetail({ ...apiCheckResult, status: 'FAILED', hasErrors: true }, 'md')
+      expect(result).toContain('| Status | error |')
     })
   })
 

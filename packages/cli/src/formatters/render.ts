@@ -51,7 +51,8 @@ export function heading (text: string, level: number, format: OutputFormat): str
   return chalk.bold(text)
 }
 
-export function formatMs (ms: number): string {
+export function formatMs (ms: number | null): string {
+  if (ms == null) return '-'
   const rounded = Math.round(ms)
   if (rounded < 1000) return `${rounded}ms`
   return `${(ms / 1000).toFixed(2)}s`
