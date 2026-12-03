@@ -232,52 +232,68 @@ export function formatResultDetail (result: CheckResult, format: OutputFormat): 
 
 // --- API check result (terminal) ---
 
+// The API leaves out request and response when the result has no stored run data.
+const NO_REQUEST_RESPONSE_NOTICE = 'No request or response was recorded for this result.'
+
+function pushGap (lines: string[]): void {
+  if (lines.length > 0) lines.push('')
+}
+
 function formatApiResultTerminal (api: ApiCheckResult): string[] {
   const lines: string[] = []
+  const { request, response } = api
 
-  lines.push(heading('REQUEST', 2, 'terminal'))
-  lines.push(`${label('Method:')}${api.request.method}`)
-  lines.push(`${label('URL:')}${api.request.url}`)
+  if (!request && !response) {
+    lines.push(chalk.dim(NO_REQUEST_RESPONSE_NOTICE))
+  }
 
-  const reqHeaders = Object.entries(api.request.headers || {})
-  if (reqHeaders.length > 0) {
-    lines.push(`${label('Headers:')}`)
-    for (const [key, val] of reqHeaders) {
-      lines.push(`  ${chalk.dim(key + ':')} ${val}`)
+  if (request) {
+    lines.push(heading('REQUEST', 2, 'terminal'))
+    lines.push(`${label('Method:')}${request.method}`)
+    lines.push(`${label('URL:')}${request.url}`)
+
+    const reqHeaders = Object.entries(request.headers || {})
+    if (reqHeaders.length > 0) {
+      lines.push(`${label('Headers:')}`)
+      for (const [key, val] of reqHeaders) {
+        lines.push(`  ${chalk.dim(key + ':')} ${val}`)
+      }
+    }
+
+    if (request.data) {
+      lines.push(`${label('Body:')}`)
+      lines.push(formatBody(request.data, '  '))
     }
   }
 
-  if (api.request.data) {
-    lines.push(`${label('Body:')}`)
-    lines.push(formatBody(api.request.data, '  '))
-  }
+  if (response) {
+    pushGap(lines)
+    lines.push(heading('RESPONSE', 2, 'terminal'))
+    const reasonPhrase = (response.statusText || '').replace(/^\d+\s*/, '')
+    lines.push(`${label('Status:')}${colorStatus(response.status)} ${reasonPhrase}`)
 
-  lines.push('')
-  lines.push(heading('RESPONSE', 2, 'terminal'))
-  const reasonPhrase = (api.response.statusText || '').replace(/^\d+\s*/, '')
-  lines.push(`${label('Status:')}${colorStatus(api.response.status)} ${reasonPhrase}`)
-
-  const respHeaders = Object.entries(api.response.headers || {})
-  if (respHeaders.length > 0) {
-    lines.push(`${label('Headers:')}`)
-    for (const [key, val] of respHeaders) {
-      lines.push(`  ${chalk.dim(key + ':')} ${val}`)
+    const respHeaders = Object.entries(response.headers || {})
+    if (respHeaders.length > 0) {
+      lines.push(`${label('Headers:')}`)
+      for (const [key, val] of respHeaders) {
+        lines.push(`  ${chalk.dim(key + ':')} ${val}`)
+      }
     }
-  }
 
-  if (api.response.body) {
-    lines.push(`${label('Body:')}`)
-    lines.push(formatBody(api.response.body, '  '))
-  }
+    if (response.body) {
+      lines.push(`${label('Body:')}`)
+      lines.push(formatBody(response.body, '  '))
+    }
 
-  if (api.response.timingPhases) {
-    lines.push('')
-    lines.push(heading('TIMING', 2, 'terminal'))
-    lines.push(formatTimingBar(api.response.timingPhases))
+    if (response.timingPhases) {
+      lines.push('')
+      lines.push(heading('TIMING', 2, 'terminal'))
+      lines.push(formatTimingBar(response.timingPhases))
+    }
   }
 
   if (api.assertions && api.assertions.length > 0) {
-    lines.push('')
+    pushGap(lines)
     lines.push(heading('ASSERTIONS', 2, 'terminal'))
     for (const a of api.assertions) {
       const src = a.property ? `${a.source}.${a.property}` : a.source
@@ -286,13 +302,13 @@ function formatApiResultTerminal (api: ApiCheckResult): string[] {
   }
 
   if (api.requestError) {
-    lines.push('')
+    pushGap(lines)
     lines.push(heading('ERROR', 2, 'terminal'))
     lines.push(chalk.red(`  ${api.requestError}`))
   }
 
   if (api.jobLog) {
-    lines.push('')
+    pushGap(lines)
     lines.push(...formatJobLogObject(api.jobLog))
   }
 
@@ -304,23 +320,33 @@ function formatApiResultTerminal (api: ApiCheckResult): string[] {
 function formatApiResultMd (api: ApiCheckResult): string[] {
   const lines: string[] = []
 
-  lines.push('## Request')
-  lines.push(`\`${api.request.method} ${api.request.url}\``)
+  const { request, response } = api
 
-  lines.push('')
-  lines.push('## Response')
-  const mdReason = (api.response.statusText || '').replace(/^\d+\s*/, '')
-  lines.push(`**${api.response.status} ${mdReason}**`)
-
-  if (api.response.body) {
-    lines.push('')
-    lines.push('```json')
-    lines.push(api.response.body.slice(0, 2000))
-    lines.push('```')
+  if (!request && !response) {
+    lines.push(NO_REQUEST_RESPONSE_NOTICE)
   }
 
-  if (api.response.timingPhases) {
-    const tp = api.response.timingPhases
+  if (request) {
+    lines.push('## Request')
+    lines.push(`\`${request.method} ${request.url}\``)
+  }
+
+  if (response) {
+    pushGap(lines)
+    lines.push('## Response')
+    const mdReason = (response.statusText || '').replace(/^\d+\s*/, '')
+    lines.push(`**${response.status} ${mdReason}**`)
+
+    if (response.body) {
+      lines.push('')
+      lines.push('```json')
+      lines.push(response.body.slice(0, 2000))
+      lines.push('```')
+    }
+  }
+
+  if (response?.timingPhases) {
+    const tp = response.timingPhases
     lines.push('')
     lines.push('## Timing')
     lines.push('| Phase | Duration |')
@@ -334,7 +360,7 @@ function formatApiResultMd (api: ApiCheckResult): string[] {
   }
 
   if (api.assertions && api.assertions.length > 0) {
-    lines.push('')
+    pushGap(lines)
     lines.push('## Assertions')
     for (const a of api.assertions) {
       const src = a.property ? `${a.source}.${a.property}` : a.source
@@ -1131,7 +1157,7 @@ function formatBody (body: string, indent: string): string {
   return lines.map(l => indent + l).join('\n')
 }
 
-function formatTimingBar (tp: NonNullable<ApiCheckResult['response']['timingPhases']>): string {
+function formatTimingBar (tp: NonNullable<NonNullable<ApiCheckResult['response']>['timingPhases']>): string {
   const phases: Array<{ name: string, ms: number, color: (s: string) => string }> = [
     { name: 'DNS', ms: tp.dns, color: chalk.cyan },
     { name: 'TCP', ms: tp.tcp, color: chalk.blue },

@@ -37,14 +37,14 @@ export interface ApiCheckAssertion {
 
 export interface ApiCheckResult {
   assertions: ApiCheckAssertion[] | null
-  request: {
+  request?: {
     method: string
     url: string
     data: string
     headers: Record<string, string>
     params: Record<string, string>
   }
-  response: {
+  response?: {
     status: number
     statusText: string
     body: string
