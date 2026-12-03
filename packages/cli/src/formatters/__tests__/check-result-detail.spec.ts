@@ -91,6 +91,34 @@ describe('formatResultDetail', () => {
     })
   })
 
+  describe('API check result without run data', () => {
+    // The body the test sessions API sends when the result has no stored run data.
+    const withoutRunData: CheckResult = {
+      ...apiCheckResult,
+      apiCheckResult: { assertions: [], requestError: null, jobLog: null, jobAssets: null, pcapDataUrl: null },
+    }
+    const notice = 'No request or response was recorded for this result.'
+
+    it('renders a notice instead of the request and response in terminal', () => {
+      const sections = stripAnsi(formatResultDetail(withoutRunData, 'terminal')).split('\n\n')
+      expect(sections.at(-1)).toBe(notice)
+    })
+
+    it('renders a notice instead of the request and response in markdown', () => {
+      const sections = formatResultDetail(withoutRunData, 'md').split('\n\n')
+      expect(sections.at(-1)).toBe(notice)
+    })
+
+    it('still renders the request error', () => {
+      const result = stripAnsi(formatResultDetail({
+        ...withoutRunData,
+        apiCheckResult: { ...withoutRunData.apiCheckResult!, requestError: 'getaddrinfo ENOTFOUND example.invalid' },
+      }, 'terminal'))
+      const expected = `${notice}\n\nERROR\n  getaddrinfo ENOTFOUND example.invalid`
+      expect(result.slice(-expected.length)).toBe(expected)
+    })
+  })
+
   describe('Browser check result', () => {
     it('renders terminal output', () => {
       const result = stripAnsi(formatResultDetail(browserCheckResult, 'terminal'))
