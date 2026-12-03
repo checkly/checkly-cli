@@ -26,6 +26,7 @@ import {
   stripAnsi,
 } from './render.js'
 import { assertionSymbols, type AssertionLike, formatAssertionLine } from './assertion-line.js'
+import { formatStatus } from './test-sessions.js'
 
 // --- Helpers ---
 
@@ -175,7 +176,12 @@ function mdErrorCell (result: CheckResult): string {
 // --- Top-level result detail fields ---
 
 export const resultDetailFields: DetailField<CheckResult>[] = [
-  { label: 'Status', value: (r, fmt) => resolveResultStatus(r, fmt) },
+  {
+    label: 'Status',
+    value: (r, fmt) => r.status === 'RUNNING' || r.status === 'CANCELLED'
+      ? formatStatus(r.status, fmt)
+      : resolveResultStatus(r, fmt),
+  },
   { label: 'Location', value: r => r.runLocation },
   { label: 'Response time', value: r => formatMs(r.responseTime) },
   { label: 'Started', value: (r, fmt) => fmt === 'md' ? (r.startedAt || '-') : formatDate(r.startedAt, fmt) },

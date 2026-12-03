@@ -98,6 +98,22 @@ describe('formatResultDetail', () => {
       expect(formatResultDetail(apiCheckResultWithoutRunData, format))
         .toBe(formatResultDetail(withoutSubResult, format))
     })
+
+    it('shows a running result as running, with no response time', () => {
+      const result = formatResultDetail(apiCheckResultWithoutRunData, 'md')
+      expect(result).toContain('| Status | running |')
+      expect(result).toContain('| Response time | - |')
+    })
+
+    it('shows a cancelled result as cancelled', () => {
+      const result = formatResultDetail({ ...apiCheckResultWithoutRunData, status: 'CANCELLED' }, 'md')
+      expect(result).toContain('| Status | cancelled |')
+    })
+
+    it('keeps the outcome of a finished test session result', () => {
+      const result = formatResultDetail({ ...apiCheckResult, status: 'FAILED', hasErrors: true }, 'md')
+      expect(result).toContain('| Status | error |')
+    })
   })
 
   describe('Browser check result', () => {

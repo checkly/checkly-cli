@@ -1,4 +1,5 @@
 import { RestResource } from './rest-resource.js'
+import type { TestSessionStatus } from './test-sessions.js'
 
 export interface CheckResult {
   id: string
@@ -12,10 +13,12 @@ export interface CheckResult {
   startedAt: string
   stoppedAt: string
   created_at: string
-  responseTime: number
+  responseTime: number | null
   checkRunId: number
   attempts: number
-  resultType: 'FINAL' | 'ATTEMPT'
+  resultType: 'FINAL' | 'ATTEMPT' | 'PENDING'
+  // Only on a test session result, where it is RUNNING until the result has finished.
+  status?: TestSessionStatus
   sequenceId?: string | null
   errorGroupIds?: string[] | null
   apiCheckResult?: ApiCheckResult | null
