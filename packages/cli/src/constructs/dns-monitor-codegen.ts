@@ -19,7 +19,7 @@ export class DnsMonitorCodegen extends Codegen<DnsMonitorResource> {
   }
 
   gencode (logicalId: string, resource: DnsMonitorResource, context: Context): void {
-    const filePath = context.filePath('resources/dns-monitors', resource.name, {
+    const filePath = context.constructFilePath('resources/dns-monitors', resource.name, {
       tags: resource.tags,
       unique: true,
     })

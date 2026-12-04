@@ -19,6 +19,22 @@
  * as its slug name, unless `GenerateOptions.declaredPrivateLocationSlugs`
  * holds that slug.
  *
+ * Options for code that leaves Checkly as a pull request rather than through
+ * `checkly import`, all off by default: `GenerateOptions.constructFilePath`
+ * names each resource's construct file, and gives each such construct a
+ * support directory of its own for its scripts and spec file;
+ * `GenerateOptions.blankSecrets` writes secret and hidden locked values as
+ * empty strings instead of `secret()` references; and
+ * `GenerateOptions.secretEnvironmentVariables` reads an alert channel's
+ * `url` from an environment variable instead of writing it.
+ *
+ * `generateChecklyConfigFile` writes a new project's `checkly.config.ts`,
+ * and `minimumChecklyVersion` names the lowest `checkly` release that
+ * exports every name generated files import (props are not versioned), the
+ * release that loads them. `BLANK_CREDENTIAL_REPORT_VERSION` names the first
+ * release whose deploy reports a blank alert channel credential read from an
+ * unset variable.
+ *
  * `generateConstructDiff` renders a resource's drift (what changed in
  * Checkly since its last deploy) as a diff of the same generated code, from
  * the resource as it is now, the resource as its last deploy left it (in
@@ -41,6 +57,8 @@ export {
   type GenerateResource,
   type GenerateResult,
 } from './generate.js'
+export { generateChecklyConfigFile, type GenerateChecklyConfigInput } from './config.js'
+export { BLANK_CREDENTIAL_REPORT_VERSION, minimumChecklyVersion } from './version.js'
 export {
   generateConstructDiff,
   type GenerateDiffChange,

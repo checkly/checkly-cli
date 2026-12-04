@@ -33,7 +33,7 @@ export class MaintenanceWindowCodegen extends Codegen<MaintenanceWindowResource>
   }
 
   gencode (logicalId: string, resource: MaintenanceWindowResource, context: Context): void {
-    const filePath = context.filePath('resources/maintenance-windows', resource.name, {
+    const filePath = context.constructFilePath('resources/maintenance-windows', resource.name, {
       unique: true,
     })
 

@@ -1,6 +1,6 @@
 import { Codegen, Context, ImportSafetyViolation } from './internal/codegen/index.js'
 import { decl, expr, ident } from '../sourcegen/index.js'
-import { buildAlertChannelProps } from './alert-channel-codegen.js'
+import { buildAlertChannelProps, valueForAlertChannelUrl } from './alert-channel-codegen.js'
 import { WebhookAlertChannelResource, WebhookAlertChannelResourceConfig } from './webhook-alert-channel-codegen.js'
 import { MSTeamsAlertChannel } from './msteams-alert-channel.js'
 
@@ -46,7 +46,7 @@ export class MSTeamsAlertChannelCodegen extends Codegen<MSTeamsAlertChannelResou
 
     const { name } = resource.config
 
-    const filename = context.filePath('resources/alert-channels/ms-teams', name, {
+    const filename = context.constructFilePath('resources/alert-channels/ms-teams', name, {
       unique: true,
     })
 
@@ -72,7 +72,7 @@ export class MSTeamsAlertChannelCodegen extends Codegen<MSTeamsAlertChannelResou
           builder.string(logicalId)
           builder.object(builder => {
             builder.string('name', config.name)
-            builder.string('url', config.url)
+            builder.value('url', valueForAlertChannelUrl(context, resource.id, config.url))
 
             if (config.template) {
               if (config.template !== MSTeamsAlertChannel.DEFAULT_PAYLOAD || context.spelledOut('payload')) {

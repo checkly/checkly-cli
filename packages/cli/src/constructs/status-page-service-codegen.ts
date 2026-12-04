@@ -29,7 +29,7 @@ export class StatusPageServiceCodegen extends Codegen<StatusPageServiceResource>
   }
 
   prepare (logicalId: string, resource: StatusPageServiceResource, context: Context): void {
-    const filePath = context.filePath('resources/status-pages/services', resource.name, {
+    const filePath = context.constructFilePath('resources/status-pages/services', resource.name, {
       unique: true,
     })
 

@@ -19,7 +19,7 @@ export class UrlMonitorCodegen extends Codegen<UrlMonitorResource> {
   }
 
   gencode (logicalId: string, resource: UrlMonitorResource, context: Context): void {
-    const filePath = context.filePath('resources/url-monitors', resource.name, {
+    const filePath = context.constructFilePath('resources/url-monitors', resource.name, {
       tags: resource.tags,
       unique: true,
     })

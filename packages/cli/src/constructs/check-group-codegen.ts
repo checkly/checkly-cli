@@ -334,7 +334,7 @@ export class CheckGroupCodegen extends Codegen<CheckGroupResource> {
   prepare (logicalId: string, resource: CheckGroupResource, context: Context): void {
     this.validateSafety(resource)
 
-    const filename = context.filePath('resources/check-group', resource.name, {
+    const filename = context.constructFilePath('resources/check-group', resource.name, {
       isolate: true,
       unique: true,
     })

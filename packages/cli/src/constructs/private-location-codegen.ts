@@ -70,7 +70,7 @@ export class PrivateLocationCodegen extends Codegen<PrivateLocationResource> {
   }
 
   prepare (logicalId: string, resource: PrivateLocationResource, context: Context): void {
-    const filePath = context.filePath('resources/private-locations', resource.slugName, {
+    const filePath = context.constructFilePath('resources/private-locations', resource.slugName, {
       unique: true,
     })
 

@@ -22,7 +22,7 @@ export class OpsgenieAlertChannelCodegen extends Codegen<OpsgenieAlertChannelRes
   prepare (logicalId: string, resource: OpsgenieAlertChannelResource, context: Context): void {
     const { name } = resource.config
 
-    const filename = context.filePath('resources/alert-channels/opsgenie', name, {
+    const filename = context.constructFilePath('resources/alert-channels/opsgenie', name, {
       unique: true,
     })
 
