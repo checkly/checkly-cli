@@ -65,15 +65,18 @@ export default class TestRunner extends AbstractCheckRunner {
   }> {
     const checkRunJobs = this.checkBundles.map(({ construct: check, bundle }) => {
       const groupId = check.groupId
+      // A group referenced by ID (CheckGroupV2.fromId()) synthesizes to null,
+      // and must be sent as null: an empty object reads as a nameless group.
+      const group = groupId
+        ? this.projectBundle.data['check-group'][groupId.ref].bundle.synthesize()
+        : undefined
 
       return {
         // The content hashes describe uploads for a deploy to compare; a run
         // has no use for them and a run route may not accept them.
         ...stripContentHashes(bundle.synthesize()),
         testRetryStrategy: this.testRetryStrategy,
-        group: groupId
-          ? stripContentHashes(this.projectBundle.data['check-group'][groupId.ref].bundle.synthesize())
-          : undefined,
+        group: group ? stripContentHashes(group) : group,
         sourceInfo: {
           checkRunSuiteId,
           checkRunId: uuid.v4(),

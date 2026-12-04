@@ -132,6 +132,48 @@ describe('test-session runners', () => {
     expect(job.snapshots).toEqual([{ path: 'home.png', key: 'checks/home.png' }])
   })
 
+  it('sends null for a group that is only referenced by ID', async () => {
+    // CheckGroupV2.fromId() synthesizes to null: the group already exists and
+    // the check's groupId points at it. An empty object instead would read as
+    // a full group definition, which the API rejects for having no name.
+    vi.mocked(testSessions.run).mockResolvedValue({
+      data: { testSessionId: 'ts-group-ref', sequenceIds: { 'api-check': 'seq-1' } },
+    } as any)
+
+    const check = {
+      logicalId: 'api-check',
+      groupId: { ref: 'check-group-123' },
+      getSourceFile: () => 'api.check.ts',
+    }
+    const bundle = { synthesize: vi.fn(() => ({ checkType: 'API', name: 'API Check' })) }
+    const groupRefBundle = { synthesize: vi.fn(() => null) }
+    const projectBundle = {
+      project: { name: 'Project', logicalId: 'project' },
+      data: { 'check-group': { 'check-group-123': { bundle: groupRefBundle } } },
+    }
+
+    const runner = new TestRunner(
+      'account-id',
+      projectBundle as any,
+      [{ construct: check, bundle }] as any,
+      [],
+      RUN_LOCATION,
+      60,
+      false,
+      true,
+      null,
+      null,
+      false,
+      '.',
+      null,
+    )
+
+    await runner.scheduleChecks('suite-id')
+    const [job] = vi.mocked(testSessions.run).mock.calls[0][0].checkRunJobs
+
+    expect(job.group).toBeNull()
+  })
+
   it('maps triggered Playwright checks back to the test-session sequence IDs', async () => {
     const playwrightCheck = {
       id: 'playwright-check-id',
