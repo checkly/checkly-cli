@@ -240,6 +240,35 @@ describe('assets commands', () => {
     expect(ctx.logged[0]).toContain('Next:')
   })
 
+  it('does not escape pipe characters inside markdown tree code blocks', async () => {
+    vi.mocked(api.assetManifests.getForCheckResult).mockResolvedValue({
+      assets: [
+        {
+          type: 'file',
+          name: 'report | summary.txt',
+          url: '/download/report',
+          contentType: 'text/plain',
+          source: 'runner',
+        },
+      ],
+    })
+    const ctx = createCommandContext({
+      flags: {
+        'check-id': 'check-id',
+        'result-id': 'result-id',
+        'type': 'all',
+        'view': 'tree',
+        'output': 'md',
+      },
+    })
+
+    await AssetsList.prototype.run.call(ctx as any)
+
+    expect(ctx.logged[0]).toContain('```text')
+    expect(ctx.logged[0]).toContain('report | summary.txt (file text/plain)')
+    expect(ctx.logged[0]).not.toContain('report \\| summary.txt')
+  })
+
   it('explains archive-only manifests and shows an archive download command', async () => {
     vi.mocked(api.assetManifests.getForTestSessionResult).mockResolvedValue(archiveOnlyManifest)
     const ctx = createCommandContext({

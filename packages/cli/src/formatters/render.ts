@@ -12,7 +12,7 @@ export function stripAnsi (value: string): string {
 }
 
 export function escapeMdCell (value: string): string {
-  return value.replace(/\|/g, '\\|').replace(/\n/g, ' ')
+  return value.replace(/\|/g, '\\|').replace(/\r?\n|\r/g, ' ')
 }
 
 export function visWidth (value: string): number {

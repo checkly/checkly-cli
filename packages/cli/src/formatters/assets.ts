@@ -3,7 +3,6 @@ import type { AssetManifestEntry } from '../rest/asset-manifests.js'
 import {
   type ColumnDef,
   type OutputFormat,
-  escapeMdCell,
   renderAdaptiveTable,
 } from './render.js'
 
@@ -268,7 +267,7 @@ export function formatAssetManifestTree (assets: AssetManifestEntry[], format: O
 
   const tree = renderTreeNode(root, format)
   if (format === 'md') {
-    return ['```text', ...tree.map(line => escapeMdCell(line)), '```'].join('\n')
+    return ['```text', ...tree.map(line => line.replace(/\r?\n|\r/g, ' ')), '```'].join('\n')
   }
   return tree.join('\n')
 }
