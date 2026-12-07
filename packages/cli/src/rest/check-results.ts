@@ -1,4 +1,5 @@
 import { RestResource } from './rest-resource.js'
+import type { TestSessionStatus } from './test-sessions.js'
 
 export interface CheckResult {
   id: string
@@ -12,10 +13,12 @@ export interface CheckResult {
   startedAt: string
   stoppedAt: string
   created_at: string
-  responseTime: number
+  responseTime: number | null
   checkRunId: number
   attempts: number
-  resultType: 'FINAL' | 'ATTEMPT'
+  resultType: 'FINAL' | 'ATTEMPT' | 'PENDING'
+  // Only on a test session result, where it is RUNNING until the result has finished.
+  status?: TestSessionStatus
   sequenceId?: string | null
   errorGroupIds?: string[] | null
   apiCheckResult?: ApiCheckResult | null
@@ -37,14 +40,15 @@ export interface ApiCheckAssertion {
 
 export interface ApiCheckResult {
   assertions: ApiCheckAssertion[] | null
-  request: {
+  // Absent while the result has no run data, e.g. a test session result that is still running.
+  request?: {
     method: string
     url: string
     data: string
     headers: Record<string, string>
     params: Record<string, string>
   }
-  response: {
+  response?: {
     status: number
     statusText: string
     body: string
@@ -86,7 +90,8 @@ export interface BrowserCheckResult {
     documentErrors: number
     userScriptErrors: number
   }
-  errors: string[]
+  // Absent while the result has no run data, as for request and response on ApiCheckResult.
+  errors?: string[]
   pages: Array<{
     url: string
     webVitals: {
@@ -110,7 +115,8 @@ export interface BrowserCheckResult {
 // --- Multi-step check result ---
 
 export interface MultiStepCheckResult {
-  errors: string[]
+  // Absent while the result has no run data.
+  errors?: string[]
   startTime: number
   endTime: number
   runtimeVersion: string

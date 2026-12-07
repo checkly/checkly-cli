@@ -26,6 +26,7 @@ import {
   stripAnsi,
 } from './render.js'
 import { assertionSymbols, type AssertionLike, formatAssertionLine } from './assertion-line.js'
+import { formatStatus } from './test-sessions.js'
 
 // --- Helpers ---
 
@@ -175,7 +176,12 @@ function mdErrorCell (result: CheckResult): string {
 // --- Top-level result detail fields ---
 
 export const resultDetailFields: DetailField<CheckResult>[] = [
-  { label: 'Status', value: (r, fmt) => resolveResultStatus(r, fmt) },
+  {
+    label: 'Status',
+    value: (r, fmt) => r.status === 'RUNNING' || r.status === 'CANCELLED'
+      ? formatStatus(r.status, fmt)
+      : resolveResultStatus(r, fmt),
+  },
   { label: 'Location', value: r => r.runLocation },
   { label: 'Response time', value: r => formatMs(r.responseTime) },
   { label: 'Started', value: (r, fmt) => fmt === 'md' ? (r.startedAt || '-') : formatDate(r.startedAt, fmt) },
@@ -192,7 +198,7 @@ export function formatResultDetail (result: CheckResult, format: OutputFormat): 
     const subLines = format === 'md'
       ? formatApiResultMd(result.apiCheckResult)
       : formatApiResultTerminal(result.apiCheckResult)
-    parts.push(subLines.join('\n'))
+    if (subLines.length > 0) parts.push(subLines.join('\n'))
   }
 
   if (result.browserCheckResult) {
@@ -234,51 +240,57 @@ export function formatResultDetail (result: CheckResult, format: OutputFormat): 
 
 function formatApiResultTerminal (api: ApiCheckResult): string[] {
   const lines: string[] = []
+  const section = (title: string) => {
+    if (lines.length > 0) lines.push('')
+    lines.push(heading(title, 2, 'terminal'))
+  }
 
-  lines.push(heading('REQUEST', 2, 'terminal'))
-  lines.push(`${label('Method:')}${api.request.method}`)
-  lines.push(`${label('URL:')}${api.request.url}`)
+  const { request, response } = api
+  if (request) {
+    section('REQUEST')
+    lines.push(`${label('Method:')}${request.method}`)
+    lines.push(`${label('URL:')}${request.url}`)
 
-  const reqHeaders = Object.entries(api.request.headers || {})
-  if (reqHeaders.length > 0) {
-    lines.push(`${label('Headers:')}`)
-    for (const [key, val] of reqHeaders) {
-      lines.push(`  ${chalk.dim(key + ':')} ${val}`)
+    const reqHeaders = Object.entries(request.headers || {})
+    if (reqHeaders.length > 0) {
+      lines.push(`${label('Headers:')}`)
+      for (const [key, val] of reqHeaders) {
+        lines.push(`  ${chalk.dim(key + ':')} ${val}`)
+      }
+    }
+
+    if (request.data) {
+      lines.push(`${label('Body:')}`)
+      lines.push(formatBody(request.data, '  '))
     }
   }
 
-  if (api.request.data) {
-    lines.push(`${label('Body:')}`)
-    lines.push(formatBody(api.request.data, '  '))
-  }
+  if (response) {
+    section('RESPONSE')
+    const reasonPhrase = (response.statusText || '').replace(/^\d+\s*/, '')
+    lines.push(`${label('Status:')}${colorStatus(response.status)} ${reasonPhrase}`)
 
-  lines.push('')
-  lines.push(heading('RESPONSE', 2, 'terminal'))
-  const reasonPhrase = (api.response.statusText || '').replace(/^\d+\s*/, '')
-  lines.push(`${label('Status:')}${colorStatus(api.response.status)} ${reasonPhrase}`)
-
-  const respHeaders = Object.entries(api.response.headers || {})
-  if (respHeaders.length > 0) {
-    lines.push(`${label('Headers:')}`)
-    for (const [key, val] of respHeaders) {
-      lines.push(`  ${chalk.dim(key + ':')} ${val}`)
+    const respHeaders = Object.entries(response.headers || {})
+    if (respHeaders.length > 0) {
+      lines.push(`${label('Headers:')}`)
+      for (const [key, val] of respHeaders) {
+        lines.push(`  ${chalk.dim(key + ':')} ${val}`)
+      }
     }
-  }
 
-  if (api.response.body) {
-    lines.push(`${label('Body:')}`)
-    lines.push(formatBody(api.response.body, '  '))
-  }
+    if (response.body) {
+      lines.push(`${label('Body:')}`)
+      lines.push(formatBody(response.body, '  '))
+    }
 
-  if (api.response.timingPhases) {
-    lines.push('')
-    lines.push(heading('TIMING', 2, 'terminal'))
-    lines.push(formatTimingBar(api.response.timingPhases))
+    if (response.timingPhases) {
+      section('TIMING')
+      lines.push(formatTimingBar(response.timingPhases))
+    }
   }
 
   if (api.assertions && api.assertions.length > 0) {
-    lines.push('')
-    lines.push(heading('ASSERTIONS', 2, 'terminal'))
+    section('ASSERTIONS')
     for (const a of api.assertions) {
       const src = a.property ? `${a.source}.${a.property}` : a.source
       lines.push(`  ${chalk.dim('·')} ${src} ${a.comparison} ${a.target}`)
@@ -286,13 +298,12 @@ function formatApiResultTerminal (api: ApiCheckResult): string[] {
   }
 
   if (api.requestError) {
-    lines.push('')
-    lines.push(heading('ERROR', 2, 'terminal'))
+    section('ERROR')
     lines.push(chalk.red(`  ${api.requestError}`))
   }
 
   if (api.jobLog) {
-    lines.push('')
+    if (lines.length > 0) lines.push('')
     lines.push(...formatJobLogObject(api.jobLog))
   }
 
@@ -303,39 +314,45 @@ function formatApiResultTerminal (api: ApiCheckResult): string[] {
 
 function formatApiResultMd (api: ApiCheckResult): string[] {
   const lines: string[] = []
-
-  lines.push('## Request')
-  lines.push(`\`${api.request.method} ${api.request.url}\``)
-
-  lines.push('')
-  lines.push('## Response')
-  const mdReason = (api.response.statusText || '').replace(/^\d+\s*/, '')
-  lines.push(`**${api.response.status} ${mdReason}**`)
-
-  if (api.response.body) {
-    lines.push('')
-    lines.push('```json')
-    lines.push(api.response.body.slice(0, 2000))
-    lines.push('```')
+  const section = (title: string) => {
+    if (lines.length > 0) lines.push('')
+    lines.push(`## ${title}`)
   }
 
-  if (api.response.timingPhases) {
-    const tp = api.response.timingPhases
-    lines.push('')
-    lines.push('## Timing')
-    lines.push('| Phase | Duration |')
-    lines.push('| --- | --- |')
-    lines.push(`| DNS | ${formatMs(tp.dns)} |`)
-    lines.push(`| TCP | ${formatMs(tp.tcp)} |`)
-    lines.push(`| TLS | ${formatMs(tp.wait)} |`)
-    lines.push(`| TTFB | ${formatMs(tp.firstByte)} |`)
-    lines.push(`| Download | ${formatMs(tp.download)} |`)
-    lines.push(`| **Total** | **${formatMs(tp.total)}** |`)
+  const { request, response } = api
+  if (request) {
+    section('Request')
+    lines.push(`\`${request.method} ${request.url}\``)
+  }
+
+  if (response) {
+    section('Response')
+    const mdReason = (response.statusText || '').replace(/^\d+\s*/, '')
+    lines.push(`**${response.status} ${mdReason}**`)
+
+    if (response.body) {
+      lines.push('')
+      lines.push('```json')
+      lines.push(response.body.slice(0, 2000))
+      lines.push('```')
+    }
+
+    if (response.timingPhases) {
+      const tp = response.timingPhases
+      section('Timing')
+      lines.push('| Phase | Duration |')
+      lines.push('| --- | --- |')
+      lines.push(`| DNS | ${formatMs(tp.dns)} |`)
+      lines.push(`| TCP | ${formatMs(tp.tcp)} |`)
+      lines.push(`| TLS | ${formatMs(tp.wait)} |`)
+      lines.push(`| TTFB | ${formatMs(tp.firstByte)} |`)
+      lines.push(`| Download | ${formatMs(tp.download)} |`)
+      lines.push(`| **Total** | **${formatMs(tp.total)}** |`)
+    }
   }
 
   if (api.assertions && api.assertions.length > 0) {
-    lines.push('')
-    lines.push('## Assertions')
+    section('Assertions')
     for (const a of api.assertions) {
       const src = a.property ? `${a.source}.${a.property}` : a.source
       lines.push(`- ${src} ${a.comparison} ${a.target}`)
@@ -432,7 +449,7 @@ function formatBrowserResultMd (browser: BrowserCheckResult): string[] {
     }
   }
 
-  if (browser.errors.length > 0) {
+  if (browser.errors?.length) {
     lines.push('')
     lines.push('### Errors')
     for (const err of browser.errors) {
@@ -1095,8 +1112,8 @@ function formatErrorEntry (err: unknown): string {
   return String(err)
 }
 
-function appendErrors (lines: string[], errors: unknown[]): void {
-  if (errors.length === 0) return
+function appendErrors (lines: string[], errors: unknown[] | undefined): void {
+  if (!errors?.length) return
   lines.push('', heading('ERRORS', 2, 'terminal'))
   for (const err of errors) lines.push(chalk.red(`  ${formatErrorEntry(err)}`))
 }
@@ -1131,7 +1148,7 @@ function formatBody (body: string, indent: string): string {
   return lines.map(l => indent + l).join('\n')
 }
 
-function formatTimingBar (tp: NonNullable<ApiCheckResult['response']['timingPhases']>): string {
+function formatTimingBar (tp: NonNullable<NonNullable<ApiCheckResult['response']>['timingPhases']>): string {
   const phases: Array<{ name: string, ms: number, color: (s: string) => string }> = [
     { name: 'DNS', ms: tp.dns, color: chalk.cyan },
     { name: 'TCP', ms: tp.tcp, color: chalk.blue },
