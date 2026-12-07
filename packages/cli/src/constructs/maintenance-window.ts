@@ -412,7 +412,25 @@ export class MaintenanceWindow extends Construct {
       }
     }
 
+    // A page or service is linked once; the account cannot hold it twice.
+    const reportRepeated = (key: string, values: unknown[]) => {
+      const seen = new Set<string>()
+      const repeated = new Set<string>()
+      for (const value of values) {
+        if (value instanceof Construct) {
+          if (seen.has(value.logicalId)) {
+            repeated.add(value.logicalId)
+          }
+          seen.add(value.logicalId)
+        }
+      }
+      for (const logicalId of repeated) {
+        invalid(`"${key}" lists "${logicalId}" more than once.`)
+      }
+    }
+
     const statusPages = list('statusPages')
+    reportRepeated('statusPages', statusPages)
     for (const page of statusPages) {
       if (page instanceof StatusPageV3 || page instanceof StatusPageV3Ref) {
         continue
@@ -427,6 +445,7 @@ export class MaintenanceWindow extends Construct {
     }
 
     const services = list('services')
+    reportRepeated('services', services)
     for (const service of services) {
       if (!(service instanceof StatusPageService) && !(service instanceof StatusPageServiceRef)) {
         invalid('"services" values must be StatusPageService constructs or StatusPageService.fromId().')

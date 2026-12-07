@@ -301,6 +301,21 @@ describe('MaintenanceWindow', () => {
       expect(await visibilityErrors({ statusPages: [page], affectAllServices: true })).toEqual([])
     })
 
+    it('rejects a page or a service listed twice, also when once by fromId', async () => {
+      const { page, service } = fixtures()
+      const PAGE = '77777777-7777-4777-8777-777777777777'
+      const SERVICE = '88888888-8888-4888-8888-888888888888'
+      expect(await visibilityErrors({
+        statusPages: [page, page, StatusPageV3.fromId(PAGE), StatusPageV3.fromId(PAGE)],
+        services: [service, StatusPageService.fromId(SERVICE), service, StatusPageService.fromId(SERVICE)],
+      })).toEqual([
+        '"statusPages" lists "page" more than once.',
+        `"statusPages" lists "status-page-${PAGE}" more than once.`,
+        '"services" lists "service" more than once.',
+        `"services" lists "status-page-service-${SERVICE}" more than once.`,
+      ])
+    })
+
     it('rejects a v2 status page', async () => {
       const v2Page = new StatusPage('v2-page', { name: 'V2', url: 'v2', cards: [] })
       expect(await visibilityErrors({ statusPages: [v2Page as any], affectAllServices: true })).toEqual([
