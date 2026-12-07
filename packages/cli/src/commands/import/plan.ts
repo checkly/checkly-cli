@@ -386,15 +386,60 @@ future deployments include the imported resources.`
           throw err
         }
 
-        // The created plan and where its code lives are the result (stdout);
-        // the guidance on what to do next is chatter (stderr).
-        this.log(`${logSymbols.success} ${chalk.bold('Your import plan has been created!')}`)
-        this.log()
-        this.log(`  You can find the generated code under the following directory:`)
-        this.log()
-        this.log(`    ${chalk.green(rootDirectory)}`)
-        this.logToStderr()
-        this.logToStderr(`\
+        await this.reportGeneratedCode(plan, rootDirectory, preview)
+
+        return
+      } catch (err) {
+        if (err instanceof ExitError) {
+          throw err
+        }
+
+        try {
+          const output = JSON.stringify(plan, null, 2)
+          await fs.writeFile(debugImportPlanOutputFile, output, 'utf8')
+          this.logToStderr(`${logSymbols.warning} Please contact Checkly support at support@checklyhq.com and attach the newly created "${debugImportPlanOutputFile}" file.`)
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        } catch (err) {
+          this.logToStderr(`${logSymbols.warning} Please contact Checkly support at support@checklyhq.com.`)
+        }
+
+        throw err
+      }
+    }
+  }
+
+  /**
+   * Reports where the generated code was written and, for a real import plan,
+   * offers to apply and then commit it. A preview has no plan behind it, so
+   * it only reports the code and explains how to start the actual import.
+   *
+   * Not private so that specs can exercise the reporting on its own.
+   */
+  async reportGeneratedCode (plan: ImportPlan, rootDirectory: string, preview: boolean): Promise<void> {
+    // Where the generated code lives is the result (stdout); the guidance on
+    // what to do next is chatter (stderr).
+    const result = preview ? 'Your preview code has been generated!' : 'Your import plan has been created!'
+    this.log(`${logSymbols.success} ${chalk.bold(result)}`)
+    this.log()
+    this.log(`  You can find the generated code under the following directory:`)
+    this.log()
+    this.log(`    ${chalk.green(rootDirectory)}`)
+    this.logToStderr()
+
+    if (preview) {
+      this.logToStderr(`\
+  No import plan was created. The generated code is for inspection only and
+  is not linked to any of your resources.
+
+  ${logSymbols.warning} \
+${chalk.yellow('If you deploy the preview code, you will end up with duplicate resources!')}
+
+  To import the resources, run \`checkly import plan\` without \`--preview\`.
+`)
+      return
+    }
+
+    this.logToStderr(`\
   The imported resources have not been linked to your project yet. Please
   make sure to inspect the generated code. Should you find anything you do
   not like, you can cancel the import plan and no harm will be done.
@@ -415,38 +460,19 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
   manner as any other CLI-native resource.
 `)
 
-        const apply = await confirmApply.call(this)
-        if (!apply) {
-          return
-        }
-
-        await performApplyAction.call(this, plan)
-
-        const commit = await confirmCommit.call(this)
-        if (!commit) {
-          return
-        }
-
-        await performCommitAction.call(this, plan)
-
-        return
-      } catch (err) {
-        if (err instanceof ExitError) {
-          throw err
-        }
-
-        try {
-          const output = JSON.stringify(plan, null, 2)
-          await fs.writeFile(debugImportPlanOutputFile, output, 'utf8')
-          this.logToStderr(`${logSymbols.warning} Please contact Checkly support at support@checklyhq.com and attach the newly created "${debugImportPlanOutputFile}" file.`)
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        } catch (err) {
-          this.logToStderr(`${logSymbols.warning} Please contact Checkly support at support@checklyhq.com.`)
-        }
-
-        throw err
-      }
+    const apply = await confirmApply.call(this)
+    if (!apply) {
+      return
     }
+
+    await performApplyAction.call(this, plan)
+
+    const commit = await confirmCommit.call(this)
+    if (!commit) {
+      return
+    }
+
+    await performCommitAction.call(this, plan)
   }
 
   #outputFailures (failures: FailedResource[], codegen: ConstructCodegen): ImportPlanFilter[] {
@@ -1022,7 +1048,7 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
   }
 
   async #createImportPlan (logicalId: string, options: ImportPlanOptions): Promise<ImportPlan | undefined> {
-    this.style.actionStart('Creating a new plan')
+    this.style.actionStart(options.preview ? 'Generating preview' : 'Creating a new plan')
 
     try {
       const { data } = await api.projects.createImportPlan(logicalId, options)
