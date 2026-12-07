@@ -264,8 +264,8 @@ describe('escapeMdCell', () => {
     expect(escapeMdCell('a | b | c')).toBe('a \\| b \\| c')
   })
 
-  it('replaces newlines with spaces', () => {
-    expect(escapeMdCell('line one\nline two\nline three')).toBe('line one line two line three')
+  it('replaces newlines and carriage returns with spaces', () => {
+    expect(escapeMdCell('line one\nline two\r\nline three\rline four')).toBe('line one line two line three line four')
   })
 
   it('handles both pipes and newlines', () => {
