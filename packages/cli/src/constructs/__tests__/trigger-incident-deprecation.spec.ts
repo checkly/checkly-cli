@@ -69,8 +69,10 @@ describe('triggerIncident deprecation', () => {
         'Property "triggerIncident" is deprecated and will eventually be removed.'
         + '\n\n'
         + 'Hint: Incident triggers only work with v2 status pages. '
-        + 'Use a StatusPageV3AutomationRule on a v3 status page instead. '
-        + 'For more information, see https://www.checklyhq.com/docs/communicate/status-pages/v2-deprecated/#incident-automation-with-check-triggers',
+        + 'Use a StatusPageV3AutomationRule on a v3 status page instead.'
+        + '\n\n'
+        + 'For more information, please see:\n'
+        + '  https://www.checklyhq.com/docs/communicate/status-pages/v2-deprecated/#incident-automation-with-check-triggers',
       )
     })
 
