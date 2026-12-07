@@ -83,6 +83,21 @@ describe('MaintenanceWindowCodegen', () => {
     expect(source).not.toContain('repeatCron')
   })
 
+  it('emits the description right after the name', async () => {
+    const source = await generate({ ...baseResource, description: 'Upgrade the database' })
+
+    expect(source).toContain(`description: 'Upgrade the database'`)
+    const order = ['name', 'description', 'tags'].map(key => source.indexOf(`  ${key}: `))
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(order).not.toContain(-1)
+  })
+
+  it.each([undefined, null, ''])('omits a description of %o', async description => {
+    const source = await generate({ ...baseResource, description })
+
+    expect(source).not.toContain('description')
+  })
+
   it('omits unset and default values', async () => {
     const source = await generate({
       ...baseResource,

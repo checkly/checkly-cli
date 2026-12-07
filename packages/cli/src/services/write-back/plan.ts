@@ -483,7 +483,7 @@ const DASHBOARD_RULES: Rule[] = [
 // expression written next to an interval, or either without the date the
 // repetition ends on, would be a different schedule.
 const MAINTENANCE_WINDOW_KEYS = [
-  'name', 'timezone', 'pauseAllChecks', 'silenceAllAlerts',
+  'name', 'description', 'timezone', 'pauseAllChecks', 'silenceAllAlerts',
 ] as const satisfies readonly (keyof MaintenanceWindowProps)[]
 const MAINTENANCE_WINDOW_SET_KEYS = ['tags', 'silenceAlertsTags'] as const satisfies readonly (keyof MaintenanceWindowProps)[]
 const MAINTENANCE_WINDOW_DATE_KEYS = ['startsAt', 'endsAt'] as const satisfies readonly (keyof MaintenanceWindowProps)[]

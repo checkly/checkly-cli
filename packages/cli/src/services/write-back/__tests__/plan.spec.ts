@@ -1708,6 +1708,35 @@ new MaintenanceWindow('reset', { name: 'Reset', tags: ['a'], timezone: 'Europe/B
     ])
   })
 
+  it('writes a maintenance window\'s description, but not one cleared in Checkly', async () => {
+    const dates = `startsAt: new Date('2026-01-01T00:00:00.000Z'), endsAt: new Date('2026-01-02T00:00:00.000Z')`
+    await declare('mw.ts', `import { MaintenanceWindow } from 'checkly/constructs'
+
+new MaintenanceWindow('mw', { name: 'MW', tags: ['a'], ${dates} })
+new MaintenanceWindow('cleared', { name: 'Cleared', description: 'Old', tags: ['a'], ${dates} })
+`, () => {
+      const dates = { startsAt: new Date('2026-01-01T00:00:00.000Z'), endsAt: new Date('2026-01-02T00:00:00.000Z') }
+      new MaintenanceWindow('mw', { name: 'MW', tags: ['a'], ...dates })
+      new MaintenanceWindow('cleared', { name: 'Cleared', description: 'Old', tags: ['a'], ...dates })
+    })
+    const plan = await planWriteBack({
+      diff: [
+        entry('maintenance-window', 'mw', { description: 'Upgrade the database' }, [
+          remote('/description', null, 'Upgrade the database'),
+        ]),
+        entry('maintenance-window', 'cleared', { description: null }, [remote('/description', 'Old', null)]),
+      ],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied.map(line => [line.logicalId, line.property, line.previous, line.rendered])).toEqual([
+      ['mw', 'description', undefined, '\'Upgrade the database\''],
+    ])
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'maintenance-window cleared description: Checkly has no value for description; edit the property by hand',
+    ])
+  })
+
   it('writes a maintenance window\'s cron expression, but not a switch between a cron expression and an interval', async () => {
     const dates = `startsAt: new Date('2026-01-03T22:00:00.000Z'), endsAt: new Date('2026-01-03T23:00:00.000Z')`
     await declare('mw.ts', `import { MaintenanceWindow } from 'checkly/constructs'
