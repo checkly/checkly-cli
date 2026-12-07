@@ -1,6 +1,6 @@
 import { Construct } from './construct.js'
 import { Session } from './session.js'
-import { StatusPageService } from './status-page-service.js'
+import { StatusPageService, StatusPageServiceRef } from './status-page-service.js'
 import { Ref } from './ref.js'
 import { Diagnostics } from './diagnostics.js'
 import { DeprecatedConstructDiagnostic } from './construct-diagnostics.js'
@@ -11,9 +11,10 @@ export interface StatusPageCardProps {
    */
   name: string
   /**
-   * A list of services to include in the card.
+   * A list of services to include in the card: ones the project declares, or
+   * existing ones referenced with {@link StatusPageService.fromId()}.
    */
-  services?: StatusPageService[]
+  services?: Array<StatusPageService | StatusPageServiceRef>
 }
 
 export type StatusPageTheme = 'AUTO' | 'DARK' | 'LIGHT'

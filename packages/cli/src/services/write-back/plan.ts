@@ -818,7 +818,7 @@ const NOT_WRITTEN: ReadonlyMap<string, string> = new Map([
   // strategy was written: the advice would be wrong there.
   ['doubleCheck', 'replaced by retryStrategy; set the retry strategy in the code by hand'],
   ['runParallel', 'not a property this tool can update'],
-  ['triggerIncident', 'Checkly does not report the incident trigger\'s settings; edit it by hand'],
+  ['triggerIncident', 'this tool does not update the incident trigger yet; edit it by hand'],
   ['playwrightConfig', 'this tool does not update the Playwright config yet; set it in checkly.config.ts or on the check by hand'],
   ['engine', 'this tool does not update the engine yet; set it by hand'],
   ['engineVersion', 'this tool does not update the engine yet; set it by hand'],

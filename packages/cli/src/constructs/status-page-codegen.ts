@@ -1,6 +1,6 @@
 import { Codegen, Context } from './internal/codegen/index.js'
 import { expr, ident, Program } from '../sourcegen/index.js'
-import { StatusPageServiceResource, valueForStatusPageServiceFromId } from './status-page-service-codegen.js'
+import { StatusPageServiceResource, valueForStatusPageServiceReference } from './status-page-service-codegen.js'
 import { StatusPageTheme } from './status-page.js'
 import { StatusPageV3Codegen, StatusPageV3Resource } from './status-page-v3-codegen.js'
 
@@ -82,23 +82,7 @@ export class StatusPageCodegen extends Codegen<StatusPageResource> {
                 builder.string('name', card.name)
                 builder.array('services', builder => {
                   for (const service of card.services) {
-                    try {
-                      const serviceVariable = context.lookupStatusPageService(service.id)
-                      const id = context.importVariable(serviceVariable, file)
-                      builder.value(id)
-                    } catch {
-                      try {
-                        const serviceVariable = context.lookupFriendStatusPageService(service.id)
-                        const id = context.importFriendVariable(serviceVariable, file)
-                        builder.value(id)
-                      } catch {
-                        builder.value(valueForStatusPageServiceFromId(
-                          file,
-                          service.id,
-                          context.referencedName('status-page-service', service.id),
-                        ))
-                      }
-                    }
+                    builder.value(valueForStatusPageServiceReference(file, service.id, context))
                   }
                 })
               })

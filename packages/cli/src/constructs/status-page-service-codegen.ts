@@ -23,6 +23,33 @@ export function valueForStatusPageServiceFromId (genfile: GeneratedFile, physica
   }), name)
 }
 
+/**
+ * A status page service as the generated code refers to it: the variable of
+ * one generated in the same run, else the export of one the project already
+ * declares, else a `fromId()` reference.
+ */
+export function valueForStatusPageServiceReference (
+  genfile: GeneratedFile,
+  physicalId: string,
+  context: Context,
+): Value {
+  try {
+    const serviceVariable = context.lookupStatusPageService(physicalId)
+    return context.importVariable(serviceVariable, genfile)
+  } catch {
+    try {
+      const serviceVariable = context.lookupFriendStatusPageService(physicalId)
+      return context.importFriendVariable(serviceVariable, genfile)
+    } catch {
+      return valueForStatusPageServiceFromId(
+        genfile,
+        physicalId,
+        context.referencedName('status-page-service', physicalId),
+      )
+    }
+  }
+}
+
 export class StatusPageServiceCodegen extends Codegen<StatusPageServiceResource> {
   describe (resource: StatusPageServiceResource): string {
     return `Status Page Service: ${resource.name}`
