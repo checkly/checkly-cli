@@ -18,6 +18,10 @@ import {
 import { Check, CheckProps, CheckRetryStrategy } from './check.js'
 import { Diagnostics } from './diagnostics.js'
 import { validateUnsupportedDoubleCheck } from './internal/common-diagnostics.js'
+import {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  type StatusPageV3AutomationRule, // Used for @links in comments.
+} from './status-page-v3-automation-rule.js'
 
 /**
  * Retry strategies supported by monitors.
@@ -107,10 +111,13 @@ export interface MonitorProps extends CheckProps {
   retryStrategy?: MonitorRetryStrategy
   /**
    * Determines whether the monitor should create and resolve an incident
-   * based on its alert configuration.
+   * based on its alert configuration. Incident triggers only work with v2
+   * status pages.
    *
-   * See https://www.checklyhq.com/docs/communicate/status-pages/incidents/#incident-automation
-   * to learn more about automated incidents.
+   * See https://www.checklyhq.com/docs/communicate/status-pages/v2-deprecated/#incident-automation-with-check-triggers
+   * to learn more about incident triggers.
+   *
+   * @deprecated Use a {@link StatusPageV3AutomationRule} on a v3 status page instead.
    */
   triggerIncident?: IncidentTrigger
 }

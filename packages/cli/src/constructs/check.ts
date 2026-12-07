@@ -26,10 +26,15 @@ import { SINGLE_RETRY_ELSEWHERE } from './internal/default-retry-strategy.js'
 import {
   InvalidPropertyValueDiagnostic,
   MissingRunLocationDiagnostic,
+  DeprecatedPropertyDiagnostic,
   RemovedPropertyDiagnostic,
   UnsupportedPropertyDiagnostic,
 } from './construct-diagnostics.js'
 import { CheckConfigDefaults } from '../services/checkly-config-loader.js'
+import {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  type StatusPageV3AutomationRule, // Used for @links in comments.
+} from './status-page-v3-automation-rule.js'
 
 type FrequencyLike = {
   frequency: number
@@ -359,9 +364,10 @@ export interface CheckProps {
 
   /**
    * Determines whether the check should create and resolve an incident based on its alert configuration.
-   * Useful for status page automation.
+   * Incident triggers only work with v2 status pages.
    *
-   * @see {@link https://www.checklyhq.com/docs/communicate/status-pages/incidents/#incident-automation | Incident Automation}
+   * @see {@link https://www.checklyhq.com/docs/communicate/status-pages/v2-deprecated/#incident-automation-with-check-triggers | Incident automation with check triggers}
+   * @deprecated Use a {@link StatusPageV3AutomationRule} on a v3 status page instead.
    */
   triggerIncident?: IncidentTrigger
 }
@@ -390,6 +396,7 @@ export abstract class Check extends Construct {
   alertSettings?: AlertEscalation
   useGlobalAlertSettings?: boolean
   runParallel?: boolean
+  /** @deprecated Use a {@link StatusPageV3AutomationRule} on a v3 status page instead. */
   triggerIncident?: IncidentTrigger
   /**
    * The declaring file relative to the directory the project is parsed
@@ -539,6 +546,21 @@ export abstract class Check extends Construct {
 
   protected set checkAiAutoRepairEnabled (aiAutoRepairEnabled: boolean | null | undefined) {
     this.#aiAutoRepairEnabled = aiAutoRepairEnabled
+  }
+
+  protected validateTriggerIncident (diagnostics: Diagnostics): void {
+    if (this.triggerIncident) {
+      diagnostics.add(new DeprecatedPropertyDiagnostic(
+        'triggerIncident',
+        new Error(
+          'Incident triggers only work with v2 status pages. '
+          + 'Use a StatusPageV3AutomationRule on a v3 status page instead.'
+          + '\n\n'
+          + 'For more information, please see:\n'
+          + '  https://www.checklyhq.com/docs/communicate/status-pages/v2-deprecated/#incident-automation-with-check-triggers',
+        ),
+      ))
+    }
   }
 
   protected validateIntent (diagnostics: Diagnostics): void {
@@ -699,6 +721,7 @@ export abstract class Check extends Construct {
     this.validateRemovedGroupId(diagnostics)
     this.validateRunLocations(diagnostics)
     this.validateIntent(diagnostics)
+    this.validateTriggerIncident(diagnostics)
   }
 
   protected configDefaultsGetter (props: CheckProps): ConfigDefaultsGetter<CheckConfigDefaults> {

@@ -2,6 +2,14 @@ import { Construct } from './construct.js'
 import { Diagnostics } from './diagnostics.js'
 import { validatePhysicalIdIsUuid } from './internal/common-diagnostics.js'
 import { Session } from './session.js'
+import {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  type StatusPageV3, // Used for @links in comments.
+} from './status-page-v3.js'
+import {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  type StatusPageV3Component, // Used for @links in comments.
+} from './status-page-v3-component.js'
 
 export interface StatusPageServiceProps {
   /**

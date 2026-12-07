@@ -4,6 +4,10 @@ import { StatusPageService, StatusPageServiceRef } from './status-page-service.j
 import { Ref } from './ref.js'
 import { Diagnostics } from './diagnostics.js'
 import { DeprecatedConstructDiagnostic } from './construct-diagnostics.js'
+import {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  type StatusPageV3, // Used for @links in comments.
+} from './status-page-v3.js'
 
 export interface StatusPageCardProps {
   /**
