@@ -13,6 +13,8 @@ import { Project } from '../../../constructs/project.js'
 import { Session } from '../../../constructs/session.js'
 import { StatusPage } from '../../../constructs/status-page.js'
 import { StatusPageService } from '../../../constructs/status-page-service.js'
+import { StatusPageV3 } from '../../../constructs/status-page-v3.js'
+import { StatusPageV3Component } from '../../../constructs/status-page-v3-component.js'
 import { TcpMonitor } from '../../../constructs/tcp-monitor.js'
 import { UrlMonitor } from '../../../constructs/url-monitor.js'
 import { WebhookAlertChannel } from '../../../constructs/webhook-alert-channel.js'
@@ -251,6 +253,36 @@ describe('toImportResource', () => {
     expect(rule.payload).toMatchObject({
       statusPageId: 'page-uuid',
       components: [{ componentId: 'parent-uuid', targetImpact: 'MAJOR' }],
+    })
+  })
+
+  it('substitutes the pages, services and components of a maintenance window\'s status page visibility', () => {
+    const shaped = toImportResource('maintenance-window', 'mw', {
+      name: 'MW',
+      statusPageVisibility: {
+        enabled: true,
+        statusPageIds: [{ ref: 'page' }],
+        serviceIds: [{ ref: 'svc' }],
+        componentConfigs: [{
+          statusPageId: { ref: 'page' },
+          affectAllComponents: false,
+          components: [{ componentId: { ref: 'child' }, status: 'UNDER_MAINTENANCE' }],
+        }],
+      },
+    }, ids)
+    expect(shaped.payload).toEqual({
+      id: 'mw-uuid',
+      name: 'MW',
+      statusPageVisibility: {
+        enabled: true,
+        statusPageIds: ['page-uuid'],
+        serviceIds: ['svc-uuid'],
+        componentConfigs: [{
+          statusPageId: 'page-uuid',
+          affectAllComponents: false,
+          components: [{ componentId: 'child-uuid', status: 'UNDER_MAINTENANCE' }],
+        }],
+      },
     })
   })
 
@@ -607,6 +639,51 @@ describe('registerProject and the render round trip', () => {
     const rendered = render(toImportResource('check', 'api', check.payload, planIds), planIds)
     expect(rendered).toContain('group: group2')
     expect(one).not.toBe(two)
+  })
+
+  it('renders a maintenance window\'s status page visibility with the project\'s variables', () => {
+    const page = new StatusPageV3('page', { name: 'Acme Status', url: 'acme' })
+    const api = new StatusPageV3Component('api', { statusPage: page, name: 'API', displayOrder: 0 })
+    const service = new StatusPageService('svc', { name: 'Website' })
+    new MaintenanceWindow('mw', {
+      name: 'MW',
+      tags: ['prod'],
+      startsAt: new Date('2026-01-01T00:00:00.000Z'),
+      endsAt: new Date('2026-01-02T00:00:00.000Z'),
+      statusPageVisibility: {
+        enabled: true,
+        statusPages: [page],
+        services: [service],
+        componentConfigs: [{ statusPage: page, components: [{ component: api, status: 'PARTIAL_OUTAGE' }] }],
+      },
+    })
+    const local = localResources()
+    const planIds = physicalIdsFromPlan([], local)
+    const window = local.find(resource => resource.logicalId === 'mw') as ResourceSync
+    const rendered = render(toImportResource('maintenance-window', 'mw', window.payload, planIds), planIds)
+    expect(rendered).toContain([
+      '  statusPageVisibility: {',
+      '    enabled: true,',
+      '    statusPages: [',
+      '      acmeStatusPage,',
+      '    ],',
+      '    services: [',
+      '      websiteService,',
+      '    ],',
+      '    componentConfigs: [',
+      '      {',
+      '        statusPage: acmeStatusPage,',
+      '        components: [',
+      '          {',
+      '            component: apiComponent,',
+      '            status: \'PARTIAL_OUTAGE\',',
+      '          },',
+      '        ],',
+      '      },',
+      '    ],',
+      '  },',
+    ].join('\n'))
+    expect(rendered).not.toContain('fromId')
   })
 
   it('round-trips every construct type with codegen coverage through the codegen', () => {

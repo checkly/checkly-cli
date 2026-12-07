@@ -1,7 +1,11 @@
 import { Construct } from './construct.js'
 import { ConflictingPropertyDiagnostic, InvalidPropertyValueDiagnostic } from './construct-diagnostics.js'
 import { Diagnostics, WarningDiagnostic } from './diagnostics.js'
+import { Ref } from './ref.js'
 import { Session } from './session.js'
+import { StatusPageService, StatusPageServiceRef } from './status-page-service.js'
+import { StatusPageV3, StatusPageV3Ref } from './status-page-v3.js'
+import { StatusPageV3Component, StatusPageV3ComponentRef } from './status-page-v3-component.js'
 import { isValidTimeZone, TimeZone } from './time-zone.js'
 
 export type MaintenanceWindowRepeatUnit = 'DAY' | 'WEEK' | 'MONTH'
@@ -34,6 +38,146 @@ function repeatCronTextError (expression: string): string | undefined {
     return `A cron expression has at most ${REPEAT_CRON_MAX_LENGTH} characters.`
   }
   return undefined
+}
+
+const SEVERITIES = ['MINOR', 'MEDIUM', 'MAJOR', 'CRITICAL'] as const
+const COMPONENT_STATUSES = [
+  'OPERATIONAL', 'UNDER_MAINTENANCE', 'DEGRADED_PERFORMANCE', 'PARTIAL_OUTAGE', 'MAJOR_OUTAGE',
+] as const
+
+/** The severity a maintenance window shows on status pages. */
+export type MaintenanceWindowSeverity = typeof SEVERITIES[number]
+
+/** The status a v3 status page component shows while the maintenance is in progress. */
+export type MaintenanceWindowComponentStatus = typeof COMPONENT_STATUSES[number]
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const REMINDER_MIN_MINUTES = 60
+const REMINDER_MAX_MINUTES = 10080
+const REMINDER_MAX_COUNT = 3
+
+export interface MaintenanceWindowComponentImpact {
+  /**
+   * A component of the v3 status page this config belongs to.
+   */
+  component: StatusPageV3Component | StatusPageV3ComponentRef
+  /**
+   * The status the component shows while the maintenance is in progress.
+   *
+   * @defaultValue 'UNDER_MAINTENANCE'
+   */
+  status?: MaintenanceWindowComponentStatus
+}
+
+export interface MaintenanceWindowComponentConfig {
+  /**
+   * A v3 status page, which must also be listed in `statusPages`. At most
+   * one config per page.
+   */
+  statusPage: StatusPageV3 | StatusPageV3Ref
+  /**
+   * When true, every component of the page is affected, including
+   * components added later. Cannot be combined with `components`.
+   *
+   * @defaultValue false
+   */
+  affectAllComponents?: boolean
+  /**
+   * The affected components of the page and the status each one shows.
+   * Required unless `affectAllComponents` is true.
+   */
+  components?: MaintenanceWindowComponentImpact[]
+}
+
+/**
+ * How a maintenance window appears on status pages. Every field is
+ * optional; the settings other than the linked pages, services and
+ * components only take effect when `enabled` is true.
+ *
+ * Leaving out `statusPageVisibility` hides the window from status pages and
+ * unlinks it from every page, service and component on the next deploy.
+ */
+export interface MaintenanceWindowStatusPageVisibility {
+  /**
+   * Whether the maintenance window appears on its linked status pages.
+   *
+   * @defaultValue false
+   */
+  enabled?: boolean
+  /**
+   * The severity shown on the status pages.
+   */
+  severity?: MaintenanceWindowSeverity
+  /**
+   * When true, every service of the linked status pages is affected.
+   * Cannot be combined with `services`.
+   *
+   * @defaultValue false
+   */
+  affectAllServices?: boolean
+  /**
+   * Whether subscribers are emailed when the maintenance starts.
+   *
+   * @defaultValue false
+   */
+  notifyOnStart?: boolean
+  /**
+   * Whether subscribers are emailed when the maintenance ends.
+   *
+   * @defaultValue false
+   */
+  notifyOnEnd?: boolean
+  /**
+   * Whether incidents created automatically for the affected services are
+   * suppressed during the maintenance.
+   *
+   * @defaultValue false
+   */
+  suppressAutoIncidents?: boolean
+  /**
+   * When subscribers get a reminder, in minutes before the maintenance
+   * starts: at most 3 values from 60 to 10080 (one week).
+   *
+   * @example [60, 1440]
+   */
+  reminderMinutesBefore?: number[]
+  /**
+   * Whether the maintenance starts automatically at its scheduled time.
+   *
+   * @defaultValue true
+   */
+  autoStart?: boolean
+  /**
+   * Whether the maintenance ends automatically at its scheduled end.
+   *
+   * @defaultValue true
+   */
+  autoEnd?: boolean
+  /**
+   * Whether the status pages show which services the maintenance affects.
+   * When false, the maintenance period also counts as regular downtime in
+   * the services' uptime.
+   *
+   * @defaultValue true
+   */
+  showAffectedServices?: boolean
+  /**
+   * The status pages the maintenance window is linked to: a
+   * {@link StatusPageV3} declared in the project or referenced with
+   * {@link StatusPageV3.fromId()}. A linked page needs `services`,
+   * `affectAllServices` or an entry in `componentConfigs`.
+   */
+  statusPages?: Array<StatusPageV3 | StatusPageV3Ref>
+  /**
+   * The affected status page services, declared in the project or
+   * referenced with {@link StatusPageService.fromId()}.
+   */
+  services?: Array<StatusPageService | StatusPageServiceRef>
+  /**
+   * The affected components of each linked v3 status page.
+   */
+  componentConfigs?: MaintenanceWindowComponentConfig[]
 }
 
 export interface MaintenanceWindowProps {
@@ -112,6 +256,15 @@ export interface MaintenanceWindowProps {
    * `silenceAlertsTags`.
    */
   silenceAllAlerts?: boolean
+  /**
+   * How the maintenance window appears on status pages: whether it is
+   * shown, the linked pages, the affected services and components, and the
+   * subscriber notifications.
+   *
+   * Leaving it out hides the window from status pages and unlinks it on the
+   * next deploy, replacing settings made in the Checkly app.
+   */
+  statusPageVisibility?: MaintenanceWindowStatusPageVisibility
 }
 
 /**
@@ -135,6 +288,7 @@ export class MaintenanceWindow extends Construct {
   pauseAllChecks?: boolean
   silenceAlertsTags?: Array<string>
   silenceAllAlerts?: boolean
+  statusPageVisibility?: MaintenanceWindowStatusPageVisibility
 
   static readonly __checklyType = 'maintenance-window'
 
@@ -161,6 +315,7 @@ export class MaintenanceWindow extends Construct {
     this.pauseAllChecks = props.pauseAllChecks
     this.silenceAlertsTags = props.silenceAlertsTags
     this.silenceAllAlerts = props.silenceAllAlerts
+    this.statusPageVisibility = props.statusPageVisibility
     Session.registerConstruct(this)
   }
 
@@ -198,6 +353,8 @@ export class MaintenanceWindow extends Construct {
       }
     }
 
+    this.validateStatusPageVisibility(diagnostics)
+
     const pausesChecks = this.pauseAllChecks || !!this.tags?.length
     const silencesAlerts = this.silenceAllAlerts || !!this.silenceAlertsTags?.length
     if (!pausesChecks && !silencesAlerts) {
@@ -208,6 +365,138 @@ export class MaintenanceWindow extends Construct {
           + `Set "tags" or "pauseAllChecks" to pause checks, or "silenceAlertsTags" or "silenceAllAlerts" `
           + `to silence alerts.`,
       }))
+    }
+  }
+
+  // The rules that need no account data; the backend checks the rest (page
+  // versions, which page a service or referenced component belongs to).
+  private validateStatusPageVisibility (diagnostics: Diagnostics): void {
+    const visibility: unknown = this.statusPageVisibility
+    if (visibility === undefined) {
+      return
+    }
+    const invalid = (message: string) => diagnostics.add(new InvalidPropertyValueDiagnostic(
+      'statusPageVisibility',
+      new Error(message),
+    ))
+    if (!isObject(visibility)) {
+      invalid('Value must be an object.')
+      return
+    }
+    // A list that is not an array is reported and then read as empty.
+    const list = (key: string): unknown[] => {
+      const value = visibility[key]
+      if (value === undefined) {
+        return []
+      }
+      if (!Array.isArray(value)) {
+        invalid(`"${key}" must be an array.`)
+        return []
+      }
+      return value
+    }
+
+    if (visibility.severity !== undefined && !(SEVERITIES as readonly unknown[]).includes(visibility.severity)) {
+      invalid(`"severity" must be one of ${SEVERITIES.join(', ')}.`)
+    }
+
+    const reminders = list('reminderMinutesBefore')
+    if (reminders.length > REMINDER_MAX_COUNT) {
+      invalid(`"reminderMinutesBefore" holds at most ${REMINDER_MAX_COUNT} values.`)
+    }
+    for (const minutes of reminders) {
+      if (!Number.isInteger(minutes) || (minutes as number) < REMINDER_MIN_MINUTES
+        || (minutes as number) > REMINDER_MAX_MINUTES) {
+        invalid(`"reminderMinutesBefore" values must be whole numbers from ${REMINDER_MIN_MINUTES} to `
+          + `${REMINDER_MAX_MINUTES}, got ${minutes}.`)
+      }
+    }
+
+    const statusPages = list('statusPages')
+    for (const page of statusPages) {
+      if (page instanceof StatusPageV3 || page instanceof StatusPageV3Ref) {
+        continue
+      }
+      // A v2 page shares the resource type with a v3 one.
+      if (page instanceof Construct && page.type === StatusPageV3.__checklyType) {
+        invalid(`"statusPages": "${page.logicalId}" is a v2 status page, which maintenance window visibility does `
+          + 'not support. Migrate it to a StatusPageV3.')
+      } else {
+        invalid('"statusPages" values must be StatusPageV3 constructs or StatusPageV3.fromId().')
+      }
+    }
+
+    const services = list('services')
+    for (const service of services) {
+      if (!(service instanceof StatusPageService) && !(service instanceof StatusPageServiceRef)) {
+        invalid('"services" values must be StatusPageService constructs or StatusPageService.fromId().')
+      }
+    }
+    if (visibility.affectAllServices === true && services.length > 0) {
+      invalid('"affectAllServices" and "services" cannot be combined. Use one or the other.')
+    }
+
+    const componentConfigs = list('componentConfigs')
+    const linkedPages = new Set(statusPages.map(page => (page as Partial<Construct> | null)?.logicalId))
+    const configuredPages = new Set<string>()
+    for (const config of componentConfigs) {
+      if (!isObject(config)) {
+        invalid('"componentConfigs" values must be objects.')
+        continue
+      }
+      const { statusPage, affectAllComponents } = config
+      if (!(statusPage instanceof StatusPageV3) && !(statusPage instanceof StatusPageV3Ref)) {
+        invalid('"componentConfigs" status pages must be StatusPageV3 constructs or StatusPageV3.fromId().')
+        continue
+      }
+      const page = statusPage.logicalId
+      if (configuredPages.has(page)) {
+        invalid(`"componentConfigs" has more than one config for status page "${page}".`)
+      }
+      configuredPages.add(page)
+      if (!linkedPages.has(page)) {
+        invalid(`"componentConfigs" status page "${page}" must also be listed in "statusPages".`)
+      }
+      let components: unknown[] = []
+      if (Array.isArray(config.components)) {
+        components = config.components
+      } else if (config.components !== undefined) {
+        invalid(`"components" of status page "${page}" must be an array.`)
+      }
+      if (affectAllComponents === true && components.length > 0) {
+        invalid(`"affectAllComponents" and "components" cannot be combined (status page "${page}").`)
+      }
+      if (affectAllComponents !== true && components.length === 0) {
+        invalid(`The config for status page "${page}" needs "components" or "affectAllComponents: true".`)
+      }
+      const seenComponents = new Set<string>()
+      for (const entry of components) {
+        if (!isObject(entry)) {
+          invalid(`"components" of status page "${page}" must hold objects.`)
+          continue
+        }
+        const { component, status } = entry
+        if (!(component instanceof StatusPageV3Component) && !(component instanceof StatusPageV3ComponentRef)) {
+          invalid('"components" values must be StatusPageV3Component constructs or StatusPageV3Component.fromId().')
+          continue
+        }
+        if (seenComponents.has(component.logicalId)) {
+          invalid(`Component "${component.logicalId}" is listed more than once for status page "${page}".`)
+        }
+        seenComponents.add(component.logicalId)
+        if (status !== undefined && !(COMPONENT_STATUSES as readonly unknown[]).includes(status)) {
+          invalid(`The status of component "${component.logicalId}" must be one of ${COMPONENT_STATUSES.join(', ')}.`)
+        }
+        // A referenced component (fromId) can only be checked on the backend.
+        if (component instanceof StatusPageV3Component && component.statusPage?.logicalId !== page) {
+          invalid(`Component "${component.logicalId}" belongs to another status page than "${page}".`)
+        }
+      }
+    }
+
+    if (statusPages.length > 0 && services.length === 0 && visibility.affectAllServices !== true
+      && componentConfigs.length === 0) {
+      invalid('"statusPages" needs "services", "componentConfigs" or "affectAllServices: true".')
     }
   }
 
@@ -228,6 +517,35 @@ export class MaintenanceWindow extends Construct {
       pauseAllChecks: this.pauseAllChecks,
       silenceAlertsTags: this.silenceAlertsTags,
       silenceAllAlerts: this.silenceAllAlerts,
+      statusPageVisibility: this.synthesizeStatusPageVisibility(),
+    }
+  }
+
+  // Always the whole object with its defaults: a removed setting, or a
+  // removed `statusPageVisibility`, resets what the account holds.
+  private synthesizeStatusPageVisibility () {
+    const visibility = this.statusPageVisibility ?? {}
+    return {
+      enabled: visibility.enabled ?? false,
+      severity: visibility.severity ?? null,
+      affectAllServices: visibility.affectAllServices ?? false,
+      notifyOnStart: visibility.notifyOnStart ?? false,
+      notifyOnEnd: visibility.notifyOnEnd ?? false,
+      suppressAutoIncidents: visibility.suppressAutoIncidents ?? false,
+      reminderMinutesBefore: visibility.reminderMinutesBefore ?? [],
+      autoStart: visibility.autoStart ?? true,
+      autoEnd: visibility.autoEnd ?? true,
+      showAffectedServices: visibility.showAffectedServices ?? true,
+      statusPageIds: (visibility.statusPages ?? []).map(page => Ref.from(page.logicalId)),
+      serviceIds: (visibility.services ?? []).map(service => Ref.from(service.logicalId)),
+      componentConfigs: (visibility.componentConfigs ?? []).map(config => ({
+        statusPageId: Ref.from(config.statusPage.logicalId),
+        affectAllComponents: config.affectAllComponents ?? false,
+        components: (config.components ?? []).map(({ component, status }) => ({
+          componentId: Ref.from(component.logicalId),
+          status: status ?? 'UNDER_MAINTENANCE',
+        })),
+      })),
     }
   }
 }

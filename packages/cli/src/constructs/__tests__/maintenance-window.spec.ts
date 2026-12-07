@@ -1,6 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { Diagnostics, KNOWN_TIME_ZONES, MaintenanceWindow, MaintenanceWindowProps } from '../index.js'
+import {
+  Diagnostics,
+  KNOWN_TIME_ZONES,
+  MaintenanceWindow,
+  MaintenanceWindowProps,
+  MaintenanceWindowStatusPageVisibility,
+  StatusPage,
+  StatusPageService,
+  StatusPageV3,
+  StatusPageV3Component,
+} from '../index.js'
 import { Project } from '../project.js'
 import { Session } from '../session.js'
 
@@ -181,6 +191,222 @@ describe('MaintenanceWindow', () => {
     ])('does not warn when a scope is set: %o', async scope => {
       const diagnostics = await validate({ ...baseProps, ...scope })
       expect(diagnostics.observations).toEqual([])
+    })
+  })
+
+  describe('statusPageVisibility', () => {
+    const PAGE_ID = '11111111-1111-4111-8111-111111111111'
+    const COMPONENT_ID = '22222222-2222-4222-8222-222222222222'
+
+    const fixtures = () => {
+      const page = new StatusPageV3('page', { name: 'Page', url: 'page' })
+      const otherPage = new StatusPageV3('other-page', { name: 'Other', url: 'other' })
+      const api = new StatusPageV3Component('api', { statusPage: page, name: 'API', displayOrder: 1 })
+      const web = new StatusPageV3Component('web', { statusPage: otherPage, name: 'Web', displayOrder: 1 })
+      const service = new StatusPageService('service', { name: 'Service' })
+      return { page, otherPage, api, web, service }
+    }
+
+    const visibilityErrors = async (statusPageVisibility: MaintenanceWindowStatusPageVisibility) => {
+      const diagnostics = await validate({ ...baseProps, statusPageVisibility })
+      return errorMessages(diagnostics)
+        .filter(message => message.includes('"statusPageVisibility"'))
+        .map(message => message.split('Reason: ')[1])
+    }
+
+    const defaults = {
+      enabled: false,
+      severity: null,
+      affectAllServices: false,
+      notifyOnStart: false,
+      notifyOnEnd: false,
+      suppressAutoIncidents: false,
+      reminderMinutesBefore: [],
+      autoStart: true,
+      autoEnd: true,
+      showAffectedServices: true,
+      statusPageIds: [],
+      serviceIds: [],
+      componentConfigs: [],
+    }
+
+    it('sends every default when the prop is left out, so a removed block hides and unlinks the window', () => {
+      const window = new MaintenanceWindow('maintenance-window', baseProps)
+      expect(window.synthesize().statusPageVisibility).toEqual(defaults)
+    })
+
+    it('fills the defaults of the settings left out', () => {
+      const window = new MaintenanceWindow('maintenance-window', { ...baseProps, statusPageVisibility: { enabled: true } })
+      expect(window.synthesize().statusPageVisibility).toEqual({ ...defaults, enabled: true })
+    })
+
+    it('sends the settings, and the pages, services and components as references', () => {
+      const { page, api, service } = fixtures()
+      const referenced = StatusPageV3.fromId(PAGE_ID)
+      const window = new MaintenanceWindow('maintenance-window', {
+        ...baseProps,
+        statusPageVisibility: {
+          enabled: true,
+          severity: 'MAJOR',
+          notifyOnStart: true,
+          notifyOnEnd: true,
+          suppressAutoIncidents: true,
+          reminderMinutesBefore: [60, 1440],
+          autoStart: false,
+          autoEnd: false,
+          showAffectedServices: false,
+          statusPages: [page, referenced],
+          services: [service, StatusPageService.fromId('33333333-3333-4333-8333-333333333333')],
+          componentConfigs: [
+            { statusPage: page, components: [{ component: api }, { component: StatusPageV3Component.fromId(COMPONENT_ID), status: 'MAJOR_OUTAGE' }] },
+            { statusPage: referenced, affectAllComponents: true },
+          ],
+        },
+      })
+      expect(JSON.parse(JSON.stringify(window.synthesize().statusPageVisibility))).toEqual({
+        enabled: true,
+        severity: 'MAJOR',
+        affectAllServices: false,
+        notifyOnStart: true,
+        notifyOnEnd: true,
+        suppressAutoIncidents: true,
+        reminderMinutesBefore: [60, 1440],
+        autoStart: false,
+        autoEnd: false,
+        showAffectedServices: false,
+        statusPageIds: [{ ref: 'page' }, { ref: `status-page-${PAGE_ID}` }],
+        serviceIds: [{ ref: 'service' }, { ref: 'status-page-service-33333333-3333-4333-8333-333333333333' }],
+        componentConfigs: [
+          {
+            statusPageId: { ref: 'page' },
+            affectAllComponents: false,
+            components: [
+              { componentId: { ref: 'api' }, status: 'UNDER_MAINTENANCE' },
+              { componentId: { ref: `status-page-component-${COMPONENT_ID}` }, status: 'MAJOR_OUTAGE' },
+            ],
+          },
+          { statusPageId: { ref: `status-page-${PAGE_ID}` }, affectAllComponents: true, components: [] },
+        ],
+      })
+    })
+
+    it('accepts a v3 page with its services and components, and every service of a page', async () => {
+      const { page, api, service } = fixtures()
+      expect(await visibilityErrors({
+        enabled: true,
+        statusPages: [page],
+        services: [service],
+        componentConfigs: [{ statusPage: page, components: [{ component: api }] }],
+      })).toEqual([])
+      expect(await visibilityErrors({ statusPages: [page], affectAllServices: true })).toEqual([])
+    })
+
+    it('rejects a v2 status page', async () => {
+      const v2Page = new StatusPage('v2-page', { name: 'V2', url: 'v2', cards: [] })
+      expect(await visibilityErrors({ statusPages: [v2Page as any], affectAllServices: true })).toEqual([
+        '"statusPages": "v2-page" is a v2 status page, which maintenance window visibility does not support. '
+        + 'Migrate it to a StatusPageV3.',
+      ])
+    })
+
+    it('rejects values outside the allowed ones', async () => {
+      const { page, api } = fixtures()
+      expect(await visibilityErrors({
+        severity: 'HUGE' as any,
+        reminderMinutesBefore: [59, 60, 10080, 10081],
+        statusPages: [page],
+        componentConfigs: [{ statusPage: page, components: [{ component: api, status: 'BROKEN' as any }] }],
+      })).toEqual([
+        '"severity" must be one of MINOR, MEDIUM, MAJOR, CRITICAL.',
+        '"reminderMinutesBefore" holds at most 3 values.',
+        '"reminderMinutesBefore" values must be whole numbers from 60 to 10080, got 59.',
+        '"reminderMinutesBefore" values must be whole numbers from 60 to 10080, got 10081.',
+        'The status of component "api" must be one of OPERATIONAL, UNDER_MAINTENANCE, DEGRADED_PERFORMANCE, '
+        + 'PARTIAL_OUTAGE, MAJOR_OUTAGE.',
+      ])
+    })
+
+    it('rejects references of the wrong kind', async () => {
+      const { page, api, service } = fixtures()
+      expect(await visibilityErrors({
+        statusPages: [service as any],
+        services: [page as any],
+        componentConfigs: [{ statusPage: api as any, affectAllComponents: true }],
+      })).toEqual([
+        '"statusPages" values must be StatusPageV3 constructs or StatusPageV3.fromId().',
+        '"services" values must be StatusPageService constructs or StatusPageService.fromId().',
+        '"componentConfigs" status pages must be StatusPageV3 constructs or StatusPageV3.fromId().',
+      ])
+    })
+
+    it('rejects affectAllServices together with services', async () => {
+      const { service } = fixtures()
+      expect(await visibilityErrors({ affectAllServices: true, services: [service] })).toEqual([
+        '"affectAllServices" and "services" cannot be combined. Use one or the other.',
+      ])
+    })
+
+    it('rejects component configs that do not hold together', async () => {
+      const { page, otherPage, api, web } = fixtures()
+      expect(await visibilityErrors({
+        statusPages: [page],
+        componentConfigs: [
+          { statusPage: page, affectAllComponents: true, components: [{ component: api }] },
+          { statusPage: page, components: [{ component: api }, { component: api }, { component: web }] },
+          { statusPage: otherPage },
+        ],
+      })).toEqual([
+        '"affectAllComponents" and "components" cannot be combined (status page "page").',
+        '"componentConfigs" has more than one config for status page "page".',
+        'Component "api" is listed more than once for status page "page".',
+        'Component "web" belongs to another status page than "page".',
+        '"componentConfigs" status page "other-page" must also be listed in "statusPages".',
+        'The config for status page "other-page" needs "components" or "affectAllComponents: true".',
+      ])
+    })
+
+    it('leaves a referenced component to the backend', async () => {
+      const { page } = fixtures()
+      expect(await visibilityErrors({
+        statusPages: [page],
+        componentConfigs: [{
+          statusPage: page,
+          components: [{ component: StatusPageV3Component.fromId(COMPONENT_ID) }],
+        }],
+      })).toEqual([])
+    })
+
+    it('reports malformed values instead of throwing', async () => {
+      const { page } = fixtures()
+      expect(await visibilityErrors(null as any)).toEqual(['Value must be an object.'])
+      expect(await visibilityErrors({
+        statusPages: page as any,
+        services: 'svc' as any,
+      })).toEqual([
+        '"statusPages" must be an array.',
+        '"services" must be an array.',
+      ])
+      expect(await visibilityErrors({
+        statusPages: [page],
+        componentConfigs: [null as any, { statusPage: page, components: [null as any] }],
+      })).toEqual([
+        '"componentConfigs" values must be objects.',
+        '"components" of status page "page" must hold objects.',
+      ])
+      expect(await visibilityErrors({
+        statusPages: [page],
+        componentConfigs: [{ statusPage: page, components: 'api' as any }],
+      })).toEqual([
+        '"components" of status page "page" must be an array.',
+        'The config for status page "page" needs "components" or "affectAllComponents: true".',
+      ])
+    })
+
+    it('rejects linked status pages that affect nothing', async () => {
+      const { page } = fixtures()
+      expect(await visibilityErrors({ enabled: true, statusPages: [page] })).toEqual([
+        '"statusPages" needs "services", "componentConfigs" or "affectAllServices: true".',
+      ])
     })
   })
 

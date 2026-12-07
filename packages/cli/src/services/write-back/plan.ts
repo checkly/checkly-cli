@@ -16,7 +16,11 @@ import type { AlertChannelProps } from '../../constructs/alert-channel.js'
 import { Dashboard, type DashboardProps } from '../../constructs/dashboard.js'
 import { EmailAlertChannel, type EmailAlertChannelProps } from '../../constructs/email-alert-channel.js'
 import { IncidentioAlertChannel, type IncidentioAlertChannelProps } from '../../constructs/incidentio-alert-channel.js'
-import { MaintenanceWindow, type MaintenanceWindowProps } from '../../constructs/maintenance-window.js'
+import {
+  MaintenanceWindow,
+  type MaintenanceWindowProps,
+  type MaintenanceWindowStatusPageVisibility,
+} from '../../constructs/maintenance-window.js'
 import { MSTeamsAlertChannel, type MSTeamsAlertChannelProps } from '../../constructs/msteams-alert-channel.js'
 import { OpsgenieAlertChannel, type OpsgenieAlertChannelProps } from '../../constructs/opsgenie-alert-channel.js'
 import { PagerdutyAlertChannel, type PagerdutyAlertChannelProps } from '../../constructs/pagerduty-alert-channel.js'
@@ -499,11 +503,28 @@ const MAINTENANCE_WINDOW_DATE_KEYS = ['startsAt', 'endsAt'] as const satisfies r
 const REPEAT_KEYS = ['repeatInterval', 'repeatUnit', 'repeatCron'] as const satisfies readonly (keyof MaintenanceWindowProps)[]
 const REPEAT_DATE_KEYS = ['repeatEndsAt'] as const satisfies readonly (keyof MaintenanceWindowProps)[]
 const date = (key: string): Rule => ({ ...identity(key), helper: { kind: 'date' } })
+// The status page visibility is written leaf by leaf. Its pages, services
+// and component configs are references (`REFERENCE_PROPERTIES`), and nothing
+// is written into a window whose code has no visibility block
+// (`missingVisibilityRefusal`). `affectAllServices` goes with the services it
+// replaces and the pages it applies to: written alone it could sit beside a
+// list it excludes, or leave linked pages affecting nothing
+// (`affectAllServicesRefusal`).
+const MAINTENANCE_WINDOW_OBJECT_KEYS = ['statusPageVisibility'] as const satisfies readonly (keyof MaintenanceWindowProps)[]
+const STATUS_PAGE_VISIBILITY_KEYS = [
+  'enabled', 'severity', 'affectAllServices', 'notifyOnStart', 'notifyOnEnd', 'suppressAutoIncidents', 'autoStart',
+  'autoEnd', 'showAffectedServices',
+] as const satisfies readonly (keyof MaintenanceWindowStatusPageVisibility)[]
+const STATUS_PAGE_VISIBILITY_SET_KEYS = [
+  'reminderMinutesBefore',
+] as const satisfies readonly (keyof MaintenanceWindowStatusPageVisibility)[]
 const MAINTENANCE_WINDOW_RULES: Rule[] = [
   ...MAINTENANCE_WINDOW_KEYS.map(key => identity(key)), ...MAINTENANCE_WINDOW_SET_KEYS.map(set),
   ...MAINTENANCE_WINDOW_DATE_KEYS.map(date),
   ...REPEAT_KEYS.map(key => ({ ...identity(key), group: 'repeat' })),
   ...REPEAT_DATE_KEYS.map(key => ({ ...date(key), group: 'repeat' })),
+  ...under('statusPageVisibility', STATUS_PAGE_VISIBILITY_KEYS),
+  ...STATUS_PAGE_VISIBILITY_SET_KEYS.map(key => ({ ...identity('statusPageVisibility', key), set: true })),
 ]
 // A v2 status page's cards hold references to its services.
 const STATUS_PAGE_KEYS = [
@@ -584,7 +605,7 @@ const ROOTLY_WRITTEN = [...ALERT_CHANNEL_KEYS, ...ROOTLY_KEYS, 'payload'] as con
 const DASHBOARD_WRITTEN = [...DASHBOARD_KEYS, ...DASHBOARD_SET_KEYS] as const
 const MAINTENANCE_WINDOW_WRITTEN = [
   ...MAINTENANCE_WINDOW_KEYS, ...MAINTENANCE_WINDOW_SET_KEYS, ...MAINTENANCE_WINDOW_DATE_KEYS,
-  ...REPEAT_KEYS, ...REPEAT_DATE_KEYS,
+  ...REPEAT_KEYS, ...REPEAT_DATE_KEYS, ...MAINTENANCE_WINDOW_OBJECT_KEYS,
 ] as const
 const STATUS_PAGE_V3_WRITTEN = [...STATUS_PAGE_V3_KEYS, 'themeColors'] as const
 const COMPONENT_WRITTEN = [...COMPONENT_KEYS, ...COMPONENT_CONFIGURATION_KEYS] as const
@@ -676,6 +697,11 @@ const _everyResourcePropIsListed: [
   Exact<PrivateLocationProps, typeof PRIVATE_LOCATION_KEYS[number], never>,
   Exact<DashboardProps, typeof DASHBOARD_WRITTEN[number], StylesheetKey>,
   Exact<MaintenanceWindowProps, typeof MAINTENANCE_WINDOW_WRITTEN[number], never>,
+  Covers<
+    MaintenanceWindowStatusPageVisibility,
+    | typeof STATUS_PAGE_VISIBILITY_KEYS[number] | typeof STATUS_PAGE_VISIBILITY_SET_KEYS[number]
+    | 'statusPages' | 'services' | 'componentConfigs'
+  >,
   Exact<StatusPageProps, typeof STATUS_PAGE_KEYS[number], StatusPageReferenceKey>,
   Exact<StatusPageV3Props, typeof STATUS_PAGE_V3_WRITTEN[number], never>,
   Covers<StatusPageV3ThemeColors, typeof THEMES[number]>,
@@ -689,7 +715,7 @@ const _everyResourcePropIsListed: [
 ] = [
   true, true, true, true, true, true, true, true, true, true, true, true,
   true, true, true, true, true, true, true, true, true, true, true, true,
-  true,
+  true, true,
 ]
 
 /**
@@ -822,6 +848,9 @@ const REFERENCE_PROPERTIES: ReadonlyMap<string, string> = new Map([
   ['parentId', 'parent'],
   ['components', 'components'],
   ['triggerIncident/serviceId', 'triggerIncident.service'],
+  ['statusPageVisibility/statusPageIds', 'statusPageVisibility.statusPages'],
+  ['statusPageVisibility/serviceIds', 'statusPageVisibility.services'],
+  ['statusPageVisibility/componentConfigs', 'statusPageVisibility.componentConfigs'],
 ])
 
 /** The `REFERENCE_PROPERTIES` key the segments start with: how many segments it spans, and its property. */
@@ -1019,6 +1048,45 @@ function isNullRoot (change: DiffChange): boolean {
   })
 }
 
+/**
+ * Why the remote changes to a maintenance window's status page visibility
+ * cannot be written, if they cannot: the code has no `statusPageVisibility`
+ * to write them into. Adding the whole block would mean spelling the linked
+ * pages, services and components too, which this tool does not do.
+ */
+function missingVisibilityRefusal (entry: DiffEntry, construct: Construct | undefined): string | undefined {
+  if (!(construct instanceof MaintenanceWindow) || construct.statusPageVisibility !== undefined) {
+    return undefined
+  }
+  const changed = (entry.changes ?? []).some(change =>
+    (change.origin === 'remote' || change.origin === 'both') && segmentsOf(change)?.[0] === 'statusPageVisibility')
+  return changed
+    ? 'the code has no statusPageVisibility; add it to the window by hand, or run checkly import for the window again'
+    : undefined
+}
+
+const AFFECT_ALL_SERVICES = ['statusPageVisibility', 'affectAllServices']
+// The reference lists under the visibility, each refused (`REFERENCE_PROPERTIES`).
+const VISIBILITY_REFERENCES = ['statusPageIds', 'serviceIds', 'componentConfigs'].map(key => ['statusPageVisibility', key])
+
+/**
+ * Why a remote change to a maintenance window's `affectAllServices` cannot
+ * be written, if it cannot: Checkly also changed the window's linked pages,
+ * services or component configs, references this tool refuses, and the flag
+ * alone would contradict what the code keeps of them.
+ */
+function affectAllServicesRefusal (entry: DiffEntry): string | undefined {
+  const referencesChanged = (entry.changes ?? []).some(change => {
+    const segments = segmentsOf(change)
+    return (change.origin === 'remote' || change.origin === 'both') && segments !== undefined
+      && VISIBILITY_REFERENCES.some(prefix => startsWith(segments, prefix))
+  })
+  return referencesChanged
+    ? 'changed in Checkly together with the linked pages, services or components, which reference other '
+    + 'resources; edit them by hand'
+    : undefined
+}
+
 class EntryContext {
   constructor (readonly entry: DiffEntry, readonly skipped: WriteBackSkip[]) {}
 
@@ -1029,7 +1097,7 @@ class EntryContext {
 }
 
 /** The remote changes of an entry grouped by the construct path they write, or the reasons they cannot be. */
-function candidates (context: EntryContext, rules: readonly Rule[]): Candidate[] {
+function candidates (context: EntryContext, rules: readonly Rule[], construct?: Construct): Candidate[] {
   const byPath = new Map<string, Candidate>()
   const ruleFor = (segments: readonly string[]): Rule | undefined =>
     rules.find(rule => startsWith(segments, rule.pointer))
@@ -1042,6 +1110,10 @@ function candidates (context: EntryContext, rules: readonly Rule[]): Candidate[]
   if (triggerReason !== undefined) {
     context.skip(triggerReason, 'triggerIncident')
   }
+  const visibilityReason = missingVisibilityRefusal(context.entry, construct)
+  if (visibilityReason !== undefined) {
+    context.skip(visibilityReason, 'statusPageVisibility')
+  }
   for (const change of context.entry.changes ?? []) {
     if (change.origin !== 'remote' && change.origin !== 'both') {
       continue
@@ -1050,6 +1122,16 @@ function candidates (context: EntryContext, rules: readonly Rule[]): Candidate[]
     if (segments?.[0] === 'triggerIncident'
       && (triggerReason !== undefined || (segments.length === 1 && isNullRoot(change)))) {
       continue
+    }
+    if (segments?.[0] === 'statusPageVisibility' && visibilityReason !== undefined) {
+      continue
+    }
+    if (segments !== undefined && isDeepStrictEqual(segments, AFFECT_ALL_SERVICES)) {
+      const reason = affectAllServicesRefusal(context.entry)
+      if (reason !== undefined) {
+        context.skip(reason, 'statusPageVisibility.affectAllServices')
+        continue
+      }
     }
     if (segments === undefined) {
       context.skip('not a property path', change.path)
@@ -1230,7 +1312,7 @@ export function hasWritableChanges (diff: readonly DiffEntry[], project: Project
     if (rules === undefined || construct?.checkFileAbsolutePath === undefined) {
       return false
     }
-    return candidates(new EntryContext(entry, []), rules).length > 0
+    return candidates(new EntryContext(entry, []), rules, construct).length > 0
   })
 }
 
@@ -1279,7 +1361,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
       }
       throw err
     }
-    const found = candidates(context, rules).map(candidate => ({
+    const found = candidates(context, rules, construct).map(candidate => ({
       candidate, found: valueFor(context, candidate, entry.before, blanked),
     }))
     // A member of a group refused here takes the rest of its group with it,

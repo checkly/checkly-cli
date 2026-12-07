@@ -4,7 +4,13 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { MaintenanceWindowCodegen, type MaintenanceWindowResource } from '../maintenance-window-codegen.js'
+import { generateIntoProgram } from '../../codegen/generate.js'
+import { ConstructCodegen } from '../construct-codegen.js'
+import {
+  MaintenanceWindowCodegen,
+  type MaintenanceWindowResource,
+  type MaintenanceWindowStatusPageVisibilityResource,
+} from '../maintenance-window-codegen.js'
 import { Context } from '../internal/codegen/index.js'
 import { Program } from '../../sourcegen/index.js'
 
@@ -125,5 +131,287 @@ describe('MaintenanceWindowCodegen', () => {
 
     expect(source).not.toContain('tags')
     expect(source).toContain(`pauseAllChecks: true`)
+  })
+})
+
+describe('MaintenanceWindowCodegen statusPageVisibility', () => {
+  const PAGE_ID = '11111111-1111-4111-8111-111111111111'
+  const API_ID = '22222222-2222-4222-8222-222222222222'
+  const WEB_ID = '33333333-3333-4333-8333-333333333333'
+  const SERVICE_ID = '44444444-4444-4444-8444-444444444444'
+  const V2_PAGE_ID = '55555555-5555-4555-8555-555555555555'
+  const WINDOW_FILE = 'resources/maintenance-windows/database-upgrade.check.ts'
+
+  const defaults: MaintenanceWindowStatusPageVisibilityResource = {
+    enabled: false,
+    severity: null,
+    affectAllServices: false,
+    notifyOnStart: false,
+    notifyOnEnd: false,
+    suppressAutoIncidents: false,
+    reminderMinutesBefore: [],
+    autoStart: true,
+    autoEnd: true,
+    showAffectedServices: true,
+    statusPageIds: [],
+    serviceIds: [],
+    componentConfigs: [],
+  }
+
+  const window = (statusPageVisibility: Partial<MaintenanceWindowStatusPageVisibilityResource> | undefined) => ({
+    type: 'maintenance-window' as const,
+    logicalId: 'database-upgrade',
+    payload: {
+      id: 'mw-uuid',
+      name: 'Database upgrade',
+      tags: ['database'],
+      startsAt: '2030-01-01T09:00:00.000Z',
+      endsAt: '2030-01-01T10:00:00.000Z',
+      statusPageVisibility: statusPageVisibility === undefined ? undefined : { ...defaults, ...statusPageVisibility },
+    },
+  })
+
+  const v3Page = {
+    type: 'status-page' as const,
+    logicalId: 'acme',
+    payload: { id: PAGE_ID, version: 3, name: 'ACME Status', url: 'acme-status' },
+  }
+  const component = (id: string, name: string, displayOrder: number) => ({
+    type: 'status-page-component' as const,
+    logicalId: name.toLowerCase(),
+    payload: { id, statusPageId: PAGE_ID, parentId: null, type: 'SERVICE', name, displayOrder },
+  })
+  const statusPageService = {
+    type: 'status-page-service' as const,
+    logicalId: 'website',
+    payload: { id: SERVICE_ID, name: 'Website' },
+  }
+
+  function generate (resources: any[]): { files: Record<string, string>, failures: string[] } {
+    const program = new Program({
+      rootDirectory: '.',
+      constructFileSuffix: '.check',
+      specFileSuffix: '.spec',
+      language: 'typescript',
+    })
+    const failures = generateIntoProgram({ resources }, program, new ConstructCodegen(program))
+    const files = Object.fromEntries(program.render().map(file => [file.path.replace(/\\/g, '/'), file.content.toString()]))
+    return { files, failures: failures.map(failure => `${failure.resource.logicalId}: ${failure.cause.message}`) }
+  }
+
+  it.each([
+    ['absent', undefined],
+    ['all defaults', {}],
+  ])('writes no statusPageVisibility when it is %s', (_, visibility) => {
+    const { files, failures } = generate([window(visibility)])
+    expect(failures).toEqual([])
+    expect(files[WINDOW_FILE]).not.toContain('statusPageVisibility')
+  })
+
+  it('writes the defaults the code being compared spells out', () => {
+    const program = new Program({ rootDirectory: '.', constructFileSuffix: '.check', specFileSuffix: '.spec', language: 'typescript' })
+    const context = new Context({
+      spelledOut: new Set(['statusPageVisibility', 'statusPageVisibility.enabled', 'statusPageVisibility.statusPageIds']),
+    })
+    const codegen = new MaintenanceWindowCodegen(program)
+    const resource = window({}).payload
+    codegen.gencode('database-upgrade', resource, context)
+    const [file] = program.render()
+    expect(file.content.toString()).toContain([
+      '  statusPageVisibility: {',
+      '    enabled: false,',
+      '    statusPages: [],',
+      '  },',
+    ].join('\n'))
+  })
+
+  it('also takes a spelled-out list by the construct\'s name', () => {
+    const program = new Program({ rootDirectory: '.', constructFileSuffix: '.check', specFileSuffix: '.spec', language: 'typescript' })
+    const context = new Context({
+      spelledOut: new Set(['statusPageVisibility', 'statusPageVisibility.statusPages', 'statusPageVisibility.services']),
+    })
+    new MaintenanceWindowCodegen(program).gencode('database-upgrade', window({}).payload, context)
+    const [file] = program.render()
+    expect(file.content.toString()).toContain([
+      '  statusPageVisibility: {',
+      '    statusPages: [],',
+      '    services: [],',
+      '  },',
+    ].join('\n'))
+  })
+
+  it('fails a window linked to status pages it affects nothing on', () => {
+    const { files, failures } = generate([window({ enabled: true, statusPageIds: [PAGE_ID] })])
+    expect(failures).toEqual([
+      `database-upgrade: The maintenance window is linked to the status pages ${PAGE_ID} without affecting any of `
+      + 'their services or components. Select the affected services or components, or unlink the pages, in the '
+      + 'Checkly app, and import again.',
+    ])
+    expect(files[WINDOW_FILE]).toBeUndefined()
+  })
+
+  it('writes the settings that differ from the defaults, in the construct\'s order', () => {
+    const { files } = generate([window({
+      enabled: true,
+      severity: 'MAJOR',
+      notifyOnStart: true,
+      reminderMinutesBefore: [60, 1440],
+      autoEnd: false,
+      showAffectedServices: false,
+    })])
+    expect(files[WINDOW_FILE]).toContain([
+      '  statusPageVisibility: {',
+      '    enabled: true,',
+      '    severity: \'MAJOR\',',
+      '    notifyOnStart: true,',
+      '    reminderMinutesBefore: [',
+      '      60,',
+      '      1440,',
+      '    ],',
+      '    autoEnd: false,',
+      '    showAffectedServices: false,',
+      '  },',
+    ].join('\n'))
+  })
+
+  it('writes affectAllServices without the services the account expands it to', () => {
+    const { files } = generate([window({
+      enabled: true,
+      affectAllServices: true,
+      statusPageIds: [PAGE_ID],
+      serviceIds: [SERVICE_ID],
+    })])
+    const source = files[WINDOW_FILE]
+    expect(source).toContain([
+      '  statusPageVisibility: {',
+      '    enabled: true,',
+      '    affectAllServices: true,',
+      '    statusPages: [',
+      `      StatusPageV3.fromId('${PAGE_ID}'),`,
+      '    ],',
+      '  },',
+    ].join('\n'))
+    expect(source).not.toContain('services:')
+  })
+
+  it('writes the links of a hidden window', () => {
+    const { files } = generate([v3Page, window({
+      statusPageIds: [PAGE_ID],
+      componentConfigs: [{ statusPageId: PAGE_ID, affectAllComponents: true, components: [] }],
+    })])
+    const source = files[WINDOW_FILE]
+    expect(source).not.toContain('enabled')
+    expect(source).toContain([
+      '  statusPageVisibility: {',
+      '    statusPages: [',
+      '      acmeStatusPage,',
+      '    ],',
+      '    componentConfigs: [',
+      '      {',
+      '        statusPage: acmeStatusPage,',
+      '        affectAllComponents: true,',
+      '      },',
+      '    ],',
+      '  },',
+    ].join('\n'))
+  })
+
+  it('writes a migrated page with its services and component configs as variables', () => {
+    const { files, failures } = generate([
+      v3Page,
+      component(API_ID, 'API', 0),
+      component(WEB_ID, 'Web', 1),
+      statusPageService,
+      window({
+        enabled: true,
+        severity: 'MINOR',
+        statusPageIds: [PAGE_ID],
+        serviceIds: [SERVICE_ID],
+        componentConfigs: [{
+          statusPageId: PAGE_ID,
+          affectAllComponents: false,
+          components: [
+            { componentId: API_ID, status: 'UNDER_MAINTENANCE' },
+            { componentId: WEB_ID, status: 'DEGRADED_PERFORMANCE' },
+          ],
+        }],
+      }),
+    ])
+    expect(failures).toEqual([])
+    const source = files[WINDOW_FILE]
+    expect(source).toContain('import { acmeStatusPage } from \'../status-pages/acme-status.check\'')
+    expect(source).toContain('import { websiteService } from \'../status-pages/services/website.check\'')
+    expect(source).toContain([
+      '  statusPageVisibility: {',
+      '    enabled: true,',
+      '    severity: \'MINOR\',',
+      '    statusPages: [',
+      '      acmeStatusPage,',
+      '    ],',
+      '    services: [',
+      '      websiteService,',
+      '    ],',
+      '    componentConfigs: [',
+      '      {',
+      '        statusPage: acmeStatusPage,',
+      '        components: [',
+      '          {',
+      '            component: apiComponent,',
+      '          },',
+      '          {',
+      '            component: webComponent,',
+      '            status: \'DEGRADED_PERFORMANCE\',',
+      '          },',
+      '        ],',
+      '      },',
+      '    ],',
+      '  },',
+    ].join('\n'))
+  })
+
+  it('refers to pages, services and components outside the import by ID', () => {
+    const { files } = generate([window({
+      enabled: true,
+      statusPageIds: [PAGE_ID],
+      serviceIds: [SERVICE_ID],
+      componentConfigs: [{ statusPageId: PAGE_ID, components: [{ componentId: API_ID, status: 'MAJOR_OUTAGE' }] }],
+    })])
+    const source = files[WINDOW_FILE]
+    expect(source).toContain(`StatusPageV3.fromId('${PAGE_ID}')`)
+    expect(source).toContain(`StatusPageService.fromId('${SERVICE_ID}')`)
+    expect(source).toContain(`component: StatusPageV3Component.fromId('${API_ID}'),`)
+    expect(source).toContain('status: \'MAJOR_OUTAGE\',')
+  })
+
+  it('fails a window linked to a v2 status page, in the import or not, and generates the rest', () => {
+    const v2Page = {
+      type: 'status-page' as const,
+      logicalId: 'legacy',
+      payload: { id: V2_PAGE_ID, name: 'Legacy', url: 'legacy', cards: [] },
+    }
+    const linked = window({ enabled: true, statusPageIds: [PAGE_ID, V2_PAGE_ID], affectAllServices: true })
+    const statusPageVersions = { [PAGE_ID]: 3, [V2_PAGE_ID]: 2 }
+    const versions = { ...linked, payload: { ...linked.payload, statusPageVersions } }
+    const message = `database-upgrade: The maintenance window is linked to the v2 status page ${V2_PAGE_ID}, which a `
+      + 'maintenance window cannot reference yet. Migrate the page to a v3 status page, or unlink it from the window, '
+      + 'and import again.'
+    for (const resources of [[v2Page, versions], [versions]]) {
+      const { files, failures } = generate(resources)
+      expect(failures).toEqual([message])
+      expect(files[WINDOW_FILE]).toBeUndefined()
+    }
+    expect(generate([v2Page, versions]).files['resources/status-pages/legacy.check.ts']).toBeDefined()
+  })
+
+  it('generates a window whose linked pages are all v3', () => {
+    const linked = window({
+      statusPageIds: [PAGE_ID],
+      componentConfigs: [{ statusPageId: PAGE_ID, affectAllComponents: true }],
+    })
+    const statusPageVersions = { [PAGE_ID]: 3 }
+    const { files, failures } = generate([{ ...linked, payload: { ...linked.payload, statusPageVersions } }])
+    expect(failures).toEqual([])
+    expect(files[WINDOW_FILE]).toContain(`StatusPageV3.fromId('${PAGE_ID}')`)
+    expect(files[WINDOW_FILE]).not.toContain('statusPageVersions')
   })
 })

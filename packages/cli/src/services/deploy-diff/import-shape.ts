@@ -111,7 +111,9 @@ export function physicalIdsFromPlan (diff: readonly DiffEntry[], local: readonly
  * payload, a physical id in the import format), and the type they point at.
  * `services` is a list of references on a status page card, and its codegen
  * reads each element's `id`, so it is substituted to `{ id }` objects rather
- * than bare ids.
+ * than bare ids. A maintenance window's `statusPageIds` and `serviceIds` are
+ * lists of references substituted to bare ids, and its component configs
+ * reference through `statusPageId` and `componentId`.
  */
 export const REFERENCE_KEYS: Readonly<Record<string, ResourceType>> = {
   alertChannelId: 'alert-channel',
@@ -121,8 +123,10 @@ export const REFERENCE_KEYS: Readonly<Record<string, ResourceType>> = {
   parentId: 'status-page-component',
   privateLocationId: 'private-location',
   serviceId: 'status-page-service',
+  serviceIds: 'status-page-service',
   services: 'status-page-service',
   statusPageId: 'status-page',
+  statusPageIds: 'status-page',
 }
 
 /** Keys only a deploy reads; the import format has no counterpart and the codegen would ignore them. */
@@ -130,12 +134,14 @@ export const DEPLOY_ONLY_KEYS = ['sourceFile', 'codeBundleSha256', 'privateLocat
 
 /**
  * Keys of a deployed row that neither side renders: a setup or teardown
- * snippet reference. The codegen resolves one through snippet files an
+ * snippet reference, and the versions of the status pages a maintenance
+ * window links. The codegen resolves a snippet through snippet files an
  * import registers and a preview has not, a deploy clears it either way, and
- * it is a bookkeeping column the plan never reports — so left in `before`,
- * `fillUnchangedFromBefore` would copy it onto the local side.
+ * it is a bookkeeping column the plan never reports; the page versions only
+ * tell `checkly import` which windows it cannot generate. Left in `before`,
+ * `fillUnchangedFromBefore` would copy either onto the local side.
  */
-export const UNRENDERED_KEYS = ['setupSnippetId', 'tearDownSnippetId'] as const
+export const UNRENDERED_KEYS = ['setupSnippetId', 'tearDownSnippetId', 'statusPageVersions'] as const
 
 /** Keys of a deployed row that are not properties of the local payload: its id, and the relation rows it carries. */
 export const NOT_FILLED: ReadonlySet<string> = new Set(['id', 'alertChannelSubscriptions', 'privateLocationAssignments'])
