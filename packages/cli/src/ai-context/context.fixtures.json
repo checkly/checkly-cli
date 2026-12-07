@@ -912,61 +912,6 @@
         }
       },
       {
-        "logicalId": "example-status-page",
-        "physicalId": "99999999-9999-9999-9999-999999999999",
-        "type": "status-page",
-        "member": true,
-        "pending": true,
-        "payload": {
-          "id": "99999999-9999-9999-9999-999999999999",
-          "accountId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-          "name": "Example Status Page",
-          "customDomain": "status.example.com",
-          "url": "example-status-page",
-          "logo": "",
-          "redirectTo": null,
-          "favicon": "",
-          "created_at": "2025-07-07T08:45:51.325Z",
-          "updated_at": "2025-07-07T08:45:52.177Z",
-          "defaultTheme": "AUTO",
-          "hostnameId": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-          "cards": [
-            {
-              "id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
-              "statusPageId": "99999999-9999-9999-9999-999999999999",
-              "name": "Example service",
-              "created_at": "2025-07-07T08:45:51.322Z",
-              "updated_at": "2025-07-07T08:45:51.322Z",
-              "order": 0,
-              "services": [
-                {
-                  "id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
-                  "accountId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-                  "name": "Example service",
-                  "created_at": "2025-07-07T08:45:41.709Z",
-                  "updated_at": "2025-07-07T08:46:03.848Z",
-                  "order": 0
-                }
-              ]
-            }
-          ]
-        }
-      },
-      {
-        "logicalId": "example-status-page-service",
-        "physicalId": "dddddddd-dddd-dddd-dddd-dddddddddddd",
-        "type": "status-page-service",
-        "member": true,
-        "pending": true,
-        "payload": {
-          "id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
-          "accountId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-          "name": "Example Service",
-          "created_at": "2025-07-07T08:45:41.709Z",
-          "updated_at": "2025-07-07T08:46:03.848Z"
-        }
-      },
-      {
         "logicalId": "example-group",
         "physicalId": 1000003,
         "type": "check-group",

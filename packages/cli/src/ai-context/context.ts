@@ -57,7 +57,7 @@ export const REFERENCES = [
   },
   {
     id: 'configure-supporting-constructs',
-    description: 'Status pages (`StatusPage`), dashboards (`Dashboard`), maintenance windows (`MaintenanceWindow`), and private locations (`PrivateLocation`)',
+    description: 'Status pages (`StatusPageV3`, `StatusPageV3Component`, `StatusPageV3AutomationRule`), dashboards (`Dashboard`), maintenance windows (`MaintenanceWindow`), and private locations (`PrivateLocation`)',
   },
   {
     id: 'configure-environment',
@@ -325,17 +325,6 @@ new TracerouteMonitor('example-com-traceroute', {
     exampleConfigPath:
       'resources/check-group/example-group/example-group.check.ts',
     reference: 'https://www.checklyhq.com/docs/constructs/check-group/',
-  },
-  STATUS_PAGE: {
-    templateString: '<!-- EXAMPLE: STATUS_PAGE -->',
-    exampleConfigPath: 'resources/status-pages/example-status-page.check.ts',
-    reference: 'https://www.checklyhq.com/docs/constructs/status-page/',
-  },
-  STATUS_PAGE_SERVICE: {
-    templateString: '<!-- EXAMPLE: STATUS_PAGE_SERVICE -->',
-    exampleConfigPath:
-      'resources/status-pages/services/example-service.check.ts',
-    reference: 'https://www.checklyhq.com/docs/constructs/status-page-service/',
   },
   DASHBOARD: {
     templateString: '<!-- EXAMPLE: DASHBOARD -->',
