@@ -1,4 +1,8 @@
 import { StatusPageService, StatusPageServiceRef } from './status-page-service.js'
+import {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  type StatusPageV3AutomationRule, // Used for @links in comments.
+} from './status-page-v3-automation-rule.js'
 
 type IncidentSeverity = 'MINOR' | 'MEDIUM' | 'MAJOR' | 'CRITICAL'
 

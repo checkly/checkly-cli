@@ -18,6 +18,10 @@ import {
 import { Check, CheckProps, CheckRetryStrategy } from './check.js'
 import { Diagnostics } from './diagnostics.js'
 import { validateUnsupportedDoubleCheck } from './internal/common-diagnostics.js'
+import {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  type StatusPageV3AutomationRule, // Used for @links in comments.
+} from './status-page-v3-automation-rule.js'
 
 /**
  * Retry strategies supported by monitors.

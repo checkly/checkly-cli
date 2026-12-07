@@ -31,6 +31,10 @@ import {
   UnsupportedPropertyDiagnostic,
 } from './construct-diagnostics.js'
 import { CheckConfigDefaults } from '../services/checkly-config-loader.js'
+import {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  type StatusPageV3AutomationRule, // Used for @links in comments.
+} from './status-page-v3-automation-rule.js'
 
 type FrequencyLike = {
   frequency: number
