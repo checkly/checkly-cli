@@ -23,6 +23,7 @@ import { TracerouteMonitorCodegen, TracerouteMonitorResource } from './tracerout
 import type { CheckConfigDefaults } from '../services/checkly-config-loader.js'
 import { ConfigDefaultsGetter, makeConfigDefaultsGetter } from './check-config.js'
 import { isRetiredRegion } from '../helpers/constants.js'
+import { valueForStatusPageServiceReference } from './status-page-service-codegen.js'
 
 /**
  * Intent shape returned by the checks resource API.
@@ -77,6 +78,21 @@ export interface CheckResource {
   testOnly?: boolean
   retryStrategy?: RetryStrategyResource
   runParallel?: boolean | null
+  /**
+   * The incident a failure of the check opens on a status page service, or
+   * `null` when it opens none. Import plans stored before Checkly reported
+   * the trigger's settings carry only whether one is set, as a boolean,
+   * which is not enough to write the trigger.
+   */
+  triggerIncident?: IncidentTriggerResource | boolean | null
+}
+
+export interface IncidentTriggerResource {
+  serviceId: string
+  severity: 'MINOR' | 'MEDIUM' | 'MAJOR' | 'CRITICAL'
+  name: string
+  description: string
+  notifySubscribers: boolean
 }
 
 /**
@@ -378,6 +394,17 @@ export function buildCheckProps (
   if (resource.runParallel != null
     && (resource.runParallel !== false || context.spelledOut('runParallel'))) {
     builder.boolean('runParallel', resource.runParallel)
+  }
+
+  const triggerIncident = resource.triggerIncident
+  if (typeof triggerIncident === 'object' && triggerIncident !== null) {
+    builder.object('triggerIncident', builder => {
+      builder.value('service', valueForStatusPageServiceReference(genfile, triggerIncident.serviceId, context))
+      builder.string('severity', triggerIncident.severity)
+      builder.string('name', triggerIncident.name)
+      builder.string('description', triggerIncident.description)
+      builder.boolean('notifySubscribers', triggerIncident.notifySubscribers)
+    })
   }
 }
 

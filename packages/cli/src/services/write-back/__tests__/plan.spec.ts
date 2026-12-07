@@ -1145,7 +1145,7 @@ two\`, code: { content: '' } })
     expect(plan.skipped.map(describeSkip)).toEqual([
       'check browser /playwrightConfig/use/baseURL: this tool does not update the Playwright config yet; '
       + 'set it in checkly.config.ts or on the check by hand',
-      'check browser /triggerIncident: Checkly does not report the incident trigger\'s settings; edit it by hand',
+      'check browser /triggerIncident: this tool does not update the incident trigger yet; edit it by hand',
     ])
     expect(plan.applied.map(line => [line.logicalId, line.property, line.rendered])).toEqual([
       ['browser', 'sslCheckDomain', '\'www.example.com\''],

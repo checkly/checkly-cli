@@ -1009,6 +1009,26 @@ describe('generateConstructDiff', () => {
         'note: /script: changed in Checkly (the deployed text is not available)',
       ])
     })
+    it('shows an incident trigger both sides carry alike as unchanged', () => {
+      const serviceId = 'dddddddd-0000-4000-8000-000000000001'
+      const trigger = { severity: 'MAJOR', name: 'Orders down', description: 'Orders do not load', notifySubscribers: true }
+      const input = structuredClone(apiInput)
+      input.resource.payload = { ...input.resource.payload, triggerIncident: { serviceId, ...trigger } }
+      input.deployed = { ...input.deployed, triggerIncident: { serviceId: { $id: serviceId }, ...trigger } }
+      const options = { context: Infinity, referencedNames: { 'status-page-service': { [serviceId]: 'Orders' } } }
+
+      const lines = plain(generateConstructDiff(input, options))
+      expect(changedLines(lines)).toEqual(changedLines(plain(generateConstructDiff(apiInput, options))))
+      expect(lines.join('\n')).toContain([
+        '   triggerIncident: {',
+        `     service: StatusPageService.fromId('${serviceId}'), // Orders`,
+        '     severity: \'MAJOR\',',
+        '     name: \'Orders down\',',
+        '     description: \'Orders do not load\',',
+        '     notifySubscribers: true,',
+        '   },',
+      ].join('\n'))
+    })
   })
 
   describe('the construct\'s variable', () => {
