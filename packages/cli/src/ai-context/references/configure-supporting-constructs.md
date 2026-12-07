@@ -2,21 +2,6 @@
 
 ## Status Page
 
-- Import the `StatusPage` construct from `checkly/constructs`.
-- Status pages are used to display the status of your services to your users.
-- A Status Page consists of cards which include Status Page Services.
-
-<!-- EXAMPLE: STATUS_PAGE -->
-
-## Status Page Service
-
-- Import the `StatusPageService` construct from `checkly/constructs`.
-- Status Page Services are used to represent individual services on a Status Page.
-
-<!-- EXAMPLE: STATUS_PAGE_SERVICE -->
-
-## Status Page V3 (components)
-
 - Import `StatusPageV3`, `StatusPageV3Component` and `StatusPageV3AutomationRule` from `checkly/constructs`.
 - A v3 status page has no cards or services. Its structure is declared with `StatusPageV3Component` constructs that point at the page via `statusPage`; nest a `SERVICE` under a `GROUP` via `parent`.
 - `StatusPageV3AutomationRule` opens one incident impacting the listed components when a check whose tags overlap with the rule's `tags` fails, and resolves it on recovery. Requires the automated incident management add-on.
@@ -66,6 +51,8 @@ new StatusPageV3AutomationRule('example-api-down-rule', {
   components: [{ component: signUp, targetImpact: 'MAJOR_OUTAGE' }],
 })
 ```
+
+`StatusPage` and `StatusPageService` are the deprecated v2 status page constructs; use them only to maintain an existing v2 page.
 
 ## Dashboard
 
