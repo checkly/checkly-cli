@@ -42,6 +42,13 @@ export interface MaintenanceWindowProps {
    */
   name: string
   /**
+   * A description of the maintenance window.
+   *
+   * @maxLength 2000
+   * @example 'Database upgrade to the next major version'
+   */
+  description?: string
+  /**
    * Tags that select which checks are paused during the maintenance window.
    * A window must set at least one of `tags`, `pauseAllChecks`, `silenceAlertsTags` or `silenceAllAlerts`.
    */
@@ -116,6 +123,7 @@ export interface MaintenanceWindowProps {
  */
 export class MaintenanceWindow extends Construct {
   name: string
+  description?: string
   tags?: Array<string>
   startsAt: Date
   endsAt: Date
@@ -141,6 +149,7 @@ export class MaintenanceWindow extends Construct {
   constructor (logicalId: string, props: MaintenanceWindowProps) {
     super(MaintenanceWindow.__checklyType, logicalId)
     this.name = props.name
+    this.description = props.description
     this.tags = props.tags
     this.startsAt = props.startsAt
     this.endsAt = props.endsAt
@@ -205,6 +214,8 @@ export class MaintenanceWindow extends Construct {
   synthesize (): any | null {
     return {
       name: this.name,
+      // An omitted description keeps the stored one on update, so null is sent to clear it.
+      description: this.description ?? null,
       tags: this.tags,
       startsAt: this.startsAt,
       endsAt: this.endsAt,

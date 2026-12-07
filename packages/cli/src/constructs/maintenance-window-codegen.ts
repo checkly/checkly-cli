@@ -12,6 +12,7 @@ export function valueForDate (iso: string): Value {
 
 export interface MaintenanceWindowResource {
   name: string
+  description?: string | null
   tags: Array<string>
   startsAt: string
   endsAt: string
@@ -46,6 +47,10 @@ export class MaintenanceWindowCodegen extends Codegen<MaintenanceWindowResource>
         builder.string(logicalId)
         builder.object(builder => {
           builder.string('name', resource.name)
+
+          if (resource.description) {
+            builder.string('description', resource.description)
+          }
 
           if (resource.tags?.length) {
             builder.array('tags', builder => {

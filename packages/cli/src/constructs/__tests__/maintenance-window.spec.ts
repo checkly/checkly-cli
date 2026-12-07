@@ -67,6 +67,16 @@ describe('MaintenanceWindow', () => {
       expect(window.synthesize()).toHaveProperty('repeatEndsAt', null)
     })
 
+    it('sends the description', () => {
+      const window = new MaintenanceWindow('maintenance-window', { ...baseProps, description: 'Upgrade the database' })
+      expect(window.synthesize()).toHaveProperty('description', 'Upgrade the database')
+    })
+
+    it('sends a null description when none is set, so a removed description is cleared', () => {
+      const window = new MaintenanceWindow('maintenance-window', baseProps)
+      expect(window.synthesize()).toHaveProperty('description', null)
+    })
+
     it('sends the cron expression as written', () => {
       const window = new MaintenanceWindow('maintenance-window', { ...cronProps, repeatCron: ' 0  22 * * 6 ' })
       expect(window.synthesize()).toHaveProperty('repeatCron', ' 0  22 * * 6 ')
