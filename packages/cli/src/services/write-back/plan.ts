@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { ApiCheck, type ApiCheckDefaultConfig, type ApiCheckProps } from '../../constructs/api-check.js'
 import type { Request } from '../../constructs/api-request.js'
+import type { IncidentTrigger } from '../../constructs/incident.js'
 import { BrowserCheck, type BrowserCheckProps } from '../../constructs/browser-check.js'
 import { type CheckIntentResource, intentConstraints } from '../../constructs/check-codegen.js'
 import type { CheckIntentProps, CheckProps, RuntimeCheckProps, ShouldFailProps } from '../../constructs/check.js'
@@ -245,12 +246,20 @@ const alertRules = (policy: AlertPolicyHolder): Rule[] => [
 const CHECK_KEYS = ['name', 'description', 'activated', 'muted'] as const satisfies readonly (keyof CheckProps)[]
 const CHECK_SET_KEYS = ['tags', 'locations'] as const satisfies readonly (keyof CheckProps)[]
 const CHECK_HELPER_KEYS = ['frequency', 'retryStrategy', 'alertEscalationPolicy'] as const satisfies readonly (keyof CheckProps)[]
-const CHECK_WRITTEN = [...CHECK_KEYS, ...CHECK_SET_KEYS, ...CHECK_HELPER_KEYS] as const
+// The incident trigger is written leaf by leaf. Its status page service is a
+// reference (`REFERENCE_PROPERTIES`), and a trigger Checkly added or removed
+// as a whole is refused before any rule is consulted (`wholeTriggerRefusal`).
+const CHECK_OBJECT_KEYS = ['triggerIncident'] as const satisfies readonly (keyof CheckProps)[]
+const INCIDENT_TRIGGER_KEYS = [
+  'severity', 'name', 'description', 'notifySubscribers',
+] as const satisfies readonly (keyof IncidentTrigger)[]
+const CHECK_WRITTEN = [...CHECK_KEYS, ...CHECK_SET_KEYS, ...CHECK_HELPER_KEYS, ...CHECK_OBJECT_KEYS] as const
 // Every check class takes these; a class whose props omit some (as its
 // codegen's omitted props say) gets the rest.
 const CHECK_RULES: Rule[] = [
   ...CHECK_KEYS.map(key => identity(key)), ...CHECK_SET_KEYS.map(set),
   ...FREQUENCY_RULES, ...RETRY_RULES, ...alertRules('check'),
+  ...under('triggerIncident', INCIDENT_TRIGGER_KEYS),
 ]
 const omitting = (rules: readonly Rule[], props: readonly string[]): Rule[] =>
   rules.filter(rule => !props.includes(rule.target[0]))
@@ -595,7 +604,7 @@ type BundleKey = 'playwrightConfigPath' | 'installCommand' | 'testCommand' | 'pw
 /** Never sent to the account. */
 type LocalOnlyKey = 'testOnly'
 /** Reported with the reason `NOT_WRITTEN` or `refusal` gives. */
-type NotWrittenKey = 'doubleCheck' | 'runParallel' | 'triggerIncident'
+type NotWrittenKey = 'doubleCheck' | 'runParallel'
 /** A group prop applied to its member checks, never a property of the group resource. */
 type GroupMemberKey = 'frequency' | 'browserChecks' | 'multiStepChecks'
 // Named per class below, writable in principle but not yet (`NOT_WRITTEN`
@@ -646,7 +655,8 @@ const _everyPropIsListed: [
   Exact<CheckGroupV1Props, typeof GROUP_WRITTEN[number], CheckLeftOut | ContentKey | GroupMemberKey>,
   Exact<CheckGroupV2Props, typeof GROUP_WRITTEN[number], CheckLeftOut | ContentKey | GroupMemberKey>,
   Covers<ApiCheckDefaultConfig, typeof API_DEFAULT_KEYS[number] | 'assertions'>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true]
+  Covers<IncidentTrigger, typeof INCIDENT_TRIGGER_KEYS[number] | 'service'>,
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true]
 // The same for the other resource types.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const _everyResourcePropIsListed: [
@@ -799,7 +809,8 @@ export const WRITTEN_BY_CLASS: ReadonlyMap<ConstructClass, readonly string[]> =
  * one, by the property the construct spells them as. A refused reference is
  * reported under that property, since the plan above the note names it that
  * way too: Checkly reports a check's group as `groupId`, the construct takes
- * `group`.
+ * `group`. A key is one segment or two (`triggerIncident/serviceId`); the
+ * two-segment key wins.
  */
 const REFERENCE_PROPERTIES: ReadonlyMap<string, string> = new Map([
   ['alertChannels', 'alertChannels'],
@@ -810,7 +821,18 @@ const REFERENCE_PROPERTIES: ReadonlyMap<string, string> = new Map([
   ['statusPageId', 'statusPage'],
   ['parentId', 'parent'],
   ['components', 'components'],
+  ['triggerIncident/serviceId', 'triggerIncident.service'],
 ])
+
+/** The `REFERENCE_PROPERTIES` key the segments start with: how many segments it spans, and its property. */
+function referenceAt (segments: readonly string[]): { length: number, property: string } | undefined {
+  const two = segments.length >= 2 ? REFERENCE_PROPERTIES.get(`${segments[0]}/${segments[1]}`) : undefined
+  if (two !== undefined) {
+    return { length: 2, property: two }
+  }
+  const one = REFERENCE_PROPERTIES.get(segments[0])
+  return one === undefined ? undefined : { length: 1, property: one }
+}
 
 /** Properties a remote change to is reported rather than written, with the reason. */
 const NOT_WRITTEN: ReadonlyMap<string, string> = new Map([
@@ -818,7 +840,6 @@ const NOT_WRITTEN: ReadonlyMap<string, string> = new Map([
   // strategy was written: the advice would be wrong there.
   ['doubleCheck', 'replaced by retryStrategy; set the retry strategy in the code by hand'],
   ['runParallel', 'not a property this tool can update'],
-  ['triggerIncident', 'this tool does not update the incident trigger yet; edit it by hand'],
   ['playwrightConfig', 'this tool does not update the Playwright config yet; set it in checkly.config.ts or on the check by hand'],
   ['engine', 'this tool does not update the engine yet; set it by hand'],
   ['engineVersion', 'this tool does not update the engine yet; set it by hand'],
@@ -914,7 +935,7 @@ function refusal (change: DiffChange, segments: readonly string[]): string | und
   if (change.secret === true) {
     return 'a secret changed; Checkly does not return its value'
   }
-  if (REFERENCE_PROPERTIES.has(segments[0])) {
+  if (referenceAt(segments) !== undefined) {
     return 'references another resource'
   }
   const notWritten = NOT_WRITTEN.get(segments[0])
@@ -929,8 +950,73 @@ function refusal (change: DiffChange, segments: readonly string[]): string | und
  * construct spells it, anything else as the path Checkly reports.
  */
 function refusedProperty (change: DiffChange, segments: readonly string[]): string {
-  const reference = REFERENCE_PROPERTIES.get(segments[0])
-  return reference === undefined ? change.path : [reference, ...segments.slice(1)].join('.')
+  const reference = referenceAt(segments)
+  return reference === undefined ? change.path : [reference.property, ...segments.slice(reference.length)].join('.')
+}
+
+/** The segments of a change's path, or undefined when it is not a property path. */
+function segmentsOf (change: DiffChange): string[] | undefined {
+  try {
+    return pointerSegments(change.path)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Why the remote changes to a check's incident trigger cannot be written
+ * leaf by leaf, if they cannot. Checkly reports the trigger one leaf at a
+ * time, so a trigger it added holds every leaf with no previous value and a
+ * trigger it removed every leaf with no current one; writing either would
+ * mean adding or removing the whole object, with a status page service
+ * reference this tool cannot spell. A backend that predates the trigger's
+ * settings reports it as one boolean, which holds nothing to write.
+ */
+function wholeTriggerRefusal (entry: DiffEntry): string | undefined {
+  const changes: { change: DiffChange, segments: string[] }[] = []
+  for (const change of entry.changes ?? []) {
+    if (change.origin !== 'remote' && change.origin !== 'both') {
+      continue
+    }
+    const segments = segmentsOf(change)
+    if (segments?.[0] === 'triggerIncident') {
+      changes.push({ change, segments })
+    }
+  }
+  if (changes.length === 0) {
+    return undefined
+  }
+  const held = nodeAt(entry.before, ['triggerIncident'])
+  const isObject = held !== null && typeof held === 'object' && !Array.isArray(held)
+  const legacyRoot = changes.some(({ change, segments }) => segments.length === 1 && !isNullRoot(change))
+  const leaves = changes.filter(({ segments }) => segments.length > 1).map(({ change }) => change)
+  if (legacyRoot || leaves.length === 0 || (held !== undefined && held !== null && !isObject)) {
+    return 'Checkly did not report the incident trigger\'s settings; edit it by hand'
+  }
+  // A trigger Checkly no longer holds is gone, whatever the code changed in it.
+  if (!isObject && leaves.every(change => !reported(change, 'after').present)) {
+    return 'the incident trigger was removed in Checkly; remove triggerIncident from the code by hand'
+  }
+  // A trigger is added as a whole only when Checkly alone added it. When the
+  // code added one too (origin 'both'), each leaf goes through the handling
+  // of a change both sides made.
+  if (isObject && leaves.every(change => change.origin === 'remote' && !reported(change, 'before').present)) {
+    return 'the incident trigger was added in Checkly and needs a status page service; add it by hand'
+  }
+  return undefined
+}
+
+/**
+ * Whether a change at the trigger's root reports nothing but null or absence
+ * on the account side: the trigger going from none to an object or back,
+ * whose leaves the sibling changes carry. Any other root value is the legacy
+ * boolean.
+ */
+function isNullRoot (change: DiffChange): boolean {
+  return (['before', 'after'] as const).every(side => {
+    const { present, value } = reported(change, side)
+    return !present || value === null
+  })
 }
 
 class EntryContext {
@@ -945,23 +1031,26 @@ class EntryContext {
 /** The remote changes of an entry grouped by the construct path they write, or the reasons they cannot be. */
 function candidates (context: EntryContext, rules: readonly Rule[]): Candidate[] {
   const byPath = new Map<string, Candidate>()
-  const segmentsOf = (change: DiffChange): string[] | undefined => {
-    try {
-      return pointerSegments(change.path)
-    } catch {
-      return undefined
-    }
-  }
   const ruleFor = (segments: readonly string[]): Rule | undefined =>
     rules.find(rule => startsWith(segments, rule.pointer))
   const primaryOf = (rule: Rule): Rule | undefined => rule.companion === undefined
     ? rule
     : rules.find(other => other.companion === undefined && isDeepStrictEqual(other.target, rule.target))
+  // The incident trigger is judged as a whole first: when it cannot be
+  // written leaf by leaf, it gets one line rather than one per leaf.
+  const triggerReason = wholeTriggerRefusal(context.entry)
+  if (triggerReason !== undefined) {
+    context.skip(triggerReason, 'triggerIncident')
+  }
   for (const change of context.entry.changes ?? []) {
     if (change.origin !== 'remote' && change.origin !== 'both') {
       continue
     }
     const segments = segmentsOf(change)
+    if (segments?.[0] === 'triggerIncident'
+      && (triggerReason !== undefined || (segments.length === 1 && isNullRoot(change)))) {
+      continue
+    }
     if (segments === undefined) {
       context.skip('not a property path', change.path)
       continue

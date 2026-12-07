@@ -1143,9 +1143,10 @@ two\`, code: { content: '' } })
       cwd: dir,
     })
     expect(plan.skipped.map(describeSkip)).toEqual([
+      // A backend that predates the trigger's settings reports it as a boolean.
+      'check browser triggerIncident: Checkly did not report the incident trigger\'s settings; edit it by hand',
       'check browser /playwrightConfig/use/baseURL: this tool does not update the Playwright config yet; '
       + 'set it in checkly.config.ts or on the check by hand',
-      'check browser /triggerIncident: this tool does not update the incident trigger yet; edit it by hand',
     ])
     expect(plan.applied.map(line => [line.logicalId, line.property, line.rendered])).toEqual([
       ['browser', 'sslCheckDomain', '\'www.example.com\''],
@@ -1864,6 +1865,250 @@ new ApiCheck('other', opts)
     const plan = await planWriteBack({ diff: [apiEntry()], project, cwd: dir })
     expect(plan.skipped.map(describeSkip))
       .toEqual([expect.stringMatching(/^check api: could not read api\.check\.ts: ENOENT/)])
+  })
+})
+
+describe('the incident trigger', () => {
+  const TRIGGER_SOURCE = `import { ApiCheck, StatusPageService } from 'checkly/constructs'
+
+const service = new StatusPageService('service', { name: 'Service' })
+const trigger = {
+  service,
+  severity: 'MINOR',
+  name: 'Shared',
+  description: 'Shared trigger',
+  notifySubscribers: false,
+} as const
+
+new ApiCheck('api', {
+  name: 'API',
+  request: { url: 'https://example.com', method: 'GET' },
+  triggerIncident: {
+    service,
+    severity: 'MINOR',
+    name: 'Login is down',
+    description: 'The login check is failing',
+    notifySubscribers: false,
+  },
+})
+
+new ApiCheck('by-id', {
+  name: 'By ID',
+  request: { url: 'https://example.com', method: 'GET' },
+  triggerIncident: {
+    service: StatusPageService.fromId('svc-1'),
+    severity: 'MINOR',
+    name: 'Login is down',
+    description: 'The login check is failing',
+    notifySubscribers: false,
+  },
+})
+
+new ApiCheck('shared', {
+  name: 'Shared',
+  request: { url: 'https://example.com', method: 'GET' },
+  triggerIncident: trigger,
+})
+
+new ApiCheck('none', {
+  name: 'None',
+  request: { url: 'https://example.com', method: 'GET' },
+})
+`
+  const deployed = {
+    serviceId: 'svc-1',
+    severity: 'MINOR',
+    name: 'Login is down',
+    description: 'The login check is failing',
+    notifySubscribers: false,
+  }
+  const request = { url: 'https://example.com', method: 'GET' }
+
+  beforeEach(async () => {
+    await declare('trigger.check.ts', TRIGGER_SOURCE, () => {
+      const service = new StatusPageService('service', { name: 'Service' })
+      const trigger = { ...deployed, service, severity: 'MINOR' as const }
+      new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method: 'GET' }, triggerIncident: trigger })
+      new ApiCheck('by-id', {
+        name: 'By ID',
+        request: { url: 'https://example.com', method: 'GET' },
+        triggerIncident: { ...trigger, service: StatusPageService.fromId('svc-1') },
+      })
+      new ApiCheck('shared', { name: 'Shared', request: { url: 'https://example.com', method: 'GET' }, triggerIncident: trigger })
+      new ApiCheck('none', { name: 'None', request: { url: 'https://example.com', method: 'GET' } })
+    })
+  })
+
+  const check = (logicalId: string, before: Record<string, unknown>, changes: DiffChange[]): DiffEntry =>
+    entry('check', logicalId, { checkType: 'API', name: logicalId, request, ...before }, changes)
+
+  it('writes each setting, whatever spells the service, and refuses the service as a reference', async () => {
+    const changed = {
+      ...deployed, serviceId: 'svc-2', severity: 'CRITICAL', name: 'Login is broken', description: 'Nobody can log in',
+      notifySubscribers: true,
+    }
+    const changes = [
+      remote('/triggerIncident/serviceId', { $ref: 'service' }, { $ref: 'other-service' }),
+      remote('/triggerIncident/severity', 'MINOR', 'CRITICAL'),
+      remote('/triggerIncident/name', 'Login is down', 'Login is broken'),
+      remote('/triggerIncident/description', 'The login check is failing', 'Nobody can log in'),
+      remote('/triggerIncident/notifySubscribers', false, true),
+    ]
+    const plan = await planWriteBack({
+      diff: [check('api', { triggerIncident: changed }, changes), check('by-id', { triggerIncident: changed }, changes)],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'check api triggerIncident.service: references another resource',
+      'check by-id triggerIncident.service: references another resource',
+    ])
+    const leaves = [
+      ['triggerIncident.severity', '\'MINOR\'', '\'CRITICAL\''],
+      ['triggerIncident.name', '\'Login is down\'', '\'Login is broken\''],
+      ['triggerIncident.description', '\'The login check is failing\'', '\'Nobody can log in\''],
+      ['triggerIncident.notifySubscribers', 'false', 'true'],
+    ]
+    expect(plan.applied.map(line => [line.logicalId, line.property, line.previous, line.rendered])).toEqual([
+      ...leaves.map(leaf => ['api', ...leaf]),
+      ...leaves.map(leaf => ['by-id', ...leaf]),
+    ])
+    const written = plan.files[0].text
+    expect(written).toContain(`  triggerIncident: {
+    service,
+    severity: 'CRITICAL',
+    name: 'Login is broken',
+    description: 'Nobody can log in',
+    notifySubscribers: true,
+  },`)
+    expect(written).toContain('service: StatusPageService.fromId(\'svc-1\'),\n    severity: \'CRITICAL\',')
+  })
+
+  it('refuses a setting the code also changed, and writes one both sides changed', async () => {
+    const plan = await planWriteBack({
+      diff: [check('api', { triggerIncident: { ...deployed, severity: 'MAJOR', name: 'Login is broken' } }, [
+        { path: '/triggerIncident/severity', origin: 'code', before: 'MEDIUM', after: 'MINOR' },
+        remote('/triggerIncident/severity', 'MEDIUM', 'MAJOR'),
+        {
+          path: '/triggerIncident/name', origin: 'both', before: 'Old',
+          remote: { before: 'Old', after: 'Login is broken' },
+        },
+      ])],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'check api triggerIncident.severity: your code also changed it since the last deploy; merge by hand',
+    ])
+    expect(plan.applied.map(line => [line.property, line.rendered, line.replacesLocalEdit])).toEqual([
+      ['triggerIncident.name', '\'Login is broken\'', true],
+    ])
+  })
+
+  it('refuses a setting of a trigger the code does not spell as an object literal', async () => {
+    const plan = await planWriteBack({
+      diff: [check('shared', { triggerIncident: { ...deployed, severity: 'MAJOR' } }, [
+        remote('/triggerIncident/severity', 'MINOR', 'MAJOR'),
+      ])],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied).toEqual([])
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'check shared triggerIncident.severity: triggerIncident is the variable trigger, not an object literal',
+    ])
+  })
+
+  it('refuses a trigger added or removed in Checkly once, not per setting', async () => {
+    const leaves = Object.entries(deployed).map(([key, value]) => key === 'serviceId' ? { $ref: 'service' } : value)
+    const keys = Object.keys(deployed)
+    const plan = await planWriteBack({
+      diff: [
+        check('none', { triggerIncident: deployed }, keys.map((key, i) =>
+          ({ path: `/triggerIncident/${key}`, origin: 'remote', after: leaves[i] }))),
+        check('api', {}, keys.map((key, i) => ({ path: `/triggerIncident/${key}`, origin: 'remote', before: leaves[i] }))),
+      ],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied).toEqual([])
+    expect(plan.files).toEqual([])
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'check none triggerIncident: the incident trigger was added in Checkly and needs a status page service; add it by hand',
+      'check api triggerIncident: the incident trigger was removed in Checkly; remove triggerIncident from the code by hand',
+    ])
+  })
+
+  it('refuses a trigger added from null, and a boolean trigger, as a whole', async () => {
+    const plan = await planWriteBack({
+      diff: [
+        // A root reported as null on one side is the trigger appearing, not the legacy boolean.
+        check('none', { triggerIncident: deployed }, [
+          { path: '/triggerIncident', origin: 'remote', before: null },
+          { path: '/triggerIncident/severity', origin: 'remote', after: 'MINOR' },
+          { path: '/triggerIncident/name', origin: 'remote', after: 'Login is down' },
+        ]),
+        check('api', { triggerIncident: true }, [remote('/triggerIncident/severity', 'MINOR', 'MAJOR')]),
+      ],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied).toEqual([])
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'check none triggerIncident: the incident trigger was added in Checkly and needs a status page service; add it by hand',
+      'check api triggerIncident: Checkly did not report the incident trigger\'s settings; edit it by hand',
+    ])
+  })
+
+  it('handles each setting on its own when the code added the trigger too', async () => {
+    // Both sides added a trigger since the last deploy: not one Checkly alone
+    // added, so the settings are written like any change both sides made.
+    const plan = await planWriteBack({
+      diff: [check('api', { triggerIncident: { ...deployed, severity: 'MAJOR' } }, [
+        // The root, null before, is only the trigger appearing.
+        { path: '/triggerIncident', origin: 'both', before: null, remote: { before: null } },
+        { path: '/triggerIncident/serviceId', origin: 'both', after: { $ref: 'service' }, remote: { after: { $ref: 'service' } } },
+        { path: '/triggerIncident/severity', origin: 'both', after: 'MINOR', remote: { after: 'MAJOR' } },
+      ])],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'check api triggerIncident.service: references another resource',
+    ])
+    expect(plan.applied.map(line => [line.property, line.rendered, line.replacesLocalEdit])).toEqual([
+      ['triggerIncident.severity', '\'MAJOR\'', true],
+    ])
+  })
+
+  it('refuses a trigger removed in Checkly once, even when the code edited one of its settings', async () => {
+    const plan = await planWriteBack({
+      diff: [check('api', {}, [
+        ...Object.entries(deployed).filter(([key]) => key !== 'severity').map(([key, value]): DiffChange =>
+          ({ path: `/triggerIncident/${key}`, origin: 'remote', before: key === 'serviceId' ? { $ref: 'service' } : value })),
+        { path: '/triggerIncident/severity', origin: 'both', before: 'MEDIUM', after: 'MINOR', remote: { before: 'MEDIUM' } },
+      ])],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied).toEqual([])
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'check api triggerIncident: the incident trigger was removed in Checkly; remove triggerIncident from the code by hand',
+    ])
+  })
+
+  it('refuses a setting both sides changed when Checkly did not report its own value', async () => {
+    const plan = await planWriteBack({
+      diff: [check('api', { triggerIncident: { ...deployed, severity: 'MAJOR' } }, [
+        { path: '/triggerIncident/severity', origin: 'both', before: 'MINOR', after: 'MEDIUM' },
+      ])],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied).toEqual([])
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'check api triggerIncident.severity: Checkly did not report the value it holds',
+    ])
   })
 })
 
