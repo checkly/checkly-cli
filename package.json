@@ -3,13 +3,15 @@
   "private": true,
   "version": "0.0.1",
   "scripts": {
+    "check:native-cpu": "node scripts/check-native-cpu-features.mjs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "prepack": "pnpm -r run prepack",
     "prepare": "pnpm exec simple-git-hooks",
     "sync:skills": "rimraf skills && cp -r packages/cli/dist/ai-context/public-skills/. skills",
     "test": "pnpm -r run test",
-    "test:e2e": "pnpm -r run test:e2e"
+    "test:e2e": "pnpm -r run test:e2e",
+    "test:scripts": "node --test 'scripts/*.test.mjs'"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
@@ -20,8 +22,10 @@
     "globals": "^17.15.0",
     "lint-staged": "^16.4.0",
     "rimraf": "^6.1.4",
+    "semver": "7.8.6",
     "simple-git-hooks": "^2.14.0",
-    "typescript-eslint": "^8.74.0"
+    "typescript-eslint": "^8.74.0",
+    "yaml": "2.9.1"
   },
   "simple-git-hooks": {
     "commit-msg": "pnpm exec commitlint --edit",
