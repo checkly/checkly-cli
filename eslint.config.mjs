@@ -96,6 +96,13 @@ export default defineConfig([
     },
   },
   {
+    // Repository maintenance scripts run from a terminal or CI and report there.
+    files: ['scripts/**'],
+    rules: {
+      'no-console': 0,
+    },
+  },
+  {
     // `prompts` renders on stdout by default, and stdout carries only command
     // results. The helper renders questions on stderr instead.
     files: ['packages/cli/src/**/*.ts', 'packages/create-cli/src/**/*.ts'],
