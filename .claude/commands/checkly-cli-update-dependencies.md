@@ -63,6 +63,7 @@ done
 
 - [ ] **`@types/node`** — leave it untouched. We deliberately keep it *behind* latest to stay aligned with our **minimum** supported Node version. Typing against a newer Node than our floor would let code use runtime APIs that don't exist on the oldest Node we support. Pin it near our minimum Node major, not at latest.
 - [ ] **`vitest`** — do not move to v4. As of this writing, vitest 4 has incompatibilities with our setup and cannot be adopted yet. Updates *within the current major* (3.x) are fine; the jump to 4.x is blocked until the incompatibilities are resolved. Re-evaluate periodically.
+- [ ] **`oxc-parser`** — stay on `0.159.0`. The `linux-x64-gnu` binding of 0.160.0 and 0.161.0 uses BMI1/BMI2 instructions without a fallback, so the CLI and any project that hoists it (Nuxt loads it) die with `Illegal instruction` (SIGILL) on x86-64 CPUs without BMI2, such as Ivy Bridge (https://github.com/oxc-project/oxc/issues/30164). Only the `linux-x64-gnu` binding regressed; the musl, darwin, win32 and freebsd x64 bindings of 0.161.0 have no BMI instructions. Move past 0.159.0 only to a release whose `linux-x64-gnu` binding loads under `qemu-x86_64 -cpu IvyBridge` and whose other x64 bindings still have no BMI instructions; counting `rorx`/`shlx`/`pdep`/`andn` in `objdump -d` of each `.node` file is a quick first check (0 in 0.159.0).
 
 If `$ARGUMENTS` explicitly asks to update one of these, stop and confirm with the user, explaining the above before proceeding.
 
@@ -82,7 +83,7 @@ If `$ARGUMENTS` explicitly asks to update one of these, stop and confirm with th
   git checkout HEAD -- pnpm-lock.yaml && pnpm install
   ```
 - [ ] **pnpm itself.** Move `devEngines.packageManager.version` in the root `package.json` to the newest pnpm within the current major that is past the embargo, then run `pnpm install` so the lockfile's boot document (the leading YAML document holding `packageManagerDependencies`) records the new version. A new pnpm major is a separate change, not part of this update. Also move the `test-pnpm-compat` matrix in `.github/workflows/test.yml` to the newest release of each older pnpm major listed there that is past the embargo: that job tests the CLI against the pnpm versions users run.
-- [ ] Confirm the resulting `package.json` ranges and `pnpm-lock.yaml` reflect the intended versions; that the excluded packages (`@types/node`, `vitest`) are unchanged; that no embargoed version leaked into the lockfile; and that `pnpm install --frozen-lockfile` reports the lockfile is up to date.
+- [ ] Confirm the resulting `package.json` ranges and `pnpm-lock.yaml` reflect the intended versions; that the excluded packages (`@types/node`, `vitest`, `oxc-parser`) are unchanged; that no embargoed version leaked into the lockfile; and that `pnpm install --frozen-lockfile` reports the lockfile is up to date.
 
 ## Phase 4: Verify
 
@@ -98,6 +99,6 @@ Run the full local pipeline and confirm each step is green before reporting succ
 ## Phase 5: Report
 
 - [ ] Summarize in a table with these columns: **Package**, **Type** (`dependency` or `devDependency` — list whichever it is in the manifest), **Owning package** (`checkly`, `create-checkly`, or root), **From → To**, and **Notes**.
-- [ ] In the same report, call out separately: what was **held back** and why (which major dropped our Node floor); what was **not eligible this week** because its newest release is still inside the release-age embargo (name the version and re-evaluate next run); and the **intentional exclusions** (`@types/node`, `vitest`).
+- [ ] In the same report, call out separately: what was **held back** and why (which major dropped our Node floor); what was **not eligible this week** because its newest release is still inside the release-age embargo (name the version and re-evaluate next run); and the **intentional exclusions** (`@types/node`, `vitest`, `oxc-parser`).
 - [ ] State the verification results plainly (build/lint/tests pass, no engine warnings).
 - [ ] Do not commit or open a PR unless asked. If asked, use a `chore(deps):` conventional-commit subject and spell out the held-back/excluded packages in the body and PR description. The PR title should include the current date (e.g. `chore(deps): weekly CLI dependency update (2026-06-15)`).
