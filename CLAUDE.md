@@ -37,6 +37,9 @@ pnpm --filter checkly exec vitest --run src/services/check-parser/__tests__/pars
 # Run tests matching a pattern
 pnpm --filter checkly exec vitest --run -t "pattern"
 
+# Repo maintenance scripts' tests (scripts/*.test.mjs, node:test)
+pnpm run test:scripts
+
 # E2E tests (require CHECKLY_ACCOUNT_ID and CHECKLY_API_KEY)
 pnpm --filter checkly run test:e2e
 

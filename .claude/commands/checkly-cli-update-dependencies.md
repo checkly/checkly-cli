@@ -63,7 +63,7 @@ done
 
 - [ ] **`@types/node`** — leave it untouched. We deliberately keep it *behind* latest to stay aligned with our **minimum** supported Node version. Typing against a newer Node than our floor would let code use runtime APIs that don't exist on the oldest Node we support. Pin it near our minimum Node major, not at latest.
 - [ ] **`vitest`** — do not move to v4. As of this writing, vitest 4 has incompatibilities with our setup and cannot be adopted yet. Updates *within the current major* (3.x) are fine; the jump to 4.x is blocked until the incompatibilities are resolved. Re-evaluate periodically.
-- [ ] **`oxc-parser`** — stay on `0.159.0`. The `linux-x64-gnu` binding of 0.160.0 and 0.161.0 uses BMI1/BMI2 instructions without a fallback, so the CLI and any project that hoists it (Nuxt loads it) die with `Illegal instruction` (SIGILL) on x86-64 CPUs without BMI2, such as Ivy Bridge (https://github.com/oxc-project/oxc/issues/30164). Only the `linux-x64-gnu` binding regressed; the musl, darwin, win32 and freebsd x64 bindings of 0.161.0 have no BMI instructions. Move past 0.159.0 only to a release whose `linux-x64-gnu` binding loads under `qemu-x86_64 -cpu IvyBridge` and whose other x64 bindings still have no BMI instructions; counting `rorx`/`shlx`/`pdep`/`andn` in `objdump -d` of each `.node` file is a quick first check (0 in 0.159.0).
+- [ ] **`oxc-parser`** — stay on `0.159.0`. The `linux-x64-gnu` binding of 0.160.0 and 0.161.0 uses BMI1/BMI2 instructions without a fallback, so the CLI and any project that hoists it (Nuxt loads it) die with `Illegal instruction` (SIGILL) on x86-64 CPUs without BMI2, such as Ivy Bridge (https://github.com/oxc-project/oxc/issues/30164). Only the `linux-x64-gnu` binding regressed; the musl, darwin, win32 and freebsd x64 bindings of 0.161.0 have no BMI instructions. Move past 0.159.0 only to a release that passes the native CPU feature check in Phase 4 (raise the pin, run the check, and verify any hit under emulation as described there).
 
 If `$ARGUMENTS` explicitly asks to update one of these, stop and confirm with the user, explaining the above before proceeding.
 
@@ -96,9 +96,26 @@ Run the full local pipeline and confirm each step is green before reporting succ
 - [ ] **Unit tests:** `pnpm --filter checkly test` and `pnpm --filter create-checkly exec vitest --run`
 - [ ] **Re-confirm the Node floor:** for every changed package, read `engines.node` from its installed copy under `node_modules/.pnpm/<pkg>@<ver>/node_modules/<pkg>/package.json` and verify it satisfies `FLOOR`. There should be no `engines` warnings during install.
 
+- [ ] **Native CPU features:** once the lockfile is final, run `pnpm run check:native-cpu`. It compares the working-tree `pnpm-lock.yaml` with the committed one (`--base HEAD` by default), downloads every native platform package (linux x64/arm64 glibc and musl, win32 x64, darwin x64) in the published packages' production dependencies whose version changed, disassembles its binaries next to the previous version's, and exits 1 when a new version uses an instruction-set family the old one did not. Dev-only native packages are out of scope, and so is native code shipped without `os`/`cpu` fields in the lockfile (bundled multi-platform prebuilds, install-time builds); review such dependencies by hand when one enters the production dependencies. It needs network access and `llvm-objdump` (any `llvm-objdump` or `llvm-objdump-<N>` on `PATH`; on macOS the Xcode command line tools' `/usr/bin/objdump` is llvm-objdump).
+  - The x64 floor is x86-64-v2 (SSE4.2, POPCNT); AVX is not assumed. On arm64, SVE and SME are not assumed.
+  - Scalar families (`bmi1`, `bmi2`, `lzcnt`, `adx`, `movbe`, arm64 `sve`/`sme`) are only emitted for a raised target CPU, so a hit almost certainly means the binary crashes with SIGILL on older CPUs. Vector families (`avx`, `fma`, `f16c`, `avx512`, `vaes`, `vpclmulqdq`, `gfni`, `sha`) are often selected at run time after a CPUID check, so a hit there may be harmless; the report lists the vector families it saw.
+  - **On a regression:** do not adopt that version. Hold the package at the last clean version with an exact pin and list it under "held back" in the report with the family, unless emulation shows the new version runs. A pin in our lockfile only protects users when every link from `packages/cli` (or `packages/create-cli`) down to the platform package is an exact version, since users' package managers resolve ranges themselves. When a link in that chain is a range (a regressed transitive dependency), holding it in our lockfile is not enough: escalate by pinning the direct dependency exactly to a version whose chain is exact, or by replacing it, and say in the report that users can still receive the regressed version until then. If emulation shows the new version runs, add an entry to `scripts/native-cpu-allowlist.json`: `{ "package": "<platform package>", "version": "<new version>", "family": "<family>", "reason": "<how it was verified>" }`, one per family.
+  - **Emulation recipe** (works on an arm64 Mac with Docker): pick the oldest CPU model lacking the regressed family: `-cpu IvyBridge` for `bmi1`/`bmi2`/`lzcnt`/`adx`/`movbe`, `-cpu Nehalem` (x86-64-v2, no AVX) for the vector families, `-cpu neoverse-n1` (no SVE) for arm64 with `qemu-aarch64-static`.
+    ```bash
+    docker create --platform linux/amd64 --name rootfs node:24-bookworm-slim
+    mkdir rootfs && docker export rootfs | tar -x -C rootfs && docker rm rootfs
+    # Put the binding (and its package) inside rootfs, plus a probe.js that
+    # requires it and calls an export (e.g. parses a small file).
+    docker run --rm --platform linux/arm64 -v "$PWD/rootfs:/rootfs" debian:bookworm-slim sh -c '
+      apt-get update -qq && apt-get install -y -qq qemu-user-static >/dev/null &&
+      cp /usr/bin/qemu-x86_64-static /rootfs/ &&
+      chroot /rootfs /qemu-x86_64-static -cpu IvyBridge /usr/local/bin/node /probe.js /binding.node'
+    ```
+    Exit code 132 (signal 4, SIGILL) means the version does not run on that CPU. Re-run with `-cpu Haswell` (or a newer model) to confirm the probe itself works.
+
 ## Phase 5: Report
 
 - [ ] Summarize in a table with these columns: **Package**, **Type** (`dependency` or `devDependency` — list whichever it is in the manifest), **Owning package** (`checkly`, `create-checkly`, or root), **From → To**, and **Notes**.
 - [ ] In the same report, call out separately: what was **held back** and why (which major dropped our Node floor); what was **not eligible this week** because its newest release is still inside the release-age embargo (name the version and re-evaluate next run); and the **intentional exclusions** (`@types/node`, `vitest`, `oxc-parser`).
-- [ ] State the verification results plainly (build/lint/tests pass, no engine warnings).
+- [ ] State the verification results plainly (build/lint/tests pass, no engine warnings, and the native CPU feature check result: which native packages changed, any regressions held back or allowlisted).
 - [ ] Do not commit or open a PR unless asked. If asked, use a `chore(deps):` conventional-commit subject and spell out the held-back/excluded packages in the body and PR description. The PR title should include the current date (e.g. `chore(deps): weekly CLI dependency update (2026-06-15)`).
