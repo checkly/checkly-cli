@@ -18,12 +18,13 @@ concurrency:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Path-based change detection with two outputs. `code` is true when anything
-  # outside the ignore list below changed: meta files (agent instructions,
-  # docs, license, .gitignore) cannot affect lint, packaging or test outcomes,
-  # so a change touching only those skips the whole matrix. `create-cli` is
-  # true when an input of the create-checkly e2e suite changed; only those
-  # jobs are gated on it.
+  # Path-based change detection with three outputs. `code` is true when
+  # anything outside the ignore list below changed: meta files (agent
+  # instructions, docs, license, .gitignore) cannot affect lint, packaging or
+  # test outcomes, so a change touching only those skips the whole matrix.
+  # `create-cli` is true when an input of the create-checkly e2e suite changed;
+  # only those jobs are gated on it. `native-cpu` is true when the lockfile or
+  # the native CPU feature check changed.
   #
   # The filter runs inside a job rather than as an `on: paths-ignore` trigger:
   # a workflow skipped by a trigger-level path filter never reports a status, so
@@ -39,6 +40,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       create-cli: ${{ steps.create-cli-filter.outputs.create-cli }}
+      native-cpu: ${{ steps.create-cli-filter.outputs.native-cpu }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -59,11 +61,12 @@ jobs:
               - '!README.md'
               - '!.gitignore'
       # Separate step because it needs the default 'some' quantifier: a file
-      # matches `create-cli` when it matches *any* pattern. Selects the changes
-      # that can affect the create-checkly e2e suite: the package itself, the
-      # example templates it scaffolds from (the e2e runner points
-      # CHECKLY_E2E_LOCAL_TEMPLATE_ROOT at the checked-out `examples/`), the
-      # workspace-wide dependency/config files, and this workflow.
+      # matches a filter when it matches *any* of its patterns. `create-cli`
+      # selects the changes that can affect the create-checkly e2e suite: the
+      # package itself, the example templates it scaffolds from (the e2e runner
+      # points CHECKLY_E2E_LOCAL_TEMPLATE_ROOT at the checked-out `examples/`),
+      # the workspace-wide dependency/config files, and this workflow.
+      # `native-cpu` selects the inputs of the native CPU feature check.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: create-cli-filter
         with:
@@ -74,6 +77,10 @@ jobs:
               - 'package.json'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
+              - '.github/workflows/test.yml'
+            native-cpu:
+              - 'pnpm-lock.yaml'
+              - 'scripts/**'
               - '.github/workflows/test.yml'
 
   lint:
@@ -91,6 +98,43 @@ jobs:
       # Test that the packaging works as well
       - run: pnpm -r pack
       - run: pnpm run lint
+
+  # ---------------------------------------------------------------------------
+  # Native CPU features — fails a PR whose lockfile moves a native platform
+  # package of the published packages to a version that uses instruction-set
+  # extensions its previous version did not (such a binary crashes with SIGILL
+  # on older CPUs, which CI runners never are). Besides its dependencies, the
+  # script needs git, tar and llvm-objdump.
+  # ---------------------------------------------------------------------------
+  native-cpu-features:
+    name: native CPU features
+    needs: changes
+    if: needs.changes.outputs.native-cpu == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The check reads the base commit's pnpm-lock.yaml.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.x'
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      # The runner image usually ships a versioned llvm-objdump-<N>, which the
+      # script finds on PATH; install LLVM only when it does not.
+      - name: Ensure llvm-objdump
+        run: |
+          if ! compgen -c | grep -qE '^llvm-objdump(-[0-9]+)?$'; then
+            sudo apt-get update && sudo apt-get install -y llvm
+          fi
+      - run: pnpm run test:scripts
+      - if: github.event_name == 'pull_request'
+        run: pnpm run check:native-cpu --base "$BASE_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
   # ---------------------------------------------------------------------------
   # Unit tests
@@ -353,6 +397,7 @@ jobs:
     needs:
       - changes
       - lint
+      - native-cpu-features
       - test-ubuntu
       - test-pnpm-compat
       - test-e2e-checkly-ubuntu
