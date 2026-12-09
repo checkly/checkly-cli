@@ -25,7 +25,8 @@ import { GrpcMonitor } from '../../../constructs/grpc-monitor.js'
 import { Monitor } from '../../../constructs/monitor.js'
 import * as literalEdit from '../literal-edit.js'
 import {
-  applyWriteBack, type ConstructClass, planWriteBack, type Rule, RULES_BY_CLASS, type WriteBackSkip, WRITTEN_BY_CLASS,
+  applyWriteBack, type ConstructClass, hasWritableChanges, planWriteBack, type Rule, RULES_BY_CLASS, type WriteBackSkip,
+  WRITTEN_BY_CLASS,
 } from '../plan.js'
 
 /** A skip as one line: the resource, the property if any, and the reason. */
@@ -2267,5 +2268,146 @@ new ApiCheck('flag', { name: 'Flag' })
       'check flag /doubleCheck: replaced by retryStrategy; set the retry strategy in the code by hand',
       'check variable retryStrategy: retryStrategy is a function call, not a literal or a RetryStrategyBuilder expression',
     ])
+  })
+})
+
+describe('a maintenance window\'s status page visibility', () => {
+  const REFERENCES_CHANGED = 'changed in Checkly together with the linked pages, services or components, which '
+    + 'reference other resources; edit them by hand'
+  const SOURCE = `import { MaintenanceWindow } from 'checkly/constructs'
+
+new MaintenanceWindow('with', {
+  name: 'With',
+  tags: ['a'],
+  startsAt: new Date('2026-01-01T00:00:00.000Z'),
+  endsAt: new Date('2026-01-02T00:00:00.000Z'),
+  statusPageVisibility: {
+    enabled: false,
+    notifyBefore: [{ hours: 1 }],
+  },
+})
+
+new MaintenanceWindow('without', {
+  name: 'Without',
+  tags: ['a'],
+  startsAt: new Date('2026-01-01T00:00:00.000Z'),
+  endsAt: new Date('2026-01-02T00:00:00.000Z'),
+})
+`
+  const dates = { startsAt: new Date('2026-01-01T00:00:00.000Z'), endsAt: new Date('2026-01-02T00:00:00.000Z') }
+
+  beforeEach(async () => {
+    await declare('windows.check.ts', SOURCE, () => {
+      new MaintenanceWindow('with', {
+        name: 'With', tags: ['a'], ...dates, statusPageVisibility: { enabled: false, notifyBefore: [{ hours: 1 }] },
+      })
+      new MaintenanceWindow('without', { name: 'Without', tags: ['a'], ...dates })
+    })
+  })
+
+  const visibility = {
+    enabled: true,
+    severity: 'MAJOR',
+    affectAllServices: false,
+    notifyOnStart: false,
+    notifyOnEnd: false,
+    suppressAutoIncidents: false,
+    reminderMinutesBefore: [60, 1440],
+    autoStart: true,
+    autoEnd: true,
+    showAffectedServices: true,
+    statusPageIds: ['page-uuid'],
+    serviceIds: [],
+    componentConfigs: [{ statusPageId: 'page-uuid', affectAllComponents: true, components: [] }],
+  }
+  const window = (logicalId: string, changes: DiffChange[]) => entry('maintenance-window', logicalId, {
+    id: `${logicalId}-uuid`,
+    name: logicalId === 'with' ? 'With' : 'Without',
+    tags: ['a'],
+    startsAt: '2026-01-01T00:00:00.000Z',
+    endsAt: '2026-01-02T00:00:00.000Z',
+    statusPageVisibility: visibility,
+  }, changes)
+  const changes = (): DiffChange[] => [
+    remote('/statusPageVisibility/enabled', false, true),
+    remote('/statusPageVisibility/severity', null, 'MAJOR'),
+    { path: '/statusPageVisibility/reminderMinutesBefore/k1', origin: 'remote', after: 1440 },
+    { path: '/statusPageVisibility/statusPageIds/k2', origin: 'remote', after: { $id: 'page-uuid' } },
+    { path: '/statusPageVisibility/componentConfigs/k2', origin: 'remote', after: visibility.componentConfigs[0] },
+  ]
+
+  it('writes the settings into the block the code has, and refuses the linked pages as references', async () => {
+    const plan = await planWriteBack({ diff: [window('with', changes())], project, cwd: dir })
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'maintenance-window with statusPageVisibility.statusPages.k2: references another resource',
+      'maintenance-window with statusPageVisibility.componentConfigs.k2: references another resource',
+    ])
+    expect(plan.applied.map(line => [line.property, line.previous, line.rendered])).toEqual([
+      ['statusPageVisibility.enabled', 'false', 'true'],
+      ['statusPageVisibility.notifyBefore', '[{ hours: 1 }]', '[{ hours: 1 }, { days: 1 }]'],
+      ['statusPageVisibility.severity', undefined, '\'MAJOR\''],
+    ])
+    expect(plan.files[0].text).toContain(`  statusPageVisibility: {
+    enabled: true,
+    notifyBefore: [{ hours: 1 }, { days: 1 }],
+    severity: 'MAJOR',
+  },`)
+  })
+
+  it('writes affectAllServices alone, and refuses it beside a change to the services', async () => {
+    const flag = remote('/statusPageVisibility/affectAllServices', false, true)
+    const affectingAll = (changes: DiffChange[]): DiffEntry => {
+      const held = window('with', changes)
+      const before = held.before as { statusPageVisibility: Record<string, unknown> }
+      return {
+        ...held,
+        before: { ...before, statusPageVisibility: { ...before.statusPageVisibility, affectAllServices: true } },
+      }
+    }
+    const alone = await planWriteBack({ diff: [affectingAll([flag])], project, cwd: dir })
+    expect(alone.skipped).toEqual([])
+    expect(alone.applied.map(line => [line.property, line.rendered])).toEqual([
+      ['statusPageVisibility.affectAllServices', 'true'],
+    ])
+    const paired = await planWriteBack({
+      diff: [affectingAll([flag, { path: '/statusPageVisibility/serviceIds/k3', origin: 'remote', before: { $id: 'svc' } }])],
+      project,
+      cwd: dir,
+    })
+    expect(paired.skipped.map(describeSkip)).toEqual([
+      `maintenance-window with statusPageVisibility.affectAllServices: ${REFERENCES_CHANGED}`,
+      'maintenance-window with statusPageVisibility.services.k3: references another resource',
+    ])
+    expect(paired.applied).toEqual([])
+  })
+
+  it.each<[string, DiffChange]>([
+    ['a component config added', {
+      path: '/statusPageVisibility/componentConfigs/k4', origin: 'remote', after: visibility.componentConfigs[0],
+    }],
+    ['a page unlinked', { path: '/statusPageVisibility/statusPageIds/k5', origin: 'remote', before: { $id: 'old-page' } }],
+  ])('refuses affectAllServices turned off beside %s', async (_, reference) => {
+    const plan = await planWriteBack({
+      diff: [window('with', [remote('/statusPageVisibility/affectAllServices', true, false), reference])],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      `maintenance-window with statusPageVisibility.affectAllServices: ${REFERENCES_CHANGED}`,
+      expect.stringContaining(': references another resource'),
+    ])
+    expect(plan.applied).toEqual([])
+  })
+
+  it('refuses every change once when the code has no statusPageVisibility', async () => {
+    const plan = await planWriteBack({ diff: [window('without', changes())], project, cwd: dir })
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'maintenance-window without statusPageVisibility: the code has no statusPageVisibility; add it to the window '
+      + 'by hand, or run checkly import for the window again',
+    ])
+    expect(plan.applied).toEqual([])
+    expect(plan.files).toEqual([])
+    expect(hasWritableChanges([window('without', changes())], project)).toBe(false)
+    expect(hasWritableChanges([window('with', changes())], project)).toBe(true)
   })
 })

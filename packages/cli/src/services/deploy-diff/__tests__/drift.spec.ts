@@ -214,6 +214,55 @@ describe('deployedSide', () => {
     expect(component.payload.parentId).toBe('p-then')
   })
 
+  it('places the references of a maintenance window\'s status page visibility, by logical and physical id', () => {
+    const live = {
+      id: 'mw-uuid',
+      name: 'MW',
+      statusPageVisibility: {
+        enabled: true,
+        statusPageIds: ['page-now'],
+        serviceIds: [],
+        componentConfigs: [{ statusPageId: 'page-now', affectAllComponents: true, components: [] }],
+      },
+    }
+    const deployed = {
+      name: 'MW',
+      statusPageVisibility: {
+        enabled: false,
+        statusPageIds: [{ ref: 'page' }],
+        serviceIds: [{ ref: 'svc' }],
+        componentConfigs: [{
+          statusPageId: { ref: 'page' },
+          affectAllComponents: false,
+          components: [{ componentId: { ref: 'comp' }, status: 'UNDER_MAINTENANCE' }],
+        }],
+      },
+    }
+    const known = new Map<string, string | number>([
+      [idKey('status-page', 'page'), 'page-then'],
+      [idKey('status-page-service', 'svc'), 'svc-then'],
+      [idKey('status-page-component', 'comp'), 'comp-then'],
+    ])
+    const { payload, unapplied } = deployedSide('maintenance-window', deployed, live, [
+      remote({ path: '/statusPageVisibility/enabled', before: false, after: true }),
+      remote({ path: '/statusPageVisibility/statusPageIds/a1b2c3', before: { $ref: 'page' } }),
+      remote({ path: '/statusPageVisibility/statusPageIds/d4e5f6', after: { $id: 'page-now' } }),
+      remote({ path: '/statusPageVisibility/serviceIds/0a0b0c', before: { $ref: 'svc' } }),
+      remote({ path: '/statusPageVisibility/componentConfigs/a1b2c3/affectAllComponents', before: false, after: true }),
+    ], known)
+    expect(unapplied).toEqual([])
+    expect(payload.statusPageVisibility).toEqual({
+      enabled: false,
+      statusPageIds: ['page-then'],
+      serviceIds: ['svc-then'],
+      componentConfigs: [{
+        statusPageId: 'page-then',
+        affectAllComponents: false,
+        components: [{ componentId: 'comp-then', status: 'UNDER_MAINTENANCE' }],
+      }],
+    })
+  })
+
   it('notes a change under a key the deployed side never renders', () => {
     const location = remote({ path: '/privateLocations/f6a7b8', before: { $ref: 'office' } })
     const subscription = remote({ path: '/alertChannelSubscriptions/0/activated', before: false, after: true })
@@ -574,6 +623,17 @@ describe('spelledOutFromDifference', () => {
     expect(spelled).toContain('showHistoricalData')
   })
 
+  it('spells a maintenance window\'s status page visibility leaves under the import-format path', () => {
+    const spelled = spelledOutFromDifference(
+      'maintenance-window',
+      { statusPageVisibility: { enabled: true, statusPageIds: ['p'], serviceIds: [] } },
+      { statusPageVisibility: { enabled: false, statusPageIds: [], serviceIds: [] } },
+    )
+    expect([...spelled].sort()).toEqual([
+      'statusPageVisibility', 'statusPageVisibility.enabled', 'statusPageVisibility.statusPageIds',
+    ])
+  })
+
   it('spells an alert channel\'s config keys and key-value flags as the construct properties they are', () => {
     const spelled = spelledOutFromDifference(
       'alert-channel',
@@ -595,6 +655,8 @@ describe('spelledOutFromDifference', () => {
     'key-value-pair-codegen.ts: spelledOut(`${path}[${kv.key}].${flag}`)',
     'key-value-pair-codegen.ts: spelledOut(\'locked\')',
     'key-value-pair-codegen.ts: spelledOut(\'secret\')',
+    'maintenance-window-codegen.ts: spelledOut(`${VISIBILITY}.${key}`)',
+    'maintenance-window-codegen.ts: spelledOut(VISIBILITY)',
     'status-page-v3-component-codegen.ts: spelledOut(entry[0])',
   ])
 

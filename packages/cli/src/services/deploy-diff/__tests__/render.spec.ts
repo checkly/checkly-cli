@@ -7,6 +7,7 @@ import { Dashboard } from '../../../constructs/dashboard.js'
 import { EmailAlertChannel } from '../../../constructs/email-alert-channel.js'
 import { PrivateLocation } from '../../../constructs/private-location.js'
 import { IncidentioAlertChannel } from '../../../constructs/incidentio-alert-channel.js'
+import { MaintenanceWindow } from '../../../constructs/maintenance-window.js'
 import { MSTeamsAlertChannel } from '../../../constructs/msteams-alert-channel.js'
 import { TelegramAlertChannel } from '../../../constructs/telegram-alert-channel.js'
 import { TracerouteMonitor } from '../../../constructs/traceroute-monitor.js'
@@ -317,6 +318,41 @@ describe('renderResourceDiff', () => {
     )
     expect(groupLines.join('\n')).not.toContain('could not render')
     expect(groupLines.join('\n')).toContain('+  name: \'Website Group v2\'')
+  })
+
+  it('leaves the status page versions of a maintenance window out of both sides', () => {
+    const window = new MaintenanceWindow('mw', {
+      name: 'MW v2',
+      tags: ['prod'],
+      startsAt: new Date('2026-01-01T00:00:00.000Z'),
+      endsAt: new Date('2026-01-02T00:00:00.000Z'),
+    })
+    const local: ResourceSync[] = [{ type: 'maintenance-window', logicalId: 'mw', member: true, payload: window.synthesize() }]
+    const lines = render(
+      {
+        type: 'maintenance-window',
+        logicalId: 'mw',
+        physicalId: 'mw-uuid',
+        action: 'UPDATE',
+        changes: [{ path: '/name', origin: 'code', before: 'MW', after: 'MW v2' }],
+        // Versions only an import plan should carry; a v2 page among them
+        // would make the codegen refuse the window.
+        before: {
+          ...window.synthesize(),
+          id: 'mw-uuid',
+          name: 'MW',
+          startsAt: '2026-01-01T00:00:00.000Z',
+          endsAt: '2026-01-02T00:00:00.000Z',
+          statusPageVersions: { 'page-uuid': 2 },
+        },
+        redactions: [],
+      },
+      local,
+    )
+    const text = lines.join('\n')
+    expect(text).not.toContain('could not render')
+    expect(text).not.toContain('statusPageVersions')
+    expect(text).toContain('+  name: \'MW v2\'')
   })
 
   describe('the properties the code spells out', () => {
