@@ -91,8 +91,9 @@ class DriftDetectedError extends Error {
  * current values into the code and deploy nothing, so the user reviews the
  * diff and deploys again rather than overwriting the edit. Only the
  * properties the write-back knows the construct's spelling of (a literal,
- * or a helper such as `Frequency.EVERY_5M`) can be written; everything
- * else is listed with its reason.
+ * a helper such as `Frequency.EVERY_5M`, or a reference to another
+ * resource, written as its exported variable or with `fromId`) can be
+ * written; everything else is listed with its reason.
  */
 function writeBackAlternatives (diff: DiffEntry[], project: Project, command: Deploy): CommandAlternative[] {
   if (!hasWritableChanges(diff, project)) {
