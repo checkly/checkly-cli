@@ -3,6 +3,7 @@ import { ConflictingPropertyDiagnostic, InvalidPropertyValueDiagnostic } from '.
 import { Diagnostics, WarningDiagnostic } from './diagnostics.js'
 import { Ref } from './ref.js'
 import { Session } from './session.js'
+import { StatusPage, StatusPageRef } from './status-page.js'
 import { StatusPageService, StatusPageServiceRef } from './status-page-service.js'
 import { StatusPageV3, StatusPageV3Ref } from './status-page-v3.js'
 import { StatusPageV3Component, StatusPageV3ComponentRef } from './status-page-v3-component.js'
@@ -201,8 +202,13 @@ export interface MaintenanceWindowStatusPageVisibility {
    * {@link StatusPageV3} declared in the project or referenced with
    * {@link StatusPageV3.fromId()}. A linked page needs `services`,
    * `affectAllServices` or an entry in `componentConfigs`.
+   *
+   * A deprecated v2 {@link StatusPage}, declared in the project or referenced
+   * with {@link StatusPage.fromId()}, is also accepted. A v2 page shows
+   * services, so it is affected through `services` or `affectAllServices`,
+   * never `componentConfigs`.
    */
-  statusPages?: Array<StatusPageV3 | StatusPageV3Ref>
+  statusPages?: Array<StatusPageV3 | StatusPageV3Ref | StatusPage | StatusPageRef>
   /**
    * The affected status page services, declared in the project or
    * referenced with {@link StatusPageService.fromId()}.
@@ -473,15 +479,10 @@ export class MaintenanceWindow extends Construct {
     const statusPages = list('statusPages')
     reportRepeated('statusPages', statusPages)
     for (const page of statusPages) {
-      if (page instanceof StatusPageV3 || page instanceof StatusPageV3Ref) {
-        continue
-      }
-      // A v2 page shares the resource type with a v3 one.
-      if (page instanceof Construct && page.type === StatusPageV3.__checklyType) {
-        invalid(`"statusPages": "${page.logicalId}" is a v2 status page, which maintenance window visibility does `
-          + 'not support. Migrate it to a StatusPageV3.')
-      } else {
-        invalid('"statusPages" values must be StatusPageV3 constructs or StatusPageV3.fromId().')
+      if (!(page instanceof StatusPageV3) && !(page instanceof StatusPageV3Ref)
+        && !(page instanceof StatusPage) && !(page instanceof StatusPageRef)) {
+        invalid('"statusPages" values must be StatusPageV3 constructs or StatusPageV3.fromId() '
+          + '(or the deprecated StatusPage constructs or StatusPage.fromId()).')
       }
     }
 
@@ -505,6 +506,11 @@ export class MaintenanceWindow extends Construct {
         continue
       }
       const { statusPage, affectAllComponents } = config
+      if (statusPage instanceof StatusPage || statusPage instanceof StatusPageRef) {
+        invalid(`"componentConfigs": "${statusPage.logicalId}" is a v2 status page, which shows services, not `
+          + 'components. Affect it through "services" or "affectAllServices".')
+        continue
+      }
       if (!(statusPage instanceof StatusPageV3) && !(statusPage instanceof StatusPageV3Ref)) {
         invalid('"componentConfigs" status pages must be StatusPageV3 constructs or StatusPageV3.fromId().')
         continue
