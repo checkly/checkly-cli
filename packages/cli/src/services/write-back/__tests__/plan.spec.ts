@@ -2411,3 +2411,78 @@ new MaintenanceWindow('without', {
     expect(hasWritableChanges([window('with', changes())], project)).toBe(true)
   })
 })
+
+describe('a maintenance window linked to a v2 and a v3 status page', () => {
+  const V2_PAGE_ID = '55555555-5555-4555-8555-555555555555'
+  const SERVICE_ID = '44444444-4444-4444-8444-444444444444'
+  const SOURCE = `import { MaintenanceWindow, StatusPage, StatusPageService, StatusPageV3 } from 'checkly/constructs'
+
+const page = new StatusPageV3('acme', { name: 'ACME', url: 'acme' })
+
+new MaintenanceWindow('mw', {
+  name: 'MW',
+  tags: ['a'],
+  startsAt: new Date('2026-01-01T00:00:00.000Z'),
+  endsAt: new Date('2026-01-02T00:00:00.000Z'),
+  statusPageVisibility: {
+    enabled: true,
+    severity: 'MINOR',
+    statusPages: [page, StatusPage.fromId('${V2_PAGE_ID}')],
+    services: [StatusPageService.fromId('${SERVICE_ID}')],
+  },
+})
+`
+
+  beforeEach(async () => {
+    await declare('window.check.ts', SOURCE, () => {
+      const page = new StatusPageV3('acme', { name: 'ACME', url: 'acme' })
+      new MaintenanceWindow('mw', {
+        name: 'MW',
+        tags: ['a'],
+        startsAt: new Date('2026-01-01T00:00:00.000Z'),
+        endsAt: new Date('2026-01-02T00:00:00.000Z'),
+        statusPageVisibility: {
+          enabled: true,
+          severity: 'MINOR',
+          statusPages: [page, StatusPage.fromId(V2_PAGE_ID)],
+          services: [StatusPageService.fromId(SERVICE_ID)],
+        },
+      })
+    })
+  })
+
+  const window = (changes: DiffChange[]) => entry('maintenance-window', 'mw', {
+    id: 'mw-uuid',
+    name: 'MW',
+    tags: ['a'],
+    startsAt: '2026-01-01T00:00:00.000Z',
+    endsAt: '2026-01-02T00:00:00.000Z',
+    statusPageVisibility: {
+      enabled: true,
+      severity: 'MAJOR',
+      affectAllServices: false,
+      statusPageIds: ['acme-uuid', V2_PAGE_ID],
+      serviceIds: [SERVICE_ID],
+      componentConfigs: [],
+    },
+  }, changes)
+
+  it('writes a setting changed in Checkly, and still refuses a change to the linked pages', async () => {
+    const plan = await planWriteBack({
+      diff: [window([
+        remote('/statusPageVisibility/severity', 'MINOR', 'MAJOR'),
+        { path: '/statusPageVisibility/statusPageIds/k1', origin: 'remote', before: { $id: V2_PAGE_ID } },
+      ])],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'maintenance-window mw statusPageVisibility.statusPages.k1: references another resource',
+    ])
+    expect(plan.applied.map(line => [line.property, line.previous, line.rendered])).toEqual([
+      ['statusPageVisibility.severity', '\'MINOR\'', '\'MAJOR\''],
+    ])
+    expect(plan.files[0].text).toContain(`    severity: 'MAJOR',
+    statusPages: [page, StatusPage.fromId('${V2_PAGE_ID}')],`)
+  })
+})

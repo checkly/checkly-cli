@@ -953,6 +953,69 @@ describe('generateConstructDiff', () => {
     ])
   })
 
+  describe('a status page link of a maintenance window', () => {
+    const V2_PAGE_ID = '55555555-5555-4555-8555-555555555555'
+    const V3_PAGE_ID = '11111111-1111-4111-8111-111111111111'
+    const visibility = {
+      enabled: true,
+      severity: 'MAJOR',
+      affectAllServices: true,
+      statusPageIds: [V3_PAGE_ID, V2_PAGE_ID],
+      serviceIds: [],
+      componentConfigs: [],
+    }
+    const window = {
+      id: 'mw-uuid',
+      name: 'MW',
+      tags: ['prod'],
+      startsAt: '2026-01-01T00:00:00.000Z',
+      endsAt: '2026-01-02T00:00:00.000Z',
+      statusPageVisibility: visibility,
+    }
+
+    it('renders each linked page by its class, as the window\'s statusPageVersions give it', () => {
+      const lines = plain(generateConstructDiff({
+        resource: {
+          type: 'maintenance-window',
+          logicalId: 'mw',
+          payload: { ...window, statusPageVersions: { [V3_PAGE_ID]: 3, [V2_PAGE_ID]: 2 } },
+        },
+        deployed: {
+          ...window,
+          statusPageVisibility: { ...visibility, severity: 'MINOR', statusPageIds: [{ ref: 'acme' }, { ref: 'legacy' }] },
+        },
+        changes: [{ path: '/statusPageVisibility/severity', before: 'MINOR', after: 'MAJOR' }],
+        redactions: [],
+        references: [
+          { type: 'status-page', logicalId: 'acme', physicalId: V3_PAGE_ID, name: 'ACME' },
+          { type: 'status-page', logicalId: 'legacy', physicalId: V2_PAGE_ID, name: 'Legacy' },
+        ],
+      }, { context: Infinity }))
+      expect(changedLines(lines)).toEqual([
+        '-    severity: \'MINOR\',',
+        '+    severity: \'MAJOR\',',
+      ])
+      expect(lines).toContain(`       StatusPageV3.fromId('${V3_PAGE_ID}'), // ACME`)
+      expect(lines).toContain(`       StatusPage.fromId('${V2_PAGE_ID}'), // Legacy`)
+      expect(lines.join('\n')).not.toContain('statusPageVersions')
+    })
+
+    it('keeps a renamed v2 page\'s variable on both sides', () => {
+      const page = { id: V2_PAGE_ID, version: 2, name: 'Legacy status', url: 'legacy', cards: [] }
+      const lines = plain(generateConstructDiff({
+        resource: { type: 'status-page', logicalId: 'legacy', payload: page },
+        deployed: { ...page, name: 'Legacy' },
+        changes: [{ path: '/name', before: 'Legacy', after: 'Legacy status' }],
+        redactions: [],
+      }))
+      expect(changedLines(lines)).toEqual([
+        '-  name: \'Legacy\',',
+        '+  name: \'Legacy status\',',
+      ])
+      expect(lines).toContain(' export const legacyStatusPage = new StatusPage(\'legacy\', {')
+    })
+  })
+
   describe('a drift captured from Checkly', () => {
     // Two checks of one project, deployed and then edited in the web app: an
     // intent's goal and an outcome, a plain header edited beside a locked

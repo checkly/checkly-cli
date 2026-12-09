@@ -1,6 +1,10 @@
 import type { Resource, ResourceType } from '../../constructs/construct-codegen.js'
 import { type Context, MASKED_VALUE } from '../../constructs/internal/codegen/index.js'
-import type { GeneratedVariableLocator, VariableName } from '../../constructs/internal/codegen/context.js'
+import type {
+  GeneratedVariableLocator,
+  StatusPageVersion,
+  VariableName,
+} from '../../constructs/internal/codegen/context.js'
 import type { Project } from '../../constructs/project.js'
 import type { DiffChange, DiffEntry, DiffMaskedMarker, DiffRedaction, ResourceSync } from '../../rest/projects.js'
 import type { Program } from '../../sourcegen/index.js'
@@ -137,9 +141,22 @@ export const DEPLOY_ONLY_KEYS = ['sourceFile', 'codeBundleSha256', 'privateLocat
  * snippet reference, and the versions of the status pages a maintenance
  * window links. The codegen resolves a snippet through snippet files an
  * import registers and a preview has not, a deploy clears it either way, and
- * it is a bookkeeping column the plan never reports; the page versions only
- * tell `checkly import` which windows it cannot generate. Left in `before`,
- * `fillUnchangedFromBefore` would copy either onto the local side.
+ * it is a bookkeeping column the plan never reports. The page versions are
+ * no property of the construct: they pick `StatusPage.fromId()` or
+ * `StatusPageV3.fromId()` for a page referenced by ID, which a drift
+ * registers on the codegen context instead (`registerStatusPageVersions`).
+ * Left in `before`, `fillUnchangedFromBefore` would copy either onto the
+ * local side.
+ *
+ * Without a version, a page referenced by ID renders as
+ * `StatusPageV3.fromId()`. A preview knows the version of a page the project
+ * declares or references (`registerProjectStatusPageVersions` in
+ * `render.ts`) and of a page whose deployed row the preview reports
+ * (`registerDeployedStatusPageVersions`); a drift knows the version of a
+ * page the window links now. A page known by its ID alone renders as
+ * `StatusPageV3.fromId()` even when it is a v2 page: in a preview, a page
+ * linked to the window only in Checkly; in a drift, on the last-deployed
+ * side, a page unlinked since.
  */
 export const UNRENDERED_KEYS = ['setupSnippetId', 'tearDownSnippetId', 'statusPageVersions'] as const
 
@@ -780,11 +797,6 @@ export function preparedVariable (context: Context, resource: Resource): Generat
   if (lookup === undefined) {
     return undefined
   }
-  // Only a v3 status page is a construct other code refers to; the codegen
-  // of an older one registers no variable.
-  if (resource.type === 'status-page' && (resource.payload as { version?: unknown }).version !== 3) {
-    return undefined
-  }
   return lookup(context, (resource.payload as { id: string | number }).id)
 }
 
@@ -824,6 +836,53 @@ export function registerProject (
         const derived = typeof name === 'string' && name.length > 0 ? name : logicalId
         register(context, id, variableName(names, type, logicalId, derived), file)
       }
+    }
+  }
+}
+
+/**
+ * The generation a deployed status page row declares: an explicit `version`
+ * of 2 or 3, or else 2 for a row shaped like a v2 page (with `cards`).
+ * Undefined when the row does not tell.
+ */
+function deployedStatusPageVersion (row: Record<string, unknown>): StatusPageVersion | undefined {
+  if (row.version === 2 || row.version === 3) {
+    return row.version
+  }
+  return row.version === undefined && Array.isArray(row.cards) ? 2 : undefined
+}
+
+/**
+ * Register the generation of every status page whose deployed row the
+ * preview reports (`before` of a `status-page` entry), so a reference to the
+ * page by ID renders as the class the page is. Never from the local payload:
+ * a reference to a page synthesizes nothing to tell it by.
+ */
+export function registerDeployedStatusPageVersions (context: Context, diff: readonly DiffEntry[]): void {
+  for (const entry of diff) {
+    if (entry.type !== 'status-page' || !isPlainObject(entry.before)) {
+      continue
+    }
+    const id = entry.before.id ?? entry.physicalId
+    const version = deployedStatusPageVersion(entry.before)
+    if (typeof id === 'string' && version !== undefined) {
+      context.registerStatusPageVersion(id, version)
+    }
+  }
+}
+
+/**
+ * Register the generation of each status page in `versions`, a maintenance
+ * window's `statusPageVersions` (version by page ID); anything else, and an
+ * entry that is not 2 or 3, is left out.
+ */
+export function registerStatusPageVersions (context: Context, versions: unknown): void {
+  if (!isPlainObject(versions)) {
+    return
+  }
+  for (const [id, version] of Object.entries(versions)) {
+    if (version === 2 || version === 3) {
+      context.registerStatusPageVersion(id, version)
     }
   }
 }

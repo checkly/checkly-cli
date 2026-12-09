@@ -296,6 +296,9 @@ function requiredSnippetCandidates (content: string, sameFolder: boolean): strin
   })
 }
 
+/** The generation of a status page: v2 (`StatusPage`) or v3 (`StatusPageV3`). */
+export type StatusPageVersion = 2 | 3
+
 export class Context {
   readonly maskedValues: ReadonlySet<string> | undefined
   readonly #spelledOut: ReadonlySet<string>
@@ -365,6 +368,7 @@ export class Context {
 
   #statusPageVariablesByPhysicalId = new Map<string, GeneratedVariableLocator>()
   #statusPageFriendVariablesByPhysicalId = new Map<string, FriendVariableLocator>()
+  #statusPageVersionsByPhysicalId = new Map<string, StatusPageVersion>()
 
   #statusPageComponentVariablesByPhysicalId = new Map<string, GeneratedVariableLocator>()
   #statusPageComponentFriendVariablesByPhysicalId = new Map<string, FriendVariableLocator>()
@@ -775,6 +779,24 @@ export class Context {
       throw new MissingContextVariableMappingError()
     }
     return locator
+  }
+
+  /**
+   * Records the generation of a status page, for a `fromId()` reference to
+   * it: v2 and v3 pages share one resource type, and the reference must name
+   * the right class. The first registration of a page wins, so a source that
+   * knows the page's class (its own codegen, a construct of the project) is
+   * registered first and cannot be overridden by a later, weaker one.
+   */
+  registerStatusPageVersion (physicalId: string, version: StatusPageVersion): void {
+    if (!this.#statusPageVersionsByPhysicalId.has(physicalId)) {
+      this.#statusPageVersionsByPhysicalId.set(physicalId, version)
+    }
+  }
+
+  /** The generation registered for a status page, if any (see `registerStatusPageVersion`). */
+  statusPageVersion (physicalId: string): StatusPageVersion | undefined {
+    return this.#statusPageVersionsByPhysicalId.get(physicalId)
   }
 
   registerStatusPageComponent (physicalId: string, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {

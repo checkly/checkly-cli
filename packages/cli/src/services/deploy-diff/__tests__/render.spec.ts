@@ -14,6 +14,7 @@ import { TracerouteMonitor } from '../../../constructs/traceroute-monitor.js'
 import { Project } from '../../../constructs/project.js'
 import { Session } from '../../../constructs/session.js'
 import { StatusPage } from '../../../constructs/status-page.js'
+import { StatusPageService } from '../../../constructs/status-page-service.js'
 import { StatusPageV3 } from '../../../constructs/status-page-v3.js'
 import type { DiffEntry, ResourceSync } from '../../../rest/projects.js'
 import { idKey, physicalIdsFromPlan } from '../import-shape.js'
@@ -335,8 +336,8 @@ describe('renderResourceDiff', () => {
         physicalId: 'mw-uuid',
         action: 'UPDATE',
         changes: [{ path: '/name', origin: 'code', before: 'MW', after: 'MW v2' }],
-        // Versions only an import plan should carry; a v2 page among them
-        // would make the codegen refuse the window.
+        // Versions a preview's deployed row does not carry: no property of
+        // the construct, so neither side prints them.
         before: {
           ...window.synthesize(),
           id: 'mw-uuid',
@@ -1678,8 +1679,9 @@ describe('properties the upgraded CLI started sending', () => {
 })
 
 describe('renderResourceDiff for a v2 status page', () => {
-  // The project registers every status page it declares before rendering,
-  // so a v2 page renders here although its own codegen registers no variable.
+  // A v2 page exports a variable for a maintenance window to refer to. It
+  // is registered under its logical id on both sides, as a v3 page is, so
+  // renaming it changes the name line only, not the variable's name too.
   it('renders the construct diff of an updated v2 status page', () => {
     const page = new StatusPage('page', { name: 'Renamed', url: 'acme-status', cards: [{ name: 'Card', services: [] }] })
     const local: ResourceSync[] = [{ type: 'status-page', logicalId: 'page', member: true, payload: page.synthesize() }]
@@ -1703,6 +1705,132 @@ describe('renderResourceDiff for a v2 status page', () => {
       '-  name: \'ACME\',',
       '+  name: \'Renamed\',',
     ])
+  })
+})
+
+describe('renderResourceDiff for a maintenance window linked to a v2 status page', () => {
+  const V2_PAGE_ID = '55555555-5555-4555-8555-555555555555'
+  const SERVICE_ID = '44444444-4444-4444-8444-444444444444'
+  const dates = { startsAt: new Date('2026-01-01T00:00:00.000Z'), endsAt: new Date('2026-01-02T00:00:00.000Z') }
+  const visibility = {
+    enabled: true,
+    severity: null,
+    affectAllServices: false,
+    notifyOnStart: false,
+    notifyOnEnd: false,
+    suppressAutoIncidents: false,
+    reminderMinutesBefore: [],
+    autoStart: true,
+    autoEnd: true,
+    showAffectedServices: true,
+    statusPageIds: [V2_PAGE_ID],
+    serviceIds: [SERVICE_ID],
+    componentConfigs: [],
+  }
+  const deployedWindow = (overrides: Record<string, unknown> = {}) => ({
+    id: 'mw-uuid',
+    name: 'MW',
+    tags: ['prod'],
+    startsAt: '2026-01-01T00:00:00.000Z',
+    endsAt: '2026-01-02T00:00:00.000Z',
+    statusPageVisibility: visibility,
+    ...overrides,
+  })
+  /** The window's payload and the references it makes, as the deploy sends them. */
+  const sent = (window: MaintenanceWindow, references: Array<{ logicalId: string, physicalId: string | number }>) => [
+    { type: 'maintenance-window', logicalId: 'mw', member: true, payload: window.synthesize() },
+    ...references.map(({ logicalId, physicalId }) => ({
+      type: logicalId.startsWith('status-page-service') ? 'status-page-service' : 'status-page',
+      logicalId,
+      physicalId,
+      member: false,
+      payload: null,
+    })),
+  ] as ResourceSync[]
+
+  it('renders a page the code references by StatusPage.fromId() as that, on both sides', () => {
+    const page = StatusPage.fromId(V2_PAGE_ID)
+    const service = StatusPageService.fromId(SERVICE_ID)
+    const window = new MaintenanceWindow('mw', {
+      name: 'MW',
+      tags: ['prod'],
+      ...dates,
+      statusPageVisibility: { enabled: true, severity: 'MAJOR', statusPages: [page], services: [service] },
+    })
+    const lines = render(
+      {
+        type: 'maintenance-window',
+        logicalId: 'mw',
+        physicalId: 'mw-uuid',
+        action: 'UPDATE',
+        changes: [{ path: '/statusPageVisibility/severity', origin: 'code', before: 'MINOR', after: 'MAJOR' }],
+        before: deployedWindow({ statusPageVisibility: { ...visibility, severity: 'MINOR' } }),
+        redactions: [],
+      },
+      sent(window, [page, service]),
+    )
+    const text = lines.join('\n')
+    expect(text).not.toContain('could not render')
+    expect(text).not.toContain('StatusPageV3')
+    expect(lines.filter(line => /^[-+]/.test(line))).toEqual([
+      '-    severity: \'MINOR\',',
+      '+    severity: \'MAJOR\',',
+    ])
+    expect(lines).toContain(`       StatusPage.fromId('${V2_PAGE_ID}'),`)
+  })
+
+  // A page linked in Checkly only, which the code does not reference: its
+  // class comes from the deployed page row the preview reports, if any.
+  // Known by its ID alone it renders as a v3 page, whatever it is.
+  it.each<[string, DiffEntry[], string]>([
+    ['by its deployed row', [{
+      type: 'status-page',
+      logicalId: 'legacy',
+      physicalId: V2_PAGE_ID,
+      action: 'UPDATE',
+      changes: [],
+      before: { id: V2_PAGE_ID, name: 'Legacy', url: 'legacy', cards: [] },
+    }], 'StatusPage'],
+    ['by the explicit version of its deployed row', [{
+      type: 'status-page',
+      logicalId: 'legacy',
+      physicalId: V2_PAGE_ID,
+      action: 'UPDATE',
+      changes: [],
+      before: { id: V2_PAGE_ID, version: 2, name: 'Legacy', url: 'legacy' },
+    }], 'StatusPage'],
+    ['as a v3 page when its deployed row says 3, whatever else it holds', [{
+      type: 'status-page',
+      logicalId: 'acme',
+      physicalId: V2_PAGE_ID,
+      action: 'UPDATE',
+      changes: [],
+      before: { id: V2_PAGE_ID, version: 3, name: 'ACME', url: 'acme', cards: [] },
+    }], 'StatusPageV3'],
+    ['as a v3 page when known by its ID alone', [], 'StatusPageV3'],
+  ])('renders a page linked only in Checkly %s', (_, extra, construct) => {
+    const service = StatusPageService.fromId(SERVICE_ID)
+    const window = new MaintenanceWindow('mw', {
+      name: 'MW',
+      tags: ['prod'],
+      ...dates,
+      statusPageVisibility: { enabled: true, services: [service] },
+    })
+    const lines = render(
+      {
+        type: 'maintenance-window',
+        logicalId: 'mw',
+        physicalId: 'mw-uuid',
+        action: 'UPDATE',
+        changes: [{ path: '/statusPageVisibility/statusPageIds/k1', origin: 'remote', after: { $id: V2_PAGE_ID } }],
+        before: deployedWindow(),
+        redactions: [],
+      },
+      sent(window, [service]),
+      extra,
+    )
+    expect(lines.join('\n')).not.toContain('could not render')
+    expect(lines).toContain(`-      ${construct}.fromId('${V2_PAGE_ID}'),`)
   })
 })
 

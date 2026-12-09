@@ -29,6 +29,7 @@ import {
   type PhysicalIds,
   pointerSegments,
   REFERENCE_KEYS,
+  registerStatusPageVersions,
   relationResourcesFromBefore,
   substitute,
   UNRENDERED_KEYS,
@@ -845,6 +846,9 @@ function renderShown (input: DriftDiffInput, shown: readonly DiffChange[], marke
   }
   const { type, logicalId } = entry
   const current = structuredClone(entry.before)
+  // A maintenance window's linked page versions are no construct property,
+  // but they pick the class of a page it references by ID, on both sides.
+  const statusPageVersions = current.statusPageVersions
   for (const key of UNRENDERED_KEYS) {
     delete current[key]
   }
@@ -892,7 +896,10 @@ function renderShown (input: DriftDiffInput, shown: readonly DiffChange[], marke
       referencedNames,
       playwrightConfigRelativeTo,
       declaredPrivateLocationSlugs,
-      register,
+      register: (context, program) => {
+        register?.(context, program)
+        registerStatusPageVersions(context, statusPageVersions)
+      },
     },
     originNote: NO_ORIGIN,
     maxLines,

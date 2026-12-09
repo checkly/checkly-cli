@@ -57,7 +57,13 @@ export interface MaintenanceWindowResource {
   silenceAlertsTags?: Array<string>
   silenceAllAlerts?: boolean
   statusPageVisibility?: MaintenanceWindowStatusPageVisibilityResource | null
-  /** The version (2 or 3) of every status page the window links, by page ID. Only an import plan carries it. */
+  /**
+   * The version (2 or 3) of every status page the window links, by page ID,
+   * which picks `StatusPage.fromId()` or `StatusPageV3.fromId()` for a page
+   * referenced by ID. Only an import plan carries it; without it, the
+   * versions registered on the codegen context decide, and a page known to
+   * neither is referenced as a v3 page.
+   */
   statusPageVersions?: Record<string, number> | null
 }
 
@@ -95,21 +101,18 @@ function normalizedVisibility (visibility: MaintenanceWindowStatusPageVisibility
 }
 
 /**
- * Refuses a window linked to a v2 status page: the construct has no
- * `fromId()` for one, and `StatusPageV3.fromId()` would name the wrong kind
- * of page. The import plan reports the version of each linked page.
- *
- * @throws Error naming the page.
+ * A page linked in `statusPages`, of either generation: a v2 page (by
+ * `versions`, or else by the version registered on the context) through
+ * `StatusPage`, any other through `StatusPageV3`.
  */
-function refuseV2StatusPages (statusPageVersions: Record<string, number>): void {
-  for (const [statusPageId, version] of Object.entries(statusPageVersions)) {
-    if (version === 2) {
-      throw new Error(
-        `The maintenance window is linked to the v2 status page ${statusPageId}, which a maintenance window `
-        + `cannot reference yet. Migrate the page to a v3 status page, or unlink it from the window, and import again.`,
-      )
-    }
-  }
+function valueForLinkedStatusPage (
+  file: GeneratedFile,
+  statusPageId: string,
+  versions: Record<string, number> | null | undefined,
+  context: Context,
+): Value {
+  const version = versions?.[statusPageId] ?? context.statusPageVersion(statusPageId)
+  return valueForStatusPageV3Ref(file, statusPageId, context, version === 2 ? 'StatusPage' : 'StatusPageV3')
 }
 
 /**
@@ -140,6 +143,7 @@ function refuseUnaffectedStatusPages (visibility: MaintenanceWindowStatusPageVis
 function buildStatusPageVisibility (
   builder: ObjectValueBuilder,
   visibility: MaintenanceWindowStatusPageVisibilityResource,
+  statusPageVersions: Record<string, number> | null | undefined,
   file: GeneratedFile,
   context: Context,
 ): void {
@@ -193,7 +197,7 @@ function buildStatusPageVisibility (
     if (pages) {
       builder.array('statusPages', builder => {
         for (const statusPageId of normalized.statusPageIds) {
-          builder.value(valueForStatusPageV3Ref(file, statusPageId, context))
+          builder.value(valueForLinkedStatusPage(file, statusPageId, statusPageVersions, context))
         }
       })
     }
@@ -242,9 +246,6 @@ export class MaintenanceWindowCodegen extends Codegen<MaintenanceWindowResource>
   }
 
   gencode (logicalId: string, resource: MaintenanceWindowResource, context: Context): void {
-    if (resource.statusPageVersions) {
-      refuseV2StatusPages(resource.statusPageVersions)
-    }
     if (resource.statusPageVisibility) {
       refuseUnaffectedStatusPages(resource.statusPageVisibility)
     }
@@ -319,7 +320,8 @@ export class MaintenanceWindowCodegen extends Codegen<MaintenanceWindowResource>
           }
 
           if (resource.statusPageVisibility) {
-            buildStatusPageVisibility(builder, resource.statusPageVisibility, file, context)
+            const { statusPageVisibility, statusPageVersions } = resource
+            buildStatusPageVisibility(builder, statusPageVisibility, statusPageVersions, file, context)
           }
         })
       })

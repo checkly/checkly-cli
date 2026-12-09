@@ -1,12 +1,16 @@
+import type { Context } from '../../constructs/internal/codegen/index.js'
 import type { Project } from '../../constructs/project.js'
 import { Session } from '../../constructs/session.js'
+import { StatusPage, StatusPageRef } from '../../constructs/status-page.js'
 import type { DiffChange, DiffEntry, ResourceSync } from '../../rest/projects.js'
 import {
   blankRedacted,
   carriesMarker,
   fillUnchangedFromBefore,
+  idKey,
   type PhysicalIds,
   UNRENDERED_KEYS,
+  registerDeployedStatusPageVersions,
   registerProject,
   relationResourcesForAfter,
   relationResourcesFromBefore,
@@ -50,6 +54,23 @@ export interface RenderResourceInput {
   spelledOut?: ReadonlySet<string>
   /** The most lines a diff may take before the listing is printed instead. */
   maxLines?: number
+}
+
+/**
+ * Register the generation of every status page the project declares or
+ * references, by its class, so a `fromId(...)` rendered for the page names
+ * that class. Kept out of `import-shape.ts`, which the `checkly/codegen`
+ * entry loads without the construct classes.
+ */
+function registerProjectStatusPageVersions (context: Context, project: Project, ids: PhysicalIds): void {
+  const pages: Record<string, { physicalId?: string | number }> = project.data['status-page']
+  for (const logicalId of Object.keys(pages).sort()) {
+    const page = pages[logicalId]
+    const id = ids.get(idKey('status-page', logicalId)) ?? page.physicalId
+    if (typeof id === 'string') {
+      context.registerStatusPageVersion(id, page instanceof StatusPage || page instanceof StatusPageRef ? 2 : 3)
+    }
+  }
 }
 
 function originNote (change: DiffChange): string {
@@ -208,7 +229,13 @@ function renderShown (
       // The code is compared as it would read in the deployed project, so
       // a property its defaults supply reads as left out.
       projectDefaults: Session.projectDefaults(),
-      register: (context, program) => registerProject(context, program, project, ids, variableNames),
+      register: (context, program) => {
+        // The project's own pages first: their classes are certain, and the
+        // first version registered for a page is the one kept.
+        registerProjectStatusPageVersions(context, project, ids)
+        registerDeployedStatusPageVersions(context, diff)
+        registerProject(context, program, project, ids, variableNames)
+      },
     },
     originNote,
     maxLines,

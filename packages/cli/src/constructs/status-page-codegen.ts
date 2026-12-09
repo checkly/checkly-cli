@@ -1,5 +1,5 @@
 import { Codegen, Context } from './internal/codegen/index.js'
-import { expr, ident, Program } from '../sourcegen/index.js'
+import { decl, expr, ident, Program } from '../sourcegen/index.js'
 import { StatusPageServiceResource, valueForStatusPageServiceReference } from './status-page-service-codegen.js'
 import { StatusPageTheme } from './status-page.js'
 import { StatusPageV3Codegen, StatusPageV3Resource } from './status-page-v3-codegen.js'
@@ -49,10 +49,20 @@ export class StatusPageCodegen extends Codegen<StatusPageResource> {
     return `Status Page: ${resource.name}`
   }
 
+  // Both generations export a variable other constructs (a maintenance
+  // window) refer to, and record their generation for a `fromId()` fallback.
   prepare (logicalId: string, resource: StatusPageResource, context: Context): void {
-    if (isV3(resource)) {
-      this.v3Codegen.prepare(logicalId, resource, context)
-    }
+    context.registerStatusPageVersion(resource.id, isV3(resource) ? 3 : 2)
+
+    const filePath = context.filePath('resources/status-pages', resource.name, {
+      unique: true,
+    })
+
+    context.registerStatusPage(
+      resource.id,
+      resource.name,
+      this.program.generatedConstructFile(filePath.fullPath),
+    )
   }
 
   gencode (logicalId: string, resource: StatusPageResource, context: Context): void {
@@ -61,55 +71,55 @@ export class StatusPageCodegen extends Codegen<StatusPageResource> {
       return
     }
 
-    const filePath = context.filePath('resources/status-pages', resource.name, {
-      unique: true,
-    })
-
-    const file = this.program.generatedConstructFile(filePath.fullPath)
+    const { id, file } = context.lookupStatusPage(resource.id)
 
     file.namedImport(construct, 'checkly/constructs')
 
-    file.section(expr(ident(construct), builder => {
-      builder.new(builder => {
-        builder.string(logicalId)
-        builder.object(builder => {
-          builder.string('name', resource.name)
-          builder.string('url', resource.url)
+    file.section(decl(id, builder => {
+      builder.variable(expr(ident(construct), builder => {
+        builder.new(builder => {
+          builder.string(logicalId)
+          builder.object(builder => {
+            builder.string('name', resource.name)
+            builder.string('url', resource.url)
 
-          builder.array('cards', builder => {
-            for (const card of resource.cards) {
-              builder.object(builder => {
-                builder.string('name', card.name)
-                builder.array('services', builder => {
-                  for (const service of card.services) {
-                    builder.value(valueForStatusPageServiceReference(file, service.id, context))
-                  }
+            builder.array('cards', builder => {
+              for (const card of resource.cards) {
+                builder.object(builder => {
+                  builder.string('name', card.name)
+                  builder.array('services', builder => {
+                    for (const service of card.services) {
+                      builder.value(valueForStatusPageServiceReference(file, service.id, context))
+                    }
+                  })
                 })
-              })
+              }
+            })
+
+            if (resource.customDomain) {
+              builder.string('customDomain', resource.customDomain)
+            }
+
+            if (resource.logo) {
+              builder.string('logo', resource.logo)
+            }
+
+            if (resource.redirectTo) {
+              builder.string('redirectTo', resource.redirectTo)
+            }
+
+            if (resource.favicon) {
+              builder.string('favicon', resource.favicon)
+            }
+
+            if (resource.defaultTheme) {
+              builder.string('defaultTheme', resource.defaultTheme)
             }
           })
-
-          if (resource.customDomain) {
-            builder.string('customDomain', resource.customDomain)
-          }
-
-          if (resource.logo) {
-            builder.string('logo', resource.logo)
-          }
-
-          if (resource.redirectTo) {
-            builder.string('redirectTo', resource.redirectTo)
-          }
-
-          if (resource.favicon) {
-            builder.string('favicon', resource.favicon)
-          }
-
-          if (resource.defaultTheme) {
-            builder.string('defaultTheme', resource.defaultTheme)
-          }
         })
-      })
+      }))
+
+      builder.export()
     }))
   }
 }

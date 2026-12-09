@@ -390,24 +390,132 @@ describe('MaintenanceWindowCodegen statusPageVisibility', () => {
     expect(source).toContain('status: \'MAJOR_OUTAGE\',')
   })
 
-  it('fails a window linked to a v2 status page, in the import or not, and generates the rest', () => {
-    const v2Page = {
-      type: 'status-page' as const,
-      logicalId: 'legacy',
-      payload: { id: V2_PAGE_ID, name: 'Legacy', url: 'legacy', cards: [] },
-    }
-    const linked = window({ enabled: true, statusPageIds: [PAGE_ID, V2_PAGE_ID], affectAllServices: true })
-    const statusPageVersions = { [PAGE_ID]: 3, [V2_PAGE_ID]: 2 }
-    const versions = { ...linked, payload: { ...linked.payload, statusPageVersions } }
-    const message = `database-upgrade: The maintenance window is linked to the v2 status page ${V2_PAGE_ID}, which a `
-      + 'maintenance window cannot reference yet. Migrate the page to a v3 status page, or unlink it from the window, '
-      + 'and import again.'
-    for (const resources of [[v2Page, versions], [versions]]) {
-      const { files, failures } = generate(resources)
-      expect(failures).toEqual([message])
-      expect(files[WINDOW_FILE]).toBeUndefined()
-    }
-    expect(generate([v2Page, versions]).files['resources/status-pages/legacy.check.ts']).toBeDefined()
+  const v2Page = {
+    type: 'status-page' as const,
+    logicalId: 'legacy',
+    payload: { id: V2_PAGE_ID, version: 2, name: 'Legacy', url: 'legacy', cards: [] },
+  }
+  const withVersions = (
+    statusPageVisibility: Partial<MaintenanceWindowStatusPageVisibilityResource>,
+    statusPageVersions: Record<string, number>,
+  ) => {
+    const linked = window(statusPageVisibility)
+    return { ...linked, payload: { ...linked.payload, statusPageVersions } }
+  }
+
+  it('refers to a v2 page outside the import by StatusPage.fromId(), with its name', () => {
+    const program = new Program({
+      rootDirectory: '.',
+      constructFileSuffix: '.check',
+      specFileSuffix: '.spec',
+      language: 'typescript',
+    })
+    const linked = withVersions(
+      { enabled: true, statusPageIds: [V2_PAGE_ID], affectAllServices: true },
+      { [V2_PAGE_ID]: 2 },
+    )
+    const failures = generateIntoProgram(
+      { resources: [linked] },
+      program,
+      new ConstructCodegen(program),
+      { referencedNames: { 'status-page': { [V2_PAGE_ID]: 'Legacy' } } },
+    )
+    expect(failures).toEqual([])
+    const source = program.render().find(file => file.path.replace(/\\/g, '/') === WINDOW_FILE)!.content.toString()
+    expect(source).toContain('import { MaintenanceWindow, StatusPage } from \'checkly/constructs\'')
+    expect(source).toContain([
+      '    statusPages: [',
+      `      StatusPage.fromId('${V2_PAGE_ID}'), // Legacy`,
+      '    ],',
+    ].join('\n'))
+    expect(source).not.toContain('StatusPageV3')
+  })
+
+  it('refers to a v2 page imported in the same run by its variable', () => {
+    const { files, failures } = generate([
+      v2Page,
+      withVersions({ enabled: true, statusPageIds: [V2_PAGE_ID], affectAllServices: true }, { [V2_PAGE_ID]: 2 }),
+    ])
+    expect(failures).toEqual([])
+    const source = files[WINDOW_FILE]
+    expect(source).toContain('import { legacyPage } from \'../status-pages/legacy.check\'')
+    expect(source).toContain([
+      '    statusPages: [',
+      '      legacyPage,',
+      '    ],',
+    ].join('\n'))
+    expect(source).not.toContain('fromId')
+  })
+
+  it('refers to a v2 page the project already exports by its export', () => {
+    const program = new Program({
+      rootDirectory: '.',
+      constructFileSuffix: '.check',
+      specFileSuffix: '.spec',
+      language: 'typescript',
+    })
+    const linked = withVersions(
+      { enabled: true, statusPageIds: [V2_PAGE_ID], affectAllServices: true },
+      { [V2_PAGE_ID]: 2 },
+    )
+    const failures = generateIntoProgram(
+      { resources: [linked], friends: [{ type: 'status-page', logicalId: 'legacy', physicalId: V2_PAGE_ID }] },
+      program,
+      new ConstructCodegen(program),
+      {
+        friendExport: (type, logicalId) => ({
+          type,
+          logicalId,
+          filePath: 'pages/legacy.check.ts',
+          exportName: 'legacyPage',
+        }),
+      },
+    )
+    expect(failures).toEqual([])
+    const source = program.render().find(file => file.path.replace(/\\/g, '/') === WINDOW_FILE)!.content.toString()
+    expect(source).toContain('import { legacyPage } from \'../../pages/legacy.check\'')
+    expect(source).toContain([
+      '    statusPages: [',
+      '      legacyPage,',
+      '    ],',
+    ].join('\n'))
+    expect(source).not.toContain('fromId')
+  })
+
+  it('takes a page\'s generation from its own codegen when the window carries no versions', () => {
+    const { files, failures } = generate([
+      v2Page,
+      window({ enabled: true, statusPageIds: [V2_PAGE_ID], affectAllServices: true }),
+    ])
+    expect(failures).toEqual([])
+    expect(files[WINDOW_FILE]).toContain('      legacyPage,')
+  })
+
+  it('links v2 and v3 pages side by side, each by its own class', () => {
+    const { files, failures } = generate([withVersions({
+      enabled: true,
+      statusPageIds: [PAGE_ID, V2_PAGE_ID],
+      serviceIds: [SERVICE_ID],
+      componentConfigs: [{ statusPageId: PAGE_ID, affectAllComponents: true }],
+    }, { [PAGE_ID]: 3, [V2_PAGE_ID]: 2 })])
+    expect(failures).toEqual([])
+    const source = files[WINDOW_FILE]
+    expect(source).toContain([
+      '    statusPages: [',
+      `      StatusPageV3.fromId('${PAGE_ID}'),`,
+      `      StatusPage.fromId('${V2_PAGE_ID}'),`,
+      '    ],',
+      '    services: [',
+      `      StatusPageService.fromId('${SERVICE_ID}'),`,
+      '    ],',
+      '    componentConfigs: [',
+      '      {',
+      `        statusPage: StatusPageV3.fromId('${PAGE_ID}'),`,
+      '        affectAllComponents: true,',
+      '      },',
+      '    ],',
+    ].join('\n'))
+    expect(source).not.toContain('statusPageVersions')
   })
 
   it('generates a window whose linked pages are all v3', () => {
