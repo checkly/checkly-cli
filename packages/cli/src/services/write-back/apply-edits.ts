@@ -11,6 +11,7 @@ import {
   isHelperEdit,
   isReplaceableByHelper,
   isReplaceableReference,
+  LeftAtDefault,
   matchesValue,
   renderExpression,
   type SourceEdit,
@@ -52,6 +53,15 @@ import {
 
 export type { HelperEdit, SourceEdit }
 
+export interface AppliedEdits extends EditResult {
+  /**
+   * The edits neither applied nor skipped because `checkly import` leaves
+   * their value out at its default: a member of a group the code does not
+   * need to spell.
+   */
+  leftAtDefault: SourceEdit[]
+}
+
 /**
  * Applies literal and helper edits to the text of `source` inside `options`,
  * one of its nodes. Edits are resolved against the original ranges and
@@ -72,7 +82,7 @@ export function applyEdits (
   source: ParsedSource,
   options: TSESTree.ObjectExpression,
   edits: readonly SourceEdit[],
-): EditResult {
+): AppliedEdits {
   const { text, program } = source
   const style = detectStyle(source, options)
   // The properties the construct spells out stay spelled out, whatever
@@ -85,6 +95,7 @@ export function applyEdits (
   const skips: { index: number, skipped: SkippedEdit }[] = []
   const skip = (edit: SourceEdit, reason: string) =>
     skips.push({ index: edits.indexOf(edit), skipped: { ...edit, reason } })
+  const leftAtDefault: SourceEdit[] = []
 
   const replacements: (Rendered & { splice: Splice, previous: string })[] = []
   const insertions = new Map<TSESTree.ObjectExpression, (Rendered & { key: string })[]>()
@@ -174,6 +185,10 @@ export function applyEdits (
       pending.push({ ...rendered, key })
       insertions.set(parent, pending)
     } catch (err) {
+      if (err instanceof LeftAtDefault) {
+        leftAtDefault.push(edit)
+        continue
+      }
       if (err instanceof WriteBackSkipped) {
         skip(edit, err.message)
         continue
@@ -292,6 +307,7 @@ export function applyEdits (
     text: result,
     applied,
     skipped,
+    leftAtDefault,
     imports: [
       ...names.map(name => ({ name, from: CONSTRUCTS_MODULE })),
       ...modules.map(need => ({ name: specifierText(need), from: need.specifier })),

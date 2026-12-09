@@ -2271,8 +2271,13 @@ new ApiCheck('flag', { name: 'Flag' })
 })
 
 describe('a maintenance window\'s status page visibility', () => {
-  const REFERENCES_CHANGED = 'changed in Checkly together with the linked pages, services or components, which '
-    + 'reference other resources; edit them by hand'
+  const PAGES = `import { StatusPageService, StatusPageV3, StatusPageV3Component } from 'checkly/constructs'
+
+export const page = new StatusPageV3('page', { name: 'Page', url: 'page' })
+export const api = new StatusPageV3Component('api', { statusPage: page, name: 'API' })
+export const service = new StatusPageService('service', { name: 'Service' })
+const hidden = new StatusPageService('hidden', { name: 'Hidden' })
+`
   const SOURCE = `import { MaintenanceWindow } from 'checkly/constructs'
 
 new MaintenanceWindow('with', {
@@ -2294,120 +2299,450 @@ new MaintenanceWindow('without', {
 })
 `
   const dates = { startsAt: new Date('2026-01-01T00:00:00.000Z'), endsAt: new Date('2026-01-02T00:00:00.000Z') }
+  const key = (identity: { $ref: string } | { $id: string }) => setIdentityDigest(identity).slice(0, 6)
+  const known = (type: string, logicalId: string, physicalId: string): DiffEntry =>
+    ({ ...entry(type, logicalId, {}, []), physicalId })
+  const KNOWN = [
+    known('status-page', 'page', 'p1'), known('status-page-component', 'api', 'c-api'),
+    known('status-page-service', 'service', 's1'), known('status-page-service', 'hidden', 's-hidden'),
+  ]
 
-  beforeEach(async () => {
-    await declare('windows.check.ts', SOURCE, () => {
+  type Pages = Record<'page' | 'api' | 'service' | 'hidden', any>
+  /** Declares the pages and the windows, `with` linked as `links` says (what `source` spells, if anything). */
+  async function declareWindows (source = SOURCE, links: (pages: Pages) => object = () => ({})) {
+    // A construct declared again under its logical id would be ignored.
+    for (const type of ['maintenance-window', 'status-page', 'status-page-component', 'status-page-service'] as const) {
+      const declared = project.data[type] as Record<string, unknown>
+      Object.keys(declared).forEach(logicalId => delete declared[logicalId])
+    }
+    const pages = await declare('pages.ts', PAGES, () => {
+      const page = new StatusPageV3('page', { name: 'Page', url: 'page' })
+      return {
+        page,
+        api: new StatusPageV3Component('api', { statusPage: page, name: 'API' }),
+        service: new StatusPageService('service', { name: 'Service' }),
+        hidden: new StatusPageService('hidden', { name: 'Hidden' }),
+      }
+    })
+    await declare('windows.check.ts', source, () => {
       new MaintenanceWindow('with', {
-        name: 'With', tags: ['a'], ...dates, statusPageVisibility: { enabled: false, notifyBefore: [{ hours: 1 }] },
+        name: 'With', tags: ['a'], ...dates,
+        statusPageVisibility: { enabled: false, notifyBefore: [{ hours: 1 }], ...links(pages) },
       })
       new MaintenanceWindow('without', { name: 'Without', tags: ['a'], ...dates })
     })
-  })
+  }
+  beforeEach(() => declareWindows())
 
+  /** What the account holds: linked to `page` and another v3 page, `service`, and `api` on `page`. */
   const visibility = {
     enabled: true,
     severity: 'MAJOR',
     affectAllServices: false,
-    notifyOnStart: false,
+    notifyOnStart: true,
     notifyOnEnd: false,
     suppressAutoIncidents: false,
     reminderMinutesBefore: [60, 1440],
     autoStart: true,
-    autoEnd: true,
+    autoEnd: false,
     showAffectedServices: true,
-    statusPageIds: ['page-uuid'],
-    serviceIds: [],
-    componentConfigs: [{ statusPageId: 'page-uuid', affectAllComponents: true, components: [] }],
+    statusPageIds: ['p1', 'p-other'],
+    serviceIds: ['s1'],
+    componentConfigs: [{
+      statusPageId: 'p1', affectAllComponents: false, components: [{ componentId: 'c-api', status: 'DEGRADED_PERFORMANCE' }],
+    }],
   }
-  const window = (logicalId: string, changes: DiffChange[]) => entry('maintenance-window', logicalId, {
-    id: `${logicalId}-uuid`,
-    name: logicalId === 'with' ? 'With' : 'Without',
-    tags: ['a'],
-    startsAt: '2026-01-01T00:00:00.000Z',
-    endsAt: '2026-01-02T00:00:00.000Z',
-    statusPageVisibility: visibility,
-  }, changes)
-  const changes = (): DiffChange[] => [
+  const window = (logicalId: string, changes: DiffChange[], held: Record<string, unknown> = {}) =>
+    entry('maintenance-window', logicalId, {
+      id: `${logicalId}-uuid`,
+      name: logicalId === 'with' ? 'With' : 'Without',
+      tags: ['a'],
+      startsAt: '2026-01-01T00:00:00.000Z',
+      endsAt: '2026-01-02T00:00:00.000Z',
+      statusPageVisibility: { ...visibility, ...held },
+      statusPageVersions: { 'p1': 3, 'p-other': 3 },
+    }, changes)
+  const PAGE = key({ $ref: 'page' })
+  const API = key({ $ref: 'api' })
+  /** Checkly linked the pages, the service and the component config. */
+  const linked = (): DiffChange[] => [
+    { path: `/statusPageVisibility/statusPageIds/${PAGE}`, origin: 'remote', after: { $ref: 'page' } },
+    { path: `/statusPageVisibility/statusPageIds/${key({ $id: 'p-other' })}`, origin: 'remote', after: { $id: 'p-other' } },
+    { path: `/statusPageVisibility/serviceIds/${key({ $ref: 'service' })}`, origin: 'remote', after: { $ref: 'service' } },
+    { path: `/statusPageVisibility/componentConfigs/${PAGE}/statusPageId`, origin: 'remote', after: { $ref: 'page' } },
+    { path: `/statusPageVisibility/componentConfigs/${PAGE}/affectAllComponents`, origin: 'remote', after: false },
+    {
+      path: `/statusPageVisibility/componentConfigs/${PAGE}/components/${API}/componentId`,
+      origin: 'remote', after: { $ref: 'api' },
+    },
+    {
+      path: `/statusPageVisibility/componentConfigs/${PAGE}/components/${API}/status`,
+      origin: 'remote', after: 'DEGRADED_PERFORMANCE',
+    },
+  ]
+  const settings = (): DiffChange[] => [
     remote('/statusPageVisibility/enabled', false, true),
     remote('/statusPageVisibility/severity', null, 'MAJOR'),
+    remote('/statusPageVisibility/notifyOnStart', false, true),
+    remote('/statusPageVisibility/autoEnd', true, false),
     { path: '/statusPageVisibility/reminderMinutesBefore/k1', origin: 'remote', after: 1440 },
-    { path: '/statusPageVisibility/statusPageIds/k2', origin: 'remote', after: { $id: 'page-uuid' } },
-    { path: '/statusPageVisibility/componentConfigs/k2', origin: 'remote', after: visibility.componentConfigs[0] },
   ]
+  const plan = (...entries: DiffEntry[]) => planWriteBack({ diff: [...KNOWN, ...entries], project, cwd: dir })
 
-  it('writes the settings into the block the code has, and refuses the linked pages as references', async () => {
-    const plan = await planWriteBack({ diff: [window('with', changes())], project, cwd: dir })
-    expect(plan.skipped.map(describeSkip)).toEqual([
-      'maintenance-window with statusPageVisibility.statusPages.k2: references another resource',
-      'maintenance-window with statusPageVisibility.componentConfigs.k2: references another resource',
+  it('writes the whole block into a window whose code has none', async () => {
+    const result = await plan(window('without', [
+      ...settings(), { path: '/statusPageVisibility/reminderMinutesBefore/k0', origin: 'remote', after: 60 }, ...linked(),
+    ]))
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    const text = result.files[0].text
+    expect(text.slice(text.indexOf('new MaintenanceWindow(\'without\''))).toBe(`new MaintenanceWindow('without', {
+  name: 'Without',
+  tags: ['a'],
+  startsAt: new Date('2026-01-01T00:00:00.000Z'),
+  endsAt: new Date('2026-01-02T00:00:00.000Z'),
+  statusPageVisibility: {
+    enabled: true,
+    severity: 'MAJOR',
+    notifyOnStart: true,
+    notifyBefore: [
+      {
+        hours: 1,
+      },
+      {
+        days: 1,
+      },
+    ],
+    autoEnd: false,
+    statusPages: [
+      page,
+      StatusPageV3.fromId('p-other'),
+    ],
+    services: [
+      service,
+    ],
+    componentConfigs: [
+      {
+        statusPage: page,
+        components: [
+          {
+            component: api,
+            status: 'DEGRADED_PERFORMANCE',
+          },
+        ],
+      },
+    ],
+  },
+})
+`)
+    expect(text.split('\n').slice(0, 2)).toEqual([
+      'import { MaintenanceWindow, StatusPageV3 } from \'checkly/constructs\'',
+      'import { page, service, api } from \'./pages\'',
     ])
-    expect(plan.applied.map(line => [line.property, line.previous, line.rendered])).toEqual([
+    expect(result.applied.map(line => line.property)).toEqual(['statusPageVisibility'])
+    expect(hasWritableChanges([window('without', settings())], project)).toBe(true)
+  })
+
+  it('writes the linked pages, services and component configs into the block the code has, with the settings', async () => {
+    const result = await plan(window('with', [...settings(), ...linked()]))
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    // `affectAllServices` is at its default, which the code leaves out too.
+    expect(result.applied.map(line => [line.property, line.previous, line.rendered.replace(/\s+/g, ' ')])).toEqual([
       ['statusPageVisibility.enabled', 'false', 'true'],
       ['statusPageVisibility.notifyBefore', '[{ hours: 1 }]', '[{ hours: 1 }, { days: 1 }]'],
       ['statusPageVisibility.severity', undefined, '\'MAJOR\''],
+      ['statusPageVisibility.notifyOnStart', undefined, 'true'],
+      ['statusPageVisibility.autoEnd', undefined, 'false'],
+      ['statusPageVisibility.statusPages', undefined, '[ page, StatusPageV3.fromId(\'p-other\'), ]'],
+      ['statusPageVisibility.services', undefined, '[ service, ]'],
+      ['statusPageVisibility.componentConfigs', undefined,
+        '[ { statusPage: page, components: [ { component: api, status: \'DEGRADED_PERFORMANCE\', }, ], }, ]'],
     ])
-    expect(plan.files[0].text).toContain(`  statusPageVisibility: {
-    enabled: true,
-    notifyBefore: [{ hours: 1 }, { days: 1 }],
-    severity: 'MAJOR',
+    expect(result.imports).toEqual([{
+      file: 'windows.check.ts',
+      names: [{ name: 'StatusPageV3', from: 'checkly/constructs' }, ...['page', 'service', 'api'].map(name => ({ name, from: './pages' }))],
+    }])
+  })
+
+  it('leaves the services out beside affectAllServices, as checkly import does', async () => {
+    await declareWindows(SOURCE.replace(`    enabled: false,
+    notifyBefore: [{ hours: 1 }],`, `    enabled: true,
+    statusPages: [page],
+    componentConfigs: [{ statusPage: page, affectAllComponents: true }],`).replace(
+      'import { MaintenanceWindow } from \'checkly/constructs\'',
+      'import { MaintenanceWindow } from \'checkly/constructs\'\nimport { page } from \'./pages\''))
+    const result = await plan(window('with', [remote('/statusPageVisibility/affectAllServices', false, true)], {
+      // Every service of the linked pages, which the account lists when all are affected.
+      affectAllServices: true, statusPageIds: ['p1'], serviceIds: ['s1'],
+      componentConfigs: [{ statusPageId: 'p1', affectAllComponents: true, components: [] }],
+    }))
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(result.applied.map(line => [line.property, line.previous, line.rendered])).toEqual([
+      ['statusPageVisibility.affectAllServices', undefined, 'true'],
+    ])
+  })
+
+  it('refuses the links to a v2 page once, and writes the settings', async () => {
+    const entry = window('with', [...settings(), ...linked()])
+    const result = await plan({ ...entry, before: { ...entry.before as object, statusPageVersions: { 'p1': 3, 'p-other': 2 } } })
+    expect(result.skipped.map(describeSkip)).toEqual([
+      'maintenance-window with statusPageVisibility: the window is linked to the v2 status page p-other, which the code '
+      + 'cannot reference yet; edit statusPageVisibility by hand',
+    ])
+    expect(result.applied.map(line => line.property)).toEqual([
+      'statusPageVisibility.enabled', 'statusPageVisibility.notifyBefore', 'statusPageVisibility.severity',
+      'statusPageVisibility.notifyOnStart', 'statusPageVisibility.autoEnd',
+    ])
+    const missing = window('without', [...settings(), ...linked()])
+    const whole = await plan({ ...missing, before: { ...missing.before as object, statusPageVersions: { 'p1': 3, 'p-other': 2 } } })
+    expect(whole.skipped.map(describeSkip)).toEqual([
+      'maintenance-window without statusPageVisibility: the window is linked to the v2 status page p-other, which the code '
+      + 'cannot reference yet; edit statusPageVisibility by hand',
+    ])
+    expect(whole.files).toEqual([])
+  })
+
+  it('refuses the whole block when the code removed the one it deployed', async () => {
+    const result = await plan(window('without', [
+      remote('/statusPageVisibility/severity', null, 'MAJOR'),
+      { path: '/statusPageVisibility/enabled', origin: 'code', before: true },
+    ]))
+    expect(result.skipped.map(describeSkip)).toEqual([
+      'maintenance-window without statusPageVisibility: your code also changed it since the last deploy; merge by hand',
+    ])
+    expect(result.files).toEqual([])
+  })
+
+  describe('unlinked in Checkly', () => {
+    const LINKED = SOURCE
+      .replace('import { MaintenanceWindow } from \'checkly/constructs\'',
+        'import { MaintenanceWindow, StatusPageV3 } from \'checkly/constructs\'\nimport { page, service, api } from \'./pages\'')
+      .replace(`    notifyBefore: [{ hours: 1 }],
+  },`, `    notifyBefore: [{ hours: 1 }],
+    statusPages: [page, StatusPageV3.fromId('p-other')],
+    services: [service],
+    componentConfigs: [{ statusPage: page, components: [{ component: api, status: 'DEGRADED_PERFORMANCE' }] }],
   },`)
-  })
-
-  it('writes affectAllServices alone, and refuses it beside a change to the services', async () => {
-    const flag = remote('/statusPageVisibility/affectAllServices', false, true)
-    const affectingAll = (changes: DiffChange[]): DiffEntry => {
-      const held = window('with', changes)
-      const before = held.before as { statusPageVisibility: Record<string, unknown> }
-      return {
-        ...held,
-        before: { ...before, statusPageVisibility: { ...before.statusPageVisibility, affectAllServices: true } },
-      }
+    beforeEach(() => declareWindows(LINKED, ({ page, api, service }) => ({
+      statusPages: [page, StatusPageV3.fromId('p-other')],
+      services: [service],
+      componentConfigs: [{ statusPage: page, components: [{ component: api, status: 'DEGRADED_PERFORMANCE' }] }],
+    })))
+    const links = async (held: Record<string, unknown>, changes: DiffChange[]) => {
+      const result = await plan(window('with', changes, held))
+      expect(result.skipped.map(describeSkip)).toEqual([])
+      return result.applied.map(line => [line.property, line.previous, line.rendered.replace(/\s+/g, ' ')])
     }
-    const alone = await planWriteBack({ diff: [affectingAll([flag])], project, cwd: dir })
-    expect(alone.skipped).toEqual([])
-    expect(alone.applied.map(line => [line.property, line.rendered])).toEqual([
-      ['statusPageVisibility.affectAllServices', 'true'],
-    ])
-    const paired = await planWriteBack({
-      diff: [affectingAll([flag, { path: '/statusPageVisibility/serviceIds/k3', origin: 'remote', before: { $id: 'svc' } }])],
-      project,
-      cwd: dir,
+
+    it('offers nothing for a link Checkly reports that the code already holds', () => {
+      const change: DiffChange = { path: `/statusPageVisibility/statusPageIds/${PAGE}`, origin: 'remote', after: { $ref: 'page' } }
+      expect(hasWritableChanges([...KNOWN, window('with', [change])], project)).toBe(false)
     })
-    expect(paired.skipped.map(describeSkip)).toEqual([
-      `maintenance-window with statusPageVisibility.affectAllServices: ${REFERENCES_CHANGED}`,
-      'maintenance-window with statusPageVisibility.services.k3: references another resource',
-    ])
-    expect(paired.applied).toEqual([])
+
+    it('refuses a page Checkly reports linked that it does not hold', async () => {
+      const change: DiffChange = { path: `/statusPageVisibility/statusPageIds/${PAGE}`, origin: 'remote', after: { $ref: 'page' } }
+      const result = await plan(window('with', [change], { statusPageIds: ['p-other'] }))
+      expect(result.skipped.map(describeSkip)).toEqual([
+        'maintenance-window with statusPageVisibility.statusPages: Checkly reported two different current values',
+      ])
+      expect(result.files).toEqual([])
+    })
+
+    it('writes a page removed from the links', async () => {
+      expect(await links({ statusPageIds: ['p1'] }, [{
+        path: `/statusPageVisibility/statusPageIds/${key({ $id: 'p-other' })}`, origin: 'remote', before: { $id: 'p-other' },
+      }])).toEqual([['statusPageVisibility.statusPages', '[page, StatusPageV3.fromId(\'p-other\')]', '[page]']])
+    })
+
+    it('writes a component removed from a page\'s component config', async () => {
+      expect(await links({
+        serviceIds: ['s1'], componentConfigs: [{ statusPageId: 'p1', affectAllComponents: true, components: [] }],
+      }, [
+        remote(`/statusPageVisibility/componentConfigs/${PAGE}/affectAllComponents`, false, true),
+        { path: `/statusPageVisibility/componentConfigs/${PAGE}/components/${API}/componentId`, origin: 'remote', before: { $ref: 'api' } },
+        {
+          path: `/statusPageVisibility/componentConfigs/${PAGE}/components/${API}/status`,
+          origin: 'remote', before: 'DEGRADED_PERFORMANCE',
+        },
+      ])).toEqual([[
+        'statusPageVisibility.componentConfigs',
+        '[{ statusPage: page, components: [{ component: api, status: \'DEGRADED_PERFORMANCE\' }] }]',
+        '[{ statusPage: page, affectAllComponents: true }]',
+      ]])
+    })
+
+    it('writes empty lists where the code spells out links Checkly removed', async () => {
+      expect(await links({ statusPageIds: [], serviceIds: [], componentConfigs: [] }, [
+        { path: `/statusPageVisibility/statusPageIds/${PAGE}`, origin: 'remote', before: { $ref: 'page' } },
+        { path: `/statusPageVisibility/statusPageIds/${key({ $id: 'p-other' })}`, origin: 'remote', before: { $id: 'p-other' } },
+        { path: `/statusPageVisibility/serviceIds/${key({ $ref: 'service' })}`, origin: 'remote', before: { $ref: 'service' } },
+        { path: `/statusPageVisibility/componentConfigs/${PAGE}/statusPageId`, origin: 'remote', before: { $ref: 'page' } },
+        { path: `/statusPageVisibility/componentConfigs/${PAGE}/affectAllComponents`, origin: 'remote', before: false },
+        { path: `/statusPageVisibility/componentConfigs/${PAGE}/components/${API}/componentId`, origin: 'remote', before: { $ref: 'api' } },
+        {
+          path: `/statusPageVisibility/componentConfigs/${PAGE}/components/${API}/status`,
+          origin: 'remote', before: 'DEGRADED_PERFORMANCE',
+        },
+      ])).toEqual([
+        ['statusPageVisibility.statusPages', '[page, StatusPageV3.fromId(\'p-other\')]', '[]'],
+        ['statusPageVisibility.services', '[service]', '[]'],
+        ['statusPageVisibility.componentConfigs',
+          '[{ statusPage: page, components: [{ component: api, status: \'DEGRADED_PERFORMANCE\' }] }]', '[]'],
+      ])
+    })
   })
 
-  it.each<[string, DiffChange]>([
-    ['a component config added', {
-      path: '/statusPageVisibility/componentConfigs/k4', origin: 'remote', after: visibility.componentConfigs[0],
-    }],
-    ['a page unlinked', { path: '/statusPageVisibility/statusPageIds/k5', origin: 'remote', before: { $id: 'old-page' } }],
-  ])('refuses affectAllServices turned off beside %s', async (_, reference) => {
+  describe('written together', () => {
+    const declareLinked = (links: string, declared: (pages: Pages) => object) => declareWindows(SOURCE
+      .replace('import { MaintenanceWindow } from \'checkly/constructs\'',
+        'import { MaintenanceWindow, StatusPageV3 } from \'checkly/constructs\'\nimport { page, service, api } from \'./pages\'')
+      .replace(`    notifyBefore: [{ hours: 1 }],\n  },`, `    notifyBefore: [{ hours: 1 }],\n${links}  },`), declared)
+    const links = async (held: Record<string, unknown>, changes: DiffChange[]) => {
+      const result = await plan(window('with', changes, held))
+      expect(result.skipped.map(describeSkip)).toEqual([])
+      return result.applied.map(line => [line.property, line.previous, line.rendered.replace(/\s+/g, ' ')])
+    }
+
+    it('leaves the links the code means the same way alone, explicit defaults and order included', async () => {
+      await declareLinked(`    statusPages: [StatusPageV3.fromId('p-other'), page],
+    componentConfigs: [{ statusPage: page, affectAllComponents: false, components: [{ component: api, status: 'UNDER_MAINTENANCE' }] }],
+`, ({ page, api }) => ({
+        statusPages: [StatusPageV3.fromId('p-other'), page],
+        componentConfigs: [{ statusPage: page, affectAllComponents: false, components: [{ component: api, status: 'UNDER_MAINTENANCE' }] }],
+      }))
+      expect(await links({
+        affectAllServices: true, serviceIds: ['s1'],
+        componentConfigs: [{ statusPageId: 'p1', affectAllComponents: false, components: [{ componentId: 'c-api' }] }],
+      }, [remote('/statusPageVisibility/affectAllServices', false, true)]))
+        .toEqual([['statusPageVisibility.affectAllServices', undefined, 'true']])
+    })
+
+    it('leaves a link the code spells its own way alone when it means the same', async () => {
+      await declareLinked(`    statusPages: [page, StatusPageV3.fromId('p-other')],
+    services: myServices,
+    componentConfigs: [{ statusPage: page, components: [{ component: api, status: 'DEGRADED_PERFORMANCE' }] }],
+`, ({ page, api, service }) => ({
+        statusPages: [page, StatusPageV3.fromId('p-other')],
+        services: [service],
+        componentConfigs: [{ statusPage: page, components: [{ component: api, status: 'DEGRADED_PERFORMANCE' }] }],
+      }))
+      expect(await links({
+        componentConfigs: [{ statusPageId: 'p1', affectAllComponents: false, components: [{ componentId: 'c-api', status: 'MAJOR_OUTAGE' }] }],
+      }, [remote(`/statusPageVisibility/componentConfigs/${PAGE}/components/${API}/status`, 'DEGRADED_PERFORMANCE', 'MAJOR_OUTAGE')]))
+        .toEqual([[
+          'statusPageVisibility.componentConfigs',
+          '[{ statusPage: page, components: [{ component: api, status: \'DEGRADED_PERFORMANCE\' }] }]',
+          '[{ statusPage: page, components: [{ component: api, status: \'MAJOR_OUTAGE\' }] }]',
+        ]])
+    })
+
+    it('writes nothing for a link Checkly changed to what the code already means', async () => {
+      await declareLinked(`    statusPages: [page],
+    affectAllServices: true,
+`, ({ page }) => ({ statusPages: [page], affectAllServices: true }))
+      // The code linked the page since the last deploy; Checkly lists the
+      // services of the pages it affects all of.
+      expect(await links({ affectAllServices: true, statusPageIds: [], serviceIds: ['s1'], componentConfigs: [] }, [
+        { path: `/statusPageVisibility/statusPageIds/${PAGE}`, origin: 'code', after: { $ref: 'page' } },
+        { path: `/statusPageVisibility/serviceIds/${key({ $ref: 'service' })}`, origin: 'remote', after: { $ref: 'service' } },
+      ])).toEqual([])
+    })
+
+    it('empties the services the code spells out when Checkly affects every service', async () => {
+      await declareLinked(`    statusPages: [page, StatusPageV3.fromId('p-other')],
+    services: [service],
+`, ({ page, service }) => ({ statusPages: [page, StatusPageV3.fromId('p-other')], services: [service] }))
+      expect(await links({ affectAllServices: true, serviceIds: ['s1'], componentConfigs: [] }, [
+        remote('/statusPageVisibility/affectAllServices', false, true),
+      ])).toEqual([
+        ['statusPageVisibility.services', '[service]', '[]'],
+        ['statusPageVisibility.affectAllServices', undefined, 'true'],
+      ])
+    })
+  })
+
+  it('refuses links that affect nothing on their pages, which the construct rejects', async () => {
+    const result = await plan(window('with', [...settings(), ...linked()], {
+      statusPageIds: ['p1'], serviceIds: [], componentConfigs: [], affectAllServices: false,
+    }))
+    expect(result.skipped.map(describeSkip)).toEqual([
+      'maintenance-window with statusPageVisibility: the window is linked to status pages without affecting any of '
+      + 'their services or components, which the code cannot express; edit statusPageVisibility by hand',
+    ])
+    expect(result.applied.map(line => line.property)).not.toContain('statusPageVisibility.statusPages')
+  })
+
+  it('refuses a link to a construct the project does not export, and the whole block when the code has none', async () => {
+    const HIDDEN = 'the StatusPageService \'hidden\' in pages.ts is not exported; '
+      + 'export it (`export const hidden = new StatusPageService(...)`) and deploy again to write this change'
+    const hidden = { path: `/statusPageVisibility/serviceIds/${key({ $ref: 'hidden' })}`, origin: 'remote', after: { $ref: 'hidden' } } as DiffChange
+    const result = await plan(window('with', [...settings(), ...linked(), hidden], { serviceIds: ['s1', 's-hidden'] }))
+    // Each link is built from the whole visibility, so the service refuses them all, once.
+    expect(result.skipped.map(describeSkip)).toEqual([`maintenance-window with statusPageVisibility: ${HIDDEN}`])
+    expect(result.applied.map(line => line.property)).toEqual([
+      'statusPageVisibility.enabled', 'statusPageVisibility.notifyBefore', 'statusPageVisibility.severity',
+      'statusPageVisibility.notifyOnStart', 'statusPageVisibility.autoEnd',
+    ])
+    const whole = await plan(window('without', [...settings(), ...linked(), hidden], { serviceIds: ['s1', 's-hidden'] }))
+    expect(whole.skipped.map(describeSkip)).toEqual([`maintenance-window without statusPageVisibility: ${HIDDEN}`])
+    expect(whole.files).toEqual([])
+  })
+
+  it('refuses the links the code changed too, or that Checkly reports two ways', async () => {
+    const local = await plan(window('with', [
+      ...linked(),
+      { path: `/statusPageVisibility/serviceIds/${key({ $ref: 'other' })}`, origin: 'code', after: { $ref: 'other' } },
+    ]))
+    expect(local.skipped.map(describeSkip)).toEqual([
+      'maintenance-window with statusPageVisibility: your code also changed statusPageVisibility.services since the '
+      + 'last deploy; merge by hand',
+    ])
+    expect(local.applied).toEqual([])
+    const mismatch = await plan(window('with', linked().map(change =>
+      change.path.endsWith('/status') ? { ...change, after: 'MAJOR_OUTAGE' } : change)))
+    // affectAllServices stays at its default, so it is not written either way.
+    const members = ['statusPages', 'services', 'componentConfigs']
+    expect(mismatch.skipped.map(describeSkip)).toEqual([
+      'maintenance-window with statusPageVisibility.componentConfigs: Checkly reported two different current values',
+      ...members.filter(member => member !== 'componentConfigs').map(member =>
+        `maintenance-window with statusPageVisibility.${member}: written together with `
+        + members.filter(other => other !== member).map(other => `statusPageVisibility.${other}`).join(', ')),
+    ])
+    expect(mismatch.applied).toEqual([])
+  })
+})
+
+describe('a refusal every refused member of a group shares', () => {
+  it('is reported per member outside a window\'s links', async () => {
+    const dates = { startsAt: new Date('2026-01-01T00:00:00.000Z'), endsAt: new Date('2026-01-02T00:00:00.000Z') }
+    await declare('shared.check.ts', `import { DnsMonitor, MaintenanceWindow } from 'checkly/constructs'
+const key = 'name'
+const dnsRequest = { recordType: 'A', query: 'example.com', nameServer: 'ns1.example.com', port: 53 }
+new DnsMonitor('dns', { name: 'Dns', request: dnsRequest })
+new MaintenanceWindow('mw', { [key]: 'MW', tags: ['a'], startsAt: new Date('2026-01-01T00:00:00.000Z'), endsAt: new Date('2026-01-02T00:00:00.000Z') })
+`, () => {
+      new DnsMonitor('dns', { name: 'Dns', request: { recordType: 'A', query: 'example.com', nameServer: 'ns1.example.com', port: 53 } })
+      new MaintenanceWindow('mw', { name: 'MW', tags: ['a'], ...dates })
+    })
     const plan = await planWriteBack({
-      diff: [window('with', [remote('/statusPageVisibility/affectAllServices', true, false), reference])],
+      diff: [
+        entry('check', 'dns', {
+          checkType: 'DNS', name: 'Dns',
+          request: { recordType: 'A', query: 'example.com', nameServer: 'ns2.example.com', port: 5353 },
+        }, [remote('/request/nameServer', 'ns1.example.com', 'ns2.example.com'), remote('/request/port', 53, 5353)]),
+        entry('maintenance-window', 'mw', { repeatInterval: 2, repeatUnit: 'WEEK' }, [
+          remote('/repeatInterval', null, 2), remote('/repeatUnit', null, 'WEEK'),
+        ]),
+      ],
       project,
       cwd: dir,
     })
     expect(plan.skipped.map(describeSkip)).toEqual([
-      `maintenance-window with statusPageVisibility.affectAllServices: ${REFERENCES_CHANGED}`,
-      expect.stringContaining(': references another resource'),
+      'check dns request.nameServer: request is the variable dnsRequest, not an object literal',
+      'check dns request.port: request is the variable dnsRequest, not an object literal',
+      'maintenance-window mw repeatInterval: the options has members this tool cannot read',
+      'maintenance-window mw repeatUnit: the options has members this tool cannot read',
     ])
-    expect(plan.applied).toEqual([])
-  })
-
-  it('refuses every change once when the code has no statusPageVisibility', async () => {
-    const plan = await planWriteBack({ diff: [window('without', changes())], project, cwd: dir })
-    expect(plan.skipped.map(describeSkip)).toEqual([
-      'maintenance-window without statusPageVisibility: the code has no statusPageVisibility; add it to the window '
-      + 'by hand, or run checkly import for the window again',
-    ])
-    expect(plan.applied).toEqual([])
     expect(plan.files).toEqual([])
-    expect(hasWritableChanges([window('without', changes())], project)).toBe(false)
-    expect(hasWritableChanges([window('with', changes())], project)).toBe(true)
   })
 })
 

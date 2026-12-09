@@ -25,6 +25,11 @@ import {
   type MaintenanceWindowStatusPageVisibility,
 } from '../../constructs/maintenance-window.js'
 import { reminderFromMinutes } from '../../constructs/internal/maintenance-window-reminders.js'
+import {
+  affectsNothing, buildStatusPageVisibility, linkMeaning, type MaintenanceWindowStatusPageVisibilityResource,
+  v2StatusPageOf,
+} from '../../constructs/maintenance-window-codegen.js'
+import { object, ObjectValue, type Value } from '../../sourcegen/index.js'
 import { MSTeamsAlertChannel, type MSTeamsAlertChannelProps } from '../../constructs/msteams-alert-channel.js'
 import { OpsgenieAlertChannel, type OpsgenieAlertChannelProps } from '../../constructs/opsgenie-alert-channel.js'
 import { PagerdutyAlertChannel, type PagerdutyAlertChannelProps } from '../../constructs/pagerduty-alert-channel.js'
@@ -81,7 +86,8 @@ import {
 } from '../deploy-diff/import-shape.js'
 import { asStoredRetryStrategy } from '../deploy-diff/double-check.js'
 import { applyEdits, readsBack, type SourceEdit } from './apply-edits.js'
-import type { AssertionBuilderName, ReferenceBuilder } from './helper-edit.js'
+import type { SkippedEdit } from './literal-edit.js'
+import { type AssertionBuilderName, LeftAtDefault, type ReferenceBuilder } from './helper-edit.js'
 import { WriteBackReferences } from './references.js'
 import {
   exportedNamesOf, findConstructOptions, type ParsedSource, parseSource, WriteBackSkipped,
@@ -189,13 +195,26 @@ export interface Rule {
   /** A list the API reports per element rather than whole; the code holds the whole list. */
   set?: boolean
   /**
-   * A list of objects the API reports as a set keyed by the reference one
-   * member holds (`componentId`), each member of an element as a leaf of
-   * its own; the code holds the whole list.
+   * A list of references the API reports as a set keyed by reference; the
+   * code holds the whole list (`KeyedSet`).
    */
-  keyed?: { by: string }
+  keyed?: KeyedSet
   /** Properties that only mean something together are written together or not at all. */
   group?: string
+  /**
+   * Whether every rule of the group is written when any of them has a
+   * change, not only those that do, unless the code already means what
+   * Checkly holds for it (`sameLinks`): a window's linked pages, services
+   * and component configs and `affectAllServices` say together what it
+   * affects.
+   */
+  together?: true
+  /**
+   * Whether the value is built from the whole of `before` rather than the
+   * value at `pointer`: a window's links are written as `checkly import`
+   * spells them from its whole visibility.
+   */
+  whole?: true
   /** The helper the construct spells the property with; the value is written as its expression. */
   helper?:
     | { kind: 'frequency' | 'retryStrategy' | 'date' }
@@ -226,14 +245,27 @@ export interface Rule {
 }
 
 /**
+ * A list the API reports as a set keyed by reference, one leaf per element
+ * member below the element's key: the element itself is the reference
+ * (`statusPageIds`), or the member `by` holds it (`componentId`), and a
+ * member may be a keyed set of its own (`nested`). `type` is the type of
+ * the resources the references name.
+ */
+interface KeyedSet {
+  type: string
+  by?: string
+  nested?: Readonly<Record<string, KeyedSet>>
+}
+
+/**
  * A property that names another resource by its physical id, which the
  * codegen of the import spells as the variable of a construct the project
  * declares or as `<Class>.fromId(…)` (`references.ts`).
  */
 interface ReferenceHelper {
   kind: 'reference'
-  /** The resource type the id belongs to. */
-  type: 'check-group' | 'status-page-service' | 'status-page' | 'status-page-component'
+  /** The resource type the id belongs to; none for a property built with references in it. */
+  type?: 'check-group' | 'status-page-service' | 'status-page' | 'status-page-component'
   /** What the resource is called in the reason a removed reference is refused with. */
   noun: string
   /** The reason a missing value is refused with, when it is not a removed reference (a list of them). */
@@ -259,7 +291,7 @@ const PARENT_RULE = reference(['parentId'], ['parent'], 'status-page-component',
 const AUTOMATION_RULE_COMPONENTS_RULE: Rule = {
   pointer: ['components'],
   target: ['components'],
-  keyed: { by: 'componentId' },
+  keyed: { type: 'status-page-component', by: 'componentId' },
   helper: {
     kind: 'reference',
     type: 'status-page-component',
@@ -578,16 +610,14 @@ const MAINTENANCE_WINDOW_DATE_KEYS = ['startsAt', 'endsAt'] as const satisfies r
 const REPEAT_KEYS = ['repeatInterval', 'repeatUnit', 'repeatCron'] as const satisfies readonly (keyof MaintenanceWindowProps)[]
 const REPEAT_DATE_KEYS = ['repeatEndsAt'] as const satisfies readonly (keyof MaintenanceWindowProps)[]
 const date = (key: string): Rule => ({ ...identity(key), helper: { kind: 'date' } })
-// The status page visibility is written leaf by leaf. Its pages, services
-// and component configs are references (`REFERENCE_PROPERTIES`), and nothing
-// is written into a window whose code has no visibility block
-// (`missingVisibilityRefusal`). `affectAllServices` goes with the services it
-// replaces and the pages it applies to: written alone it could sit beside a
-// list it excludes, or leave linked pages affecting nothing
-// (`affectAllServicesRefusal`).
+// The status page visibility is written leaf by leaf, except for what the
+// window affects: its pages, services and component configs and
+// `affectAllServices`, which are written together as `checkly import` spells
+// them (`VISIBILITY_LINK_RULES`). A window whose code has no visibility
+// block gets the whole block (`visibilityCandidates`).
 const MAINTENANCE_WINDOW_OBJECT_KEYS = ['statusPageVisibility'] as const satisfies readonly (keyof MaintenanceWindowProps)[]
 const STATUS_PAGE_VISIBILITY_KEYS = [
-  'enabled', 'severity', 'affectAllServices', 'notifyOnStart', 'notifyOnEnd', 'suppressAutoIncidents', 'autoStart',
+  'enabled', 'severity', 'notifyOnStart', 'notifyOnEnd', 'suppressAutoIncidents', 'autoStart',
   'autoEnd', 'showAffectedServices',
 ] as const satisfies readonly (keyof MaintenanceWindowStatusPageVisibility)[]
 // The account reports reminders as minutes; the construct takes each as a
@@ -598,13 +628,78 @@ const NOTIFY_BEFORE_RULE: Rule = {
   set: true,
   reshape: value => Array.isArray(value) ? value.map(minutes => reminderFromMinutes(minutes as number)) : value,
 }
+const VISIBILITY = 'statusPageVisibility'
+/**
+ * The group of a window's links (`VISIBILITY_LINK_RULES`), which the
+ * visibility handling (`visibilityCandidates`, `sharedRefusals`) singles out.
+ */
+const VISIBILITY_LINKS = 'statusPageVisibility links'
+
+/**
+ * The `statusPageVisibility` `checkly import` writes for the visibility a
+ * window's `before` holds, on the edited construct's context (which says
+ * what its code spells out): undefined when every setting is at its default
+ * and the code holds no block.
+ */
+function visibilityValue (
+  genfile: Parameters<ReferenceBuilder['build']>[0], context: Parameters<ReferenceBuilder['build']>[1], before: unknown,
+): Value | undefined {
+  const visibility = (nodeAt(before, [VISIBILITY]) ?? {}) as MaintenanceWindowStatusPageVisibilityResource
+  const built = object(builder => buildStatusPageVisibility(builder, visibility, genfile, context))
+  return built.value.find(property => property.name === VISIBILITY)?.value
+}
+
+/**
+ * The visibility `checkly import` writes, or its member `key`, or
+ * `LeftAtDefault` when it leaves that out.
+ */
+const visibilityPart = (key?: string): ReferenceBuilder['build'] => (genfile, context, before) => {
+  const visibility = visibilityValue(genfile, context, before)
+  const part = key === undefined
+    ? visibility
+    : visibility instanceof ObjectValue ? visibility.value.find(property => property.name === key)?.value : undefined
+  if (part === undefined) {
+    throw new LeftAtDefault(`${key === undefined ? VISIBILITY : `${VISIBILITY}.${key}`} is at its default`)
+  }
+  return part
+}
+
+// What a window affects, written together from the whole visibility. The
+// codegen leaves `services` out beside `affectAllServices` (the account then
+// lists every service of the linked pages), and a key at its default unless
+// the code holds it.
+const visibilityLink = (pointerKey: string, targetKey: string, keyed?: KeyedSet): Rule => ({
+  pointer: [VISIBILITY, pointerKey],
+  target: [VISIBILITY, targetKey],
+  keyed,
+  group: VISIBILITY_LINKS,
+  together: true,
+  whole: true,
+  helper: { kind: 'reference', noun: VISIBILITY, build: visibilityPart(targetKey) },
+})
+const VISIBILITY_LINK_RULES: Rule[] = [
+  visibilityLink('statusPageIds', 'statusPages', { type: 'status-page' }),
+  visibilityLink('serviceIds', 'services', { type: 'status-page-service' }),
+  visibilityLink('componentConfigs', 'componentConfigs', {
+    type: 'status-page', by: 'statusPageId', nested: { components: { type: 'status-page-component', by: 'componentId' } },
+  }),
+  visibilityLink('affectAllServices', 'affectAllServices'),
+]
+/** The whole block, for a window whose code has none (`visibilityCandidates`). */
+const VISIBILITY_BLOCK_RULE: Rule = {
+  pointer: [VISIBILITY],
+  target: [VISIBILITY],
+  whole: true,
+  helper: { kind: 'reference', noun: VISIBILITY, build: visibilityPart() },
+}
+
 const MAINTENANCE_WINDOW_RULES: Rule[] = [
   ...MAINTENANCE_WINDOW_KEYS.map(key => identity(key)), ...MAINTENANCE_WINDOW_SET_KEYS.map(set),
   ...MAINTENANCE_WINDOW_DATE_KEYS.map(date),
   ...REPEAT_KEYS.map(key => ({ ...identity(key), group: 'repeat' })),
   ...REPEAT_DATE_KEYS.map(key => ({ ...date(key), group: 'repeat' })),
   ...under('statusPageVisibility', STATUS_PAGE_VISIBILITY_KEYS),
-  NOTIFY_BEFORE_RULE,
+  NOTIFY_BEFORE_RULE, ...VISIBILITY_LINK_RULES,
 ]
 // A v2 status page's cards hold references to its services.
 const STATUS_PAGE_KEYS = [
@@ -784,7 +879,7 @@ const _everyResourcePropIsListed: [
   Covers<
     MaintenanceWindowStatusPageVisibility,
     | typeof STATUS_PAGE_VISIBILITY_KEYS[number] | 'notifyBefore'
-    | 'statusPages' | 'services' | 'componentConfigs'
+    | 'statusPages' | 'services' | 'componentConfigs' | 'affectAllServices'
   >,
   Exact<StatusPageProps, typeof STATUS_PAGE_KEYS[number], StatusPageReferenceKey>,
   Exact<StatusPageV3Props, typeof STATUS_PAGE_V3_WRITTEN[number], never>,
@@ -815,9 +910,10 @@ const _everyResourcePropIsListed: [
  * and a `refusing` rule names the reason for a leaf the construct fixes or
  * derives. A reference to one other resource (a check's `group`, a
  * component's `statusPage`) is written through the import's codegen
- * (`ReferenceHelper`), and so is a rule's `components` list. Anything
- * else — other lists of references, scripts, a
- * request key the construct does not take — is left to the user.
+ * (`ReferenceHelper`), and so are a rule's `components` and what a
+ * maintenance window's status page visibility links. Anything else —
+ * alert channel and private location relations, scripts, a request key the
+ * construct does not take — is left to the user.
  *
  * Keyed by the exact class, not by `instanceof`: a class this table does not
  * name gets nothing rather than a base class's rules, so a construct that
@@ -919,32 +1015,14 @@ export const WRITTEN_BY_CLASS: ReadonlyMap<ConstructClass, readonly string[]> =
 
 /**
  * Paths that name other resources or a relation rather than a value of this
- * one, and that this tool does not write yet, by the property the construct
- * spells them as. A refused reference is reported under that property, since
- * the plan above the note names it that way too: Checkly reports a window's
- * linked pages as `statusPageIds`, the construct takes `statusPages`. A key
- * is one segment or two (`statusPageVisibility/serviceIds`); the two-segment
- * key wins. The references a rule writes (`ReferenceHelper`) are not here.
+ * one, and that this tool does not write: relations a deploy keeps or
+ * attaches by other means. A refused reference is reported under the
+ * property path, dotted. The references a rule writes (`ReferenceHelper`)
+ * are not here.
  */
-const REFERENCE_PROPERTIES: ReadonlyMap<string, string> = new Map([
-  ['alertChannels', 'alertChannels'],
-  ['privateLocations', 'privateLocations'],
-  ['alertChannelSubscriptions', 'alertChannelSubscriptions'],
-  ['privateLocationAssignments', 'privateLocationAssignments'],
-  ['statusPageVisibility/statusPageIds', 'statusPageVisibility.statusPages'],
-  ['statusPageVisibility/serviceIds', 'statusPageVisibility.services'],
-  ['statusPageVisibility/componentConfigs', 'statusPageVisibility.componentConfigs'],
+const REFERENCE_PROPERTIES: ReadonlySet<string> = new Set([
+  'alertChannels', 'privateLocations', 'alertChannelSubscriptions', 'privateLocationAssignments',
 ])
-
-/** The `REFERENCE_PROPERTIES` key the segments start with: how many segments it spans, and its property. */
-function referenceAt (segments: readonly string[]): { length: number, property: string } | undefined {
-  const two = segments.length >= 2 ? REFERENCE_PROPERTIES.get(`${segments[0]}/${segments[1]}`) : undefined
-  if (two !== undefined) {
-    return { length: 2, property: two }
-  }
-  const one = REFERENCE_PROPERTIES.get(segments[0])
-  return one === undefined ? undefined : { length: 1, property: one }
-}
 
 /** Properties a remote change to is reported rather than written, with the reason. */
 const NOT_WRITTEN: ReadonlyMap<string, string> = new Map([
@@ -997,10 +1075,10 @@ function agrees (
   change: DiffChange, rule: Rule, remaining: readonly string[], raw: unknown, ids: PhysicalIds,
 ): boolean {
   const current = reported(change, 'after')
-  if (rule.keyed !== undefined && rule.helper?.kind === 'reference') {
-    return agreesKeyed(change, rule.keyed.by, rule.helper.type, remaining, raw, ids)
+  if (rule.keyed !== undefined) {
+    return agreesKeyed(change, rule.keyed, remaining, raw, ids)
   }
-  if (rule.helper?.kind === 'reference') {
+  if (rule.helper?.kind === 'reference' && rule.helper.type !== undefined) {
     const held = nodeAt(raw, remaining)
     // A reference Checkly no longer holds is reported as null or absent.
     if (!current.present || current.value === null) {
@@ -1044,54 +1122,56 @@ function agrees (
 }
 
 /**
- * Whether a change below a keyed set agrees with the element of `raw` it
- * names. The backend keys an element by the shortest prefix (six characters
- * or more) of the base64url SHA-256 of its identity reference in canonical
- * JSON, `{ "$ref": logicalId }` for a resource the project maps and
- * `{ "$id": "<physical id>" }` otherwise. The element a key names is found
- * by recomputing that digest for each held element under every spelling its
- * id could have had, so a change to one member (`targetImpact`), which does
- * not carry the reference, is still checked against its own element. A key
- * that names no held element or more than one disagrees, as does an
- * element Checkly says is gone but `raw` still holds.
+ * Whether a change at or below a keyed set agrees with what `raw`, the set
+ * as `before` holds it, holds there. The backend keys an element by the
+ * shortest prefix (six characters or more) of the base64url SHA-256 of its
+ * identity reference in canonical JSON, `{ "$ref": logicalId }` for a
+ * resource the project maps and `{ "$id": "<physical id>" }` otherwise. The
+ * element a key names is found by recomputing that digest for each held
+ * element under every spelling its id could have had, so a change to one
+ * member (`targetImpact`), which does not carry the reference, is still
+ * checked against its own element; a nested set is checked the same way
+ * inside it. A key that names more than one held element disagrees, as
+ * does one that names none unless Checkly says the element is gone, and an
+ * element Checkly says is gone that `raw` still holds.
  */
 function agreesKeyed (
-  change: DiffChange, by: string, type: string, remaining: readonly string[], raw: unknown, ids: PhysicalIds,
+  change: DiffChange, set: KeyedSet, remaining: readonly string[], raw: unknown, ids: PhysicalIds,
 ): boolean {
   const current = reported(change, 'after')
   if (remaining.length === 0) {
     // The whole list is reported only as empty; a list with elements is
     // reported element by element, and the list leaf goes absent.
-    return current.present ? isDeepStrictEqual(raw, current.value) : Array.isArray(raw)
+    return current.present ? isDeepStrictEqual(raw ?? [], current.value) : Array.isArray(raw)
   }
-  if (!Array.isArray(raw) || remaining.length > 2) {
+  if (raw !== undefined && raw !== null && !Array.isArray(raw)) {
     return false
   }
-  const [key, member] = remaining
-  const matches = raw.filter(element => setIdentities(nodeAt(element, [by]), type, ids)
+  const [key, member, ...rest] = remaining
+  const identityOf = (element: unknown) => set.by === undefined ? element : nodeAt(element, [set.by])
+  const matches = (raw ?? []).filter(element => setIdentities(identityOf(element), set.type, ids)
     .some(digest => digest.startsWith(key)))
   if (matches.length > 1) {
     return false
   }
   const [element] = matches as unknown[]
-  if (!current.present) {
-    return element === undefined
+  if (element === undefined) {
+    // An element gone from the set, member by member.
+    return !current.present
   }
-  if (element === null || typeof element !== 'object') {
+  if (member === undefined) {
+    // The element whole: a reference, for a set of bare references.
+    return current.present && set.by === undefined && sameReference(current.value, element, set.type, ids)
+  }
+  const nested = set.nested?.[member]
+  if (nested !== undefined) {
+    return agreesKeyed(change, nested, rest, nodeAt(element, [member]), ids)
+  }
+  if (rest.length > 0 || !current.present) {
     return false
   }
-  const reportedMembers = member === undefined ? current.value : { [member]: current.value }
-  if (reportedMembers === null || typeof reportedMembers !== 'object' || Array.isArray(reportedMembers)) {
-    return false
-  }
-  const held = element as Record<string, unknown>
-  const names = member === undefined
-    ? new Set([...Object.keys(held), ...Object.keys(reportedMembers)])
-    : new Set([member])
-  return [...names].every(name => {
-    const value = (reportedMembers as Record<string, unknown>)[name]
-    return name === by ? sameReference(value, held[name], type, ids) : isDeepStrictEqual(held[name], value)
-  })
+  const held = nodeAt(element, [member])
+  return member === set.by ? sameReference(current.value, held, set.type, ids) : isDeepStrictEqual(held, current.value)
 }
 
 /**
@@ -1167,7 +1247,7 @@ function refusal (change: DiffChange, segments: readonly string[]): string | und
   if (change.secret === true) {
     return 'a secret changed; Checkly does not return its value'
   }
-  if (referenceAt(segments) !== undefined) {
+  if (REFERENCE_PROPERTIES.has(segments[0])) {
     return 'references another resource'
   }
   const notWritten = NOT_WRITTEN.get(segments[0])
@@ -1178,12 +1258,11 @@ function refusal (change: DiffChange, segments: readonly string[]): string | und
 }
 
 /**
- * The property a refused change is reported under: a reference as the
- * construct spells it, anything else as the path Checkly reports.
+ * The property a refused change is reported under: a reference dotted,
+ * anything else as the path Checkly reports.
  */
 function refusedProperty (change: DiffChange, segments: readonly string[]): string {
-  const reference = referenceAt(segments)
-  return reference === undefined ? change.path : [reference.property, ...segments.slice(reference.length)].join('.')
+  return REFERENCE_PROPERTIES.has(segments[0]) ? segments.join('.') : change.path
 }
 
 /** The segments of a change's path, or undefined when it is not a property path. */
@@ -1251,45 +1330,6 @@ function isNullRoot (change: DiffChange): boolean {
   })
 }
 
-/**
- * Why the remote changes to a maintenance window's status page visibility
- * cannot be written, if they cannot: the code has no `statusPageVisibility`
- * to write them into. Adding the whole block would mean spelling the linked
- * pages, services and components too, which this tool does not do.
- */
-function missingVisibilityRefusal (entry: DiffEntry, construct: Construct | undefined): string | undefined {
-  if (!(construct instanceof MaintenanceWindow) || construct.statusPageVisibility !== undefined) {
-    return undefined
-  }
-  const changed = (entry.changes ?? []).some(change =>
-    (change.origin === 'remote' || change.origin === 'both') && segmentsOf(change)?.[0] === 'statusPageVisibility')
-  return changed
-    ? 'the code has no statusPageVisibility; add it to the window by hand, or run checkly import for the window again'
-    : undefined
-}
-
-const AFFECT_ALL_SERVICES = ['statusPageVisibility', 'affectAllServices']
-// The reference lists under the visibility, each refused (`REFERENCE_PROPERTIES`).
-const VISIBILITY_REFERENCES = ['statusPageIds', 'serviceIds', 'componentConfigs'].map(key => ['statusPageVisibility', key])
-
-/**
- * Why a remote change to a maintenance window's `affectAllServices` cannot
- * be written, if it cannot: Checkly also changed the window's linked pages,
- * services or component configs, references this tool refuses, and the flag
- * alone would contradict what the code keeps of them.
- */
-function affectAllServicesRefusal (entry: DiffEntry): string | undefined {
-  const referencesChanged = (entry.changes ?? []).some(change => {
-    const segments = segmentsOf(change)
-    return (change.origin === 'remote' || change.origin === 'both') && segments !== undefined
-      && VISIBILITY_REFERENCES.some(prefix => startsWith(segments, prefix))
-  })
-  return referencesChanged
-    ? 'changed in Checkly together with the linked pages, services or components, which reference other '
-    + 'resources; edit them by hand'
-    : undefined
-}
-
 class EntryContext {
   constructor (readonly entry: DiffEntry, readonly skipped: WriteBackSkip[]) {}
 
@@ -1300,7 +1340,9 @@ class EntryContext {
 }
 
 /** The remote changes of an entry grouped by the construct path they write, or the reasons they cannot be. */
-function candidates (context: EntryContext, rules: readonly Rule[], construct?: Construct): Candidate[] {
+function candidates (
+  context: EntryContext, rules: readonly Rule[], construct: Construct | undefined, ids: PhysicalIds,
+): Candidate[] {
   const byPath = new Map<string, Candidate>()
   const ruleFor = (segments: readonly string[]): Rule | undefined =>
     rules.find(rule => startsWith(segments, rule.pointer))
@@ -1313,10 +1355,6 @@ function candidates (context: EntryContext, rules: readonly Rule[], construct?: 
   if (triggerReason !== undefined) {
     context.skip(triggerReason, 'triggerIncident')
   }
-  const visibilityReason = missingVisibilityRefusal(context.entry, construct)
-  if (visibilityReason !== undefined) {
-    context.skip(visibilityReason, 'statusPageVisibility')
-  }
   for (const change of context.entry.changes ?? []) {
     if (change.origin !== 'remote' && change.origin !== 'both') {
       continue
@@ -1325,16 +1363,6 @@ function candidates (context: EntryContext, rules: readonly Rule[], construct?: 
     if (segments?.[0] === 'triggerIncident'
       && (triggerReason !== undefined || (segments.length === 1 && isNullRoot(change)))) {
       continue
-    }
-    if (segments?.[0] === 'statusPageVisibility' && visibilityReason !== undefined) {
-      continue
-    }
-    if (segments !== undefined && isDeepStrictEqual(segments, AFFECT_ALL_SERVICES)) {
-      const reason = affectAllServicesRefusal(context.entry)
-      if (reason !== undefined) {
-        context.skip(reason, 'statusPageVisibility.affectAllServices')
-        continue
-      }
     }
     if (segments === undefined) {
       context.skip('not a property path', change.path)
@@ -1367,6 +1395,17 @@ function candidates (context: EntryContext, rules: readonly Rule[], construct?: 
     candidate.changes.push({ change, rule })
     byPath.set(key, candidate)
   }
+  // A group written together gets its other members too, with no change of
+  // their own to check, unless the code already means what Checkly holds:
+  // a member the code spells its own way is left alone then.
+  for (const rule of rules) {
+    const key = rule.target.join('.')
+    if (rule.together && !byPath.has(key)
+      && [...byPath.values()].some(candidate => candidate.rule.group === rule.group)
+      && !sameLinks(rule, construct, context.entry.before, ids)) {
+      byPath.set(key, { rule, changes: [], local: [] })
+    }
+  }
   // A list is written whole from `before`, which knows nothing of an element
   // the code added and has not deployed; such an edit must not be erased.
   // A property written together with others (`group`) is local when any of
@@ -1387,7 +1426,131 @@ function candidates (context: EntryContext, rules: readonly Rule[], construct?: 
       }
     }
   }
-  return [...byPath.values()]
+  return visibilityCandidates(context, [...byPath.values()], construct, ids)
+}
+
+/**
+ * The candidates of a maintenance window's status page visibility, once
+ * the links it writes are known to be writable: none links a v2 page,
+ * which the construct cannot reference, and none links pages without
+ * affecting anything on them, which the construct rejects (the codegen's
+ * refusals, whose message is the reason, once for the block). A window
+ * whose code has no `statusPageVisibility` gets the whole block as one
+ * candidate, written only when every reference in it can be: a block
+ * without its pages would unlink them on the next deploy.
+ */
+function visibilityCandidates (
+  context: EntryContext, candidates: Candidate[], construct: Construct | undefined, ids: PhysicalIds,
+): Candidate[] {
+  if (!(construct instanceof MaintenanceWindow)) {
+    return candidates
+  }
+  const under = (candidate: Candidate) => candidate.rule.target[0] === VISIBILITY
+  const missing = construct.statusPageVisibility === undefined
+  // A link Checkly changed to what the code already means has nothing to
+  // write, and the links beside it are written only for a link that has.
+  const links = candidates.filter(candidate => candidate.rule.group === VISIBILITY_LINKS)
+  const different = links.filter(candidate =>
+    missing || !sameLinks(candidate.rule, construct, context.entry.before, ids))
+  const dropped = different.some(candidate => candidate.changes.length > 0)
+    ? links.filter(link => !different.includes(link))
+    : links
+  const found = candidates.filter(candidate => !dropped.includes(candidate))
+  const writesLinks = missing ? found.some(under) : found.some(candidate => candidate.rule.group === VISIBILITY_LINKS)
+  if (!writesLinks) {
+    return found
+  }
+  const code = (context.entry.changes ?? [])
+    .filter(change => change.origin === 'code' && segmentsOf(change)?.[0] === VISIBILITY)
+  // The links are written together, so a link the code changed holds them
+  // all back; one line names what the code changed.
+  const changedLinks = [...new Set(code.flatMap(change => VISIBILITY_LINK_RULES
+    .filter(rule => startsWith(segmentsOf(change) ?? [], rule.pointer))
+    .map(rule => rule.target.join('.'))))]
+  if (!missing && changedLinks.length > 0) {
+    context.skip(`your code also changed ${changedLinks.join(', ')} since the last deploy; merge by hand`, VISIBILITY)
+    return found.filter(candidate => candidate.rule.group !== VISIBILITY_LINKS)
+  }
+  const refusal = linksRefusal(context.entry.before)
+  if (refusal !== undefined) {
+    context.skip(`${refusal}; edit ${VISIBILITY} by hand`, VISIBILITY)
+    return found.filter(candidate => missing ? !under(candidate) : candidate.rule.group !== VISIBILITY_LINKS)
+  }
+  if (!missing) {
+    return found
+  }
+  // Any change the code made under the block, down to removing the whole
+  // block it had deployed, is local to the block written in its place.
+  const block = found.filter(under)
+  return [
+    ...found.filter(candidate => !under(candidate)),
+    { rule: VISIBILITY_BLOCK_RULE, changes: block.flatMap(candidate => candidate.changes), local: code },
+  ]
+}
+
+/**
+ * Whether a window's code means what Checkly holds for the link member
+ * `rule` writes (`linkMeaning`), with the code's references resolved to
+ * physical ids.
+ */
+function sameLinks (rule: Rule, construct: Construct | undefined, before: unknown, ids: PhysicalIds): boolean {
+  if (!(construct instanceof MaintenanceWindow)) {
+    return false
+  }
+  const code = construct.statusPageVisibility ?? {}
+  const idOf = (type: string, logicalId: string) => String(ids.get(idKey(type, logicalId)))
+  const coded: MaintenanceWindowStatusPageVisibilityResource = {
+    affectAllServices: code.affectAllServices,
+    statusPageIds: code.statusPages?.map(page => idOf('status-page', page.logicalId)),
+    serviceIds: code.services?.map(service => idOf('status-page-service', service.logicalId)),
+    componentConfigs: code.componentConfigs?.map(config => ({
+      statusPageId: idOf('status-page', config.statusPage.logicalId),
+      affectAllComponents: config.affectAllComponents,
+      components: config.components?.map(({ component, status }) => ({
+        componentId: idOf('status-page-component', component.logicalId), status,
+      })),
+    })),
+  }
+  const held = (nodeAt(before, [VISIBILITY]) ?? {}) as MaintenanceWindowStatusPageVisibilityResource
+  const meaning = linkMeaning(coded)
+  const key = rule.target[1] as keyof typeof meaning
+  return key in meaning && isDeepStrictEqual(meaning[key], linkMeaning(held)[key])
+}
+
+/**
+ * A window's links refused for one reason, reported once under
+ * `statusPageVisibility`: each is built from the whole visibility, so a
+ * reference in it that cannot be written refuses them all.
+ */
+function sharedRefusals (skipped: readonly SkippedEdit[], edits: readonly FileWork['edits'][number][]) {
+  const links = edits.filter(edit => edit.group === VISIBILITY_LINKS)
+  const skips = skipped.filter(skip => links.some(link => link.path === skip.path))
+  if (skips.length < 2 || skips.some(skip => skip.reason !== skips[0].reason)) {
+    return []
+  }
+  return [{ group: VISIBILITY_LINKS, property: VISIBILITY, skips }]
+}
+
+/**
+ * Why the status page links Checkly holds for a window cannot be written,
+ * if they cannot: the same links `checkly import` refuses, worded for an
+ * edit to existing code.
+ */
+function linksRefusal (before: unknown): string | undefined {
+  const versions = nodeAt(before, ['statusPageVersions'])
+  const v2 = versions !== null && typeof versions === 'object'
+    ? v2StatusPageOf(versions as Record<string, number>)
+    : undefined
+  if (v2 !== undefined) {
+    return `the window is linked to the v2 status page ${v2}, which the code cannot reference yet`
+  }
+  const visibility = nodeAt(before, [VISIBILITY])
+  if (visibility !== null && typeof visibility === 'object'
+    && affectsNothing(visibility as MaintenanceWindowStatusPageVisibilityResource)) {
+    return 'the window is linked to status pages without affecting any of their services or components, '
+      + 'which the code cannot express'
+  }
+  return undefined
 }
 
 /**
@@ -1442,7 +1605,7 @@ function valueFor (
       return undefined
     }
   }
-  const raw = nodeAt(before, rule.pointer)
+  const raw = rule.whole ? before : nodeAt(before, rule.pointer)
   const found: Found = {
     value: rule.reshape === undefined ? raw : rule.reshape(raw),
     helper: rule.helper,
@@ -1527,6 +1690,12 @@ interface FileWork {
   names: ReadonlySet<string>
   context: EntryContext
   edits: ((SourceEdit | PendingReference) & EditMeta)[]
+  /**
+   * The groups a member of which was refused before rendering, with all
+   * their members in order, for the members still to be rendered to learn
+   * whether they are left at their default.
+   */
+  refused: ReadonlyMap<string, string[]>
 }
 
 /**
@@ -1536,6 +1705,9 @@ interface FileWork {
  * write-back at all, without reading any file.
  */
 export function hasWritableChanges (diff: readonly DiffEntry[], project: Project): boolean {
+  // The physical ids tell a window's link the code already means apart from
+  // one to write.
+  const ids = referenceIds(diff, project)
   return diff.some(entry => {
     if (entry.foldedInto !== undefined || entry.before === undefined) {
       return false
@@ -1545,7 +1717,7 @@ export function hasWritableChanges (diff: readonly DiffEntry[], project: Project
     if (rules === undefined || construct?.checkFileAbsolutePath === undefined) {
       return false
     }
-    return candidates(new EntryContext(entry, []), rules, construct).length > 0
+    return candidates(new EntryContext(entry, []), rules, construct, ids).length > 0
   })
 }
 
@@ -1595,22 +1767,28 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
       }
       throw err
     }
-    const found = candidates(context, rules, construct).map(candidate => ({
+    const found = candidates(context, rules, construct, ids).map(candidate => ({
       candidate, found: valueFor(context, candidate, entry.before, blanked, ids),
     }))
     // A member of a group refused here takes the rest of its group with it,
-    // as one the splicer refuses does below.
-    const refusedGroups = new Set(found.filter(entry => entry.found === undefined)
-      .map(entry => entry.candidate.rule.group))
+    // as one the splicer refuses does below. A member that may be left at
+    // its default (`together`) is only known to be after rendering, so the
+    // splicer drops it instead.
+    const membersOf = (group: string) => found.filter(entry => entry.candidate.rule.group === group)
+      .map(entry => entry.candidate.rule.target.join('.'))
+    const refused = new Map(found.filter(entry => entry.found === undefined)
+      .map(entry => entry.candidate.rule.group)
+      .filter((group): group is string => group !== undefined)
+      .map(group => [group, membersOf(group)]))
     const edits: FileWork['edits'] = []
     for (const { candidate, found: value } of found) {
-      const { group, target } = candidate.rule
+      const { group, target, together } = candidate.rule
       if (value === undefined) {
         continue
       }
-      if (group !== undefined && refusedGroups.has(group)) {
-        const others = found.filter(entry => entry.candidate.rule.group === group && entry.candidate !== candidate)
-        context.skip(`written together with ${others.map(entry => entry.candidate.rule.target.join('.')).join(', ')}`, target.join('.'))
+      if (group !== undefined && refused.has(group) && !together) {
+        const others = membersOf(group).filter(member => member !== target.join('.'))
+        context.skip(`written together with ${others.join(', ')}`, target.join('.'))
         continue
       }
       edits.push({
@@ -1623,7 +1801,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
       continue
     }
     const work = byFile.get(construct.checkFileAbsolutePath) ?? []
-    work.push({ names: exportedNamesOf(construct), context, edits })
+    work.push({ names: exportedNamesOf(construct), context, edits, refused })
     byFile.set(construct.checkFileAbsolutePath, work)
   }
 
@@ -1653,7 +1831,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
     const added: { name: string, from: string }[] = []
     // Constructs of one file are edited one after another, each against a
     // fresh parse of the text the previous one produced, so no range is stale.
-    for (const { names, context, edits: planned } of work) {
+    for (const { names, context, edits: planned, refused: refusedEarlier } of work) {
       const logicalId = context.entry.logicalId
       let source
       let options
@@ -1670,25 +1848,45 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
       try {
         const edits = resolveReferences(planned, source, options, references)
         // A member of a group the splicer refuses takes the rest of its group
-        // with it: a period without its unit would mean something else.
+        // with it: a period without its unit would mean something else. A
+        // member left at its default is not written either way.
         let attempt = edits
         let result = applyEdits(source, options, attempt)
+        const together: { edit: FileWork['edits'][number], others: string }[] = []
         for (;;) {
           const refused = new Set(result.skipped.map(skip => attempt.find(edit => edit.path === skip.path)?.group)
             .filter((group): group is string => group !== undefined))
-          const dropped = attempt.filter(edit => edit.group !== undefined && refused.has(edit.group)
-            && !result.skipped.some(skip => skip.path === edit.path))
+          refusedEarlier.forEach((_, group) => refused.add(group))
+          const unwritten = (edit: SourceEdit) => result.leftAtDefault.includes(edit)
+            || result.skipped.some(skip => skip.path === edit.path)
+          const dropped = attempt.filter(edit =>
+            edit.group !== undefined && refused.has(edit.group) && !unwritten(edit))
           if (dropped.length === 0) {
             break
           }
           for (const edit of dropped) {
-            context.skip(`written together with ${attempt.filter(e => e.group === edit.group && e !== edit).map(e => e.path.join('.')).join(', ')}`, edit.path.join('.'))
+            const left = new Set(result.leftAtDefault.map(other => other.path.join('.')))
+            const members = refusedEarlier.get(edit.group!)
+              ?? attempt.filter(other => other.group === edit.group).map(other => other.path.join('.'))
+            const others = members.filter(member => member !== edit.path.join('.') && !left.has(member))
+            together.push({ edit, others: others.join(', ') })
           }
           attempt = attempt.filter(edit => !dropped.includes(edit))
           result = applyEdits(source, options, attempt)
         }
+        const shared = sharedRefusals(result.skipped, attempt)
+        for (const { edit, others } of together) {
+          if (!shared.some(refusal => refusal.group === edit.group)) {
+            context.skip(`written together with ${others}`, edit.path.join('.'))
+          }
+        }
         for (const skip of result.skipped) {
-          context.skip(skip.reason, skip.path.join('.'))
+          const refusal = shared.find(refusal => refusal.skips.includes(skip))
+          if (refusal === undefined) {
+            context.skip(skip.reason, skip.path.join('.'))
+          } else if (refusal.skips[0] === skip) {
+            context.skip(skip.reason, refusal.property)
+          }
         }
         if (result.applied.length === 0) {
           continue

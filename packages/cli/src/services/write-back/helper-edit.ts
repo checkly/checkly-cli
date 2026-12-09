@@ -112,6 +112,14 @@ interface HelperEditBase extends Omit<LiteralEdit, 'helper'> {
 }
 
 /**
+ * Thrown by a reference edit's builder for a property `checkly import` would
+ * leave out because it holds its default, where the code does not hold it
+ * either: the code already says what Checkly holds, and there is nothing to
+ * write. The edit is dropped without a reason.
+ */
+export class LeftAtDefault extends WriteBackSkipped {}
+
+/**
  * How a reference edit builds its value: the codegen the import uses for
  * the property, run on the construct's own write-back context
  * (`references.ts`), which knows the project's constructs other code can
