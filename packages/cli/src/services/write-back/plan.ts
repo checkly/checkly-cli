@@ -26,8 +26,8 @@ import {
 } from '../../constructs/maintenance-window.js'
 import { reminderFromMinutes } from '../../constructs/internal/maintenance-window-reminders.js'
 import {
-  affectsNothing, buildStatusPageVisibility, linkMeaning, type MaintenanceWindowStatusPageVisibilityResource,
-  v2StatusPageOf,
+  affectsNothing, buildStatusPageVisibility, isDefaultVisibility, linkMeaning,
+  type MaintenanceWindowStatusPageVisibilityResource, v2StatusPageOf,
 } from '../../constructs/maintenance-window-codegen.js'
 import { object, ObjectValue, type Value } from '../../sourcegen/index.js'
 import { MSTeamsAlertChannel, type MSTeamsAlertChannelProps } from '../../constructs/msteams-alert-channel.js'
@@ -1396,13 +1396,12 @@ function candidates (
     byPath.set(key, candidate)
   }
   // A group written together gets its other members too, with no change of
-  // their own to check, unless the code already means what Checkly holds:
-  // a member the code spells its own way is left alone then.
+  // their own to check; those the code already means are dropped again
+  // (`visibilityCandidates`).
   for (const rule of rules) {
     const key = rule.target.join('.')
     if (rule.together && !byPath.has(key)
-      && [...byPath.values()].some(candidate => candidate.rule.group === rule.group)
-      && !sameLinks(rule, construct, context.entry.before, ids)) {
+      && [...byPath.values()].some(candidate => candidate.rule.group === rule.group)) {
       byPath.set(key, { rule, changes: [], local: [] })
     }
   }
@@ -1447,6 +1446,12 @@ function visibilityCandidates (
   }
   const under = (candidate: Candidate) => candidate.rule.target[0] === VISIBILITY
   const missing = construct.statusPageVisibility === undefined
+  // Code without the block means the defaults; an account at them has
+  // nothing to write.
+  const held = (nodeAt(context.entry.before, [VISIBILITY]) ?? {}) as MaintenanceWindowStatusPageVisibilityResource
+  if (missing && isDefaultVisibility(held)) {
+    return candidates.filter(candidate => !under(candidate))
+  }
   // A link Checkly changed to what the code already means has nothing to
   // write, and the links beside it are written only for a link that has.
   const links = candidates.filter(candidate => candidate.rule.group === VISIBILITY_LINKS)

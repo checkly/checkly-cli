@@ -2488,6 +2488,29 @@ new MaintenanceWindow('without', {
     expect(whole.files).toEqual([])
   })
 
+  it('refuses the whole block when Checkly\'s links affect nothing on their pages', async () => {
+    const result = await plan(window('without', [linked()[0]], {
+      statusPageIds: ['p1'], serviceIds: [], componentConfigs: [], affectAllServices: false,
+    }))
+    expect(result.skipped.map(describeSkip)).toEqual([
+      'maintenance-window without statusPageVisibility: the window is linked to status pages without affecting any of '
+      + 'their services or components, which the code cannot express; edit statusPageVisibility by hand',
+    ])
+    expect(result.files).toEqual([])
+  })
+
+  it('writes no block, and offers nothing, when Checkly holds every visibility default', async () => {
+    const defaults = window('without', [remote('/statusPageVisibility/enabled', true, false)], {
+      enabled: false, severity: null, affectAllServices: false, notifyOnStart: false, notifyOnEnd: false,
+      suppressAutoIncidents: false, reminderMinutesBefore: [], autoStart: true, autoEnd: true,
+      showAffectedServices: true, statusPageIds: [], serviceIds: [], componentConfigs: [],
+    })
+    const result = await plan(defaults)
+    expect(result.skipped).toEqual([])
+    expect(result.files).toEqual([])
+    expect(hasWritableChanges([...KNOWN, defaults], project)).toBe(false)
+  })
+
   it('refuses the whole block when the code removed the one it deployed', async () => {
     const result = await plan(window('without', [
       remote('/statusPageVisibility/severity', null, 'MAJOR'),

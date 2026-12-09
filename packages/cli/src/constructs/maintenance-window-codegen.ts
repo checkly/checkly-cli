@@ -95,6 +95,18 @@ function normalizedVisibility (visibility: MaintenanceWindowStatusPageVisibility
 }
 
 /**
+ * Whether every setting of a visibility is at its default and it links
+ * nothing: the construct without `statusPageVisibility` means the same.
+ */
+export function isDefaultVisibility (visibility: MaintenanceWindowStatusPageVisibilityResource): boolean {
+  const normalized = normalizedVisibility(visibility)
+  return VISIBILITY_FLAGS.every(([key, fallback]) => (visibility[key] ?? fallback) === fallback)
+    && normalized.severity === null && normalized.reminderMinutesBefore.length === 0
+    && normalized.statusPageIds.length === 0 && normalized.serviceIds.length === 0
+    && normalized.componentConfigs.length === 0
+}
+
+/**
  * What a window links and affects, in a form two visibilities that mean the
  * same compare equal in: omitted values at their defaults, the service list
  * cleared when every service is affected, and every list sorted.
