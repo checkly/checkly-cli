@@ -7,6 +7,7 @@ import { StatusPageService, StatusPageServiceRef } from './status-page-service.j
 import { StatusPageV3, StatusPageV3Ref } from './status-page-v3.js'
 import { StatusPageV3Component, StatusPageV3ComponentRef } from './status-page-v3-component.js'
 import { isValidTimeZone, TimeZone } from './time-zone.js'
+import { reminderMinutes, REMINDER_UNITS } from './internal/maintenance-window-reminders.js'
 
 export type MaintenanceWindowRepeatUnit = 'DAY' | 'WEEK' | 'MONTH'
 
@@ -56,6 +57,39 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const REMINDER_MIN_MINUTES = 60
 const REMINDER_MAX_MINUTES = 10080
 const REMINDER_MAX_COUNT = 3
+
+/**
+ * How long before a maintenance starts a reminder is sent, as whole days,
+ * hours and minutes that add up, e.g. `{ days: 1 }` or `{ hours: 1, minutes: 30 }`.
+ */
+export interface MaintenanceWindowReminder {
+  days?: number
+  hours?: number
+  minutes?: number
+}
+
+// Why a reminder is invalid, if it is: whole non-negative units only, and a
+// total the backend accepts.
+function reminderProblem (reminder: unknown): string | undefined {
+  if (!isObject(reminder)) {
+    return 'must be an object such as { hours: 2 }'
+  }
+  // A unit given as undefined counts as left out, as the type allows.
+  const given = Object.entries(reminder).filter(([, value]) => value !== undefined)
+  const unknown = given.map(([unit]) => unit).filter(unit => !REMINDER_UNITS.includes(unit))
+  if (unknown.length > 0) {
+    return `has unknown keys ${unknown.join(', ')}; use days, hours and minutes`
+  }
+  const whole = ([, value]: [string, unknown]) => Number.isInteger(value) && (value as number) >= 0
+  if (given.length === 0 || !given.every(whole)) {
+    return 'must give days, hours or minutes as whole numbers'
+  }
+  const total = reminderMinutes(reminder)
+  if (total < REMINDER_MIN_MINUTES || total > REMINDER_MAX_MINUTES) {
+    return 'must add up to 1 hour to 7 days'
+  }
+  return undefined
+}
 
 export interface MaintenanceWindowComponentImpact {
   /**
@@ -136,12 +170,12 @@ export interface MaintenanceWindowStatusPageVisibility {
    */
   suppressAutoIncidents?: boolean
   /**
-   * When subscribers get a reminder, in minutes before the maintenance
-   * starts: at most 3 values from 60 to 10080 (one week).
+   * When subscribers are emailed a reminder before the maintenance starts:
+   * at most 3 different times, each from 1 hour to 7 days before.
    *
-   * @example [60, 1440]
+   * @example [{ days: 1 }, { hours: 2 }]
    */
-  reminderMinutesBefore?: number[]
+  notifyBefore?: MaintenanceWindowReminder[]
   /**
    * Whether the maintenance starts automatically at its scheduled time.
    *
@@ -400,16 +434,23 @@ export class MaintenanceWindow extends Construct {
       invalid(`"severity" must be one of ${SEVERITIES.join(', ')}.`)
     }
 
-    const reminders = list('reminderMinutesBefore')
+    const reminders = list('notifyBefore')
     if (reminders.length > REMINDER_MAX_COUNT) {
-      invalid(`"reminderMinutesBefore" holds at most ${REMINDER_MAX_COUNT} values.`)
+      invalid(`"notifyBefore" holds at most ${REMINDER_MAX_COUNT} reminders.`)
     }
-    for (const minutes of reminders) {
-      if (!Number.isInteger(minutes) || (minutes as number) < REMINDER_MIN_MINUTES
-        || (minutes as number) > REMINDER_MAX_MINUTES) {
-        invalid(`"reminderMinutesBefore" values must be whole numbers from ${REMINDER_MIN_MINUTES} to `
-          + `${REMINDER_MAX_MINUTES}, got ${minutes}.`)
+    // `{ hours: 24 }` and `{ days: 1 }` are the same reminder.
+    const totals = new Set<number>()
+    for (const reminder of reminders) {
+      const problem = reminderProblem(reminder)
+      if (problem !== undefined) {
+        invalid(`"notifyBefore" reminder ${JSON.stringify(reminder)} ${problem}.`)
+        continue
       }
+      const total = reminderMinutes(reminder as MaintenanceWindowReminder)
+      if (totals.has(total)) {
+        invalid(`"notifyBefore" lists the same time twice: ${JSON.stringify(reminder)}.`)
+      }
+      totals.add(total)
     }
 
     // A page or service is linked once; the account cannot hold it twice.
@@ -551,7 +592,7 @@ export class MaintenanceWindow extends Construct {
       notifyOnStart: visibility.notifyOnStart ?? false,
       notifyOnEnd: visibility.notifyOnEnd ?? false,
       suppressAutoIncidents: visibility.suppressAutoIncidents ?? false,
-      reminderMinutesBefore: visibility.reminderMinutesBefore ?? [],
+      reminderMinutesBefore: (visibility.notifyBefore ?? []).map(reminderMinutes),
       autoStart: visibility.autoStart ?? true,
       autoEnd: visibility.autoEnd ?? true,
       showAffectedServices: visibility.showAffectedServices ?? true,

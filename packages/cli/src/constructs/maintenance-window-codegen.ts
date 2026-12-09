@@ -1,8 +1,9 @@
 import { Codegen, Context } from './internal/codegen/index.js'
-import { expr, GeneratedFile, ident, ObjectValueBuilder, Value } from '../sourcegen/index.js'
+import { expr, GeneratedFile, ident, ObjectValueBuilder, unknown, Value } from '../sourcegen/index.js'
 import { valueForStatusPageServiceReference } from './status-page-service-codegen.js'
 import { valueForStatusPageV3Ref } from './status-page-v3-codegen.js'
 import { valueForStatusPageV3ComponentRef } from './status-page-v3-component-codegen.js'
+import { reminderFromMinutes } from './internal/maintenance-window-reminders.js'
 
 /** The expression for a timestamp the API reports as an ISO string: `new Date('<iso>')`. */
 export function valueForDate (iso: string): Value {
@@ -156,7 +157,7 @@ function buildStatusPageVisibility (
     }
   }
   const severity = normalized.severity !== null
-  const reminders = normalized.reminderMinutesBefore.length > 0 || spelled('reminderMinutesBefore')
+  const reminders = normalized.reminderMinutesBefore.length > 0 || spelled('reminderMinutesBefore', 'notifyBefore')
   const pages = normalized.statusPageIds.length > 0 || spelled('statusPageIds', 'statusPages')
   const services = normalized.serviceIds.length > 0 || spelled('serviceIds', 'services')
   const configs = normalized.componentConfigs.length > 0 || spelled('componentConfigs')
@@ -183,11 +184,7 @@ function buildStatusPageVisibility (
     flag('notifyOnEnd')
     flag('suppressAutoIncidents')
     if (reminders) {
-      builder.array('reminderMinutesBefore', builder => {
-        for (const minutes of normalized.reminderMinutesBefore) {
-          builder.number(minutes)
-        }
-      })
+      builder.value('notifyBefore', unknown(normalized.reminderMinutesBefore.map(reminderFromMinutes)))
     }
     flag('autoStart')
     flag('autoEnd')

@@ -21,6 +21,7 @@ import {
   type MaintenanceWindowProps,
   type MaintenanceWindowStatusPageVisibility,
 } from '../../constructs/maintenance-window.js'
+import { reminderFromMinutes } from '../../constructs/internal/maintenance-window-reminders.js'
 import { MSTeamsAlertChannel, type MSTeamsAlertChannelProps } from '../../constructs/msteams-alert-channel.js'
 import { OpsgenieAlertChannel, type OpsgenieAlertChannelProps } from '../../constructs/opsgenie-alert-channel.js'
 import { PagerdutyAlertChannel, type PagerdutyAlertChannelProps } from '../../constructs/pagerduty-alert-channel.js'
@@ -515,16 +516,21 @@ const STATUS_PAGE_VISIBILITY_KEYS = [
   'enabled', 'severity', 'affectAllServices', 'notifyOnStart', 'notifyOnEnd', 'suppressAutoIncidents', 'autoStart',
   'autoEnd', 'showAffectedServices',
 ] as const satisfies readonly (keyof MaintenanceWindowStatusPageVisibility)[]
-const STATUS_PAGE_VISIBILITY_SET_KEYS = [
-  'reminderMinutesBefore',
-] as const satisfies readonly (keyof MaintenanceWindowStatusPageVisibility)[]
+// The account reports reminders as minutes; the construct takes each as a
+// duration object.
+const NOTIFY_BEFORE_RULE: Rule = {
+  pointer: ['statusPageVisibility', 'reminderMinutesBefore'],
+  target: ['statusPageVisibility', 'notifyBefore'],
+  set: true,
+  reshape: value => Array.isArray(value) ? value.map(minutes => reminderFromMinutes(minutes as number)) : value,
+}
 const MAINTENANCE_WINDOW_RULES: Rule[] = [
   ...MAINTENANCE_WINDOW_KEYS.map(key => identity(key)), ...MAINTENANCE_WINDOW_SET_KEYS.map(set),
   ...MAINTENANCE_WINDOW_DATE_KEYS.map(date),
   ...REPEAT_KEYS.map(key => ({ ...identity(key), group: 'repeat' })),
   ...REPEAT_DATE_KEYS.map(key => ({ ...date(key), group: 'repeat' })),
   ...under('statusPageVisibility', STATUS_PAGE_VISIBILITY_KEYS),
-  ...STATUS_PAGE_VISIBILITY_SET_KEYS.map(key => ({ ...identity('statusPageVisibility', key), set: true })),
+  NOTIFY_BEFORE_RULE,
 ]
 // A v2 status page's cards hold references to its services.
 const STATUS_PAGE_KEYS = [
@@ -699,7 +705,7 @@ const _everyResourcePropIsListed: [
   Exact<MaintenanceWindowProps, typeof MAINTENANCE_WINDOW_WRITTEN[number], never>,
   Covers<
     MaintenanceWindowStatusPageVisibility,
-    | typeof STATUS_PAGE_VISIBILITY_KEYS[number] | typeof STATUS_PAGE_VISIBILITY_SET_KEYS[number]
+    | typeof STATUS_PAGE_VISIBILITY_KEYS[number] | 'notifyBefore'
     | 'statusPages' | 'services' | 'componentConfigs'
   >,
   Exact<StatusPageProps, typeof STATUS_PAGE_KEYS[number], StatusPageReferenceKey>,

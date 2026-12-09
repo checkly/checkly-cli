@@ -251,7 +251,7 @@ describe('MaintenanceWindow', () => {
           notifyOnStart: true,
           notifyOnEnd: true,
           suppressAutoIncidents: true,
-          reminderMinutesBefore: [60, 1440],
+          notifyBefore: [{ hours: 1 }, { days: 1 }, { hours: 1, minutes: 30 }],
           autoStart: false,
           autoEnd: false,
           showAffectedServices: false,
@@ -270,7 +270,7 @@ describe('MaintenanceWindow', () => {
         notifyOnStart: true,
         notifyOnEnd: true,
         suppressAutoIncidents: true,
-        reminderMinutesBefore: [60, 1440],
+        reminderMinutesBefore: [60, 1440, 90],
         autoStart: false,
         autoEnd: false,
         showAffectedServices: false,
@@ -328,16 +328,33 @@ describe('MaintenanceWindow', () => {
       const { page, api } = fixtures()
       expect(await visibilityErrors({
         severity: 'HUGE' as any,
-        reminderMinutesBefore: [59, 60, 10080, 10081],
+        notifyBefore: [{ minutes: 59 }, { hours: 1 }, { days: 7 }, { days: 7, minutes: 1 }],
         statusPages: [page],
         componentConfigs: [{ statusPage: page, components: [{ component: api, status: 'BROKEN' as any }] }],
       })).toEqual([
         '"severity" must be one of MINOR, MEDIUM, MAJOR, CRITICAL.',
-        '"reminderMinutesBefore" holds at most 3 values.',
-        '"reminderMinutesBefore" values must be whole numbers from 60 to 10080, got 59.',
-        '"reminderMinutesBefore" values must be whole numbers from 60 to 10080, got 10081.',
+        '"notifyBefore" holds at most 3 reminders.',
+        '"notifyBefore" reminder {"minutes":59} must add up to 1 hour to 7 days.',
+        '"notifyBefore" reminder {"days":7,"minutes":1} must add up to 1 hour to 7 days.',
         'The status of component "api" must be one of OPERATIONAL, UNDER_MAINTENANCE, DEGRADED_PERFORMANCE, '
         + 'PARTIAL_OUTAGE, MAJOR_OUTAGE.',
+      ])
+    })
+
+    it('rejects reminders that are not whole days, hours and minutes, or that repeat a time', async () => {
+      expect(await visibilityErrors({
+        notifyBefore: [60, {}, { weeks: 1 }, { hours: 1.5 }, { days: 1, hours: -1 }] as any,
+      })).toEqual([
+        '"notifyBefore" holds at most 3 reminders.',
+        '"notifyBefore" reminder 60 must be an object such as { hours: 2 }.',
+        '"notifyBefore" reminder {} must give days, hours or minutes as whole numbers.',
+        '"notifyBefore" reminder {"weeks":1} has unknown keys weeks; use days, hours and minutes.',
+        '"notifyBefore" reminder {"hours":1.5} must give days, hours or minutes as whole numbers.',
+        '"notifyBefore" reminder {"days":1,"hours":-1} must give days, hours or minutes as whole numbers.',
+      ])
+      expect(await visibilityErrors({ notifyBefore: [{ hours: 2, minutes: undefined }] })).toEqual([])
+      expect(await visibilityErrors({ notifyBefore: [{ days: 1 }, { hours: 24 }] })).toEqual([
+        '"notifyBefore" lists the same time twice: {"hours":24}.',
       ])
     })
 

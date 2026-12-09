@@ -2283,7 +2283,7 @@ new MaintenanceWindow('with', {
   endsAt: new Date('2026-01-02T00:00:00.000Z'),
   statusPageVisibility: {
     enabled: false,
-    reminderMinutesBefore: [60],
+    notifyBefore: [{ hours: 1 }],
   },
 })
 
@@ -2299,7 +2299,7 @@ new MaintenanceWindow('without', {
   beforeEach(async () => {
     await declare('windows.check.ts', SOURCE, () => {
       new MaintenanceWindow('with', {
-        name: 'With', tags: ['a'], ...dates, statusPageVisibility: { enabled: false, reminderMinutesBefore: [60] },
+        name: 'With', tags: ['a'], ...dates, statusPageVisibility: { enabled: false, notifyBefore: [{ hours: 1 }] },
       })
       new MaintenanceWindow('without', { name: 'Without', tags: ['a'], ...dates })
     })
@@ -2344,12 +2344,12 @@ new MaintenanceWindow('without', {
     ])
     expect(plan.applied.map(line => [line.property, line.previous, line.rendered])).toEqual([
       ['statusPageVisibility.enabled', 'false', 'true'],
-      ['statusPageVisibility.reminderMinutesBefore', '[60]', '[60, 1440]'],
+      ['statusPageVisibility.notifyBefore', '[{ hours: 1 }]', '[{ hours: 1 }, { days: 1 }]'],
       ['statusPageVisibility.severity', undefined, '\'MAJOR\''],
     ])
     expect(plan.files[0].text).toContain(`  statusPageVisibility: {
     enabled: true,
-    reminderMinutesBefore: [60, 1440],
+    notifyBefore: [{ hours: 1 }, { days: 1 }],
     severity: 'MAJOR',
   },`)
   })
