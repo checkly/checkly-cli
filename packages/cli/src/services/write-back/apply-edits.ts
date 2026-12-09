@@ -262,12 +262,15 @@ export function applyEdits (
   if (importSplice !== undefined) {
     claim(importSplice)
   }
-  // The imports of the user's own modules go on lines of their own after
-  // the file's imports, which is outside the options object unless the
-  // options begin on the line of the last import. Then the edits that need
-  // an import are left out and the rest planned again without them.
-  const moduleSplice = appendModuleImports(source, modules, options.range[0])
-  if (moduleSplice !== undefined && !claim(moduleSplice)) {
+  // The imports of the user's own modules go into the file's imports, or
+  // on lines of their own after them, which is outside the options object
+  // unless the options begin on the line of the last import. Then the edits
+  // that need an import are left out and the rest planned again without
+  // them.
+  const moduleSplices = appendModuleImports(source, modules, options.range[0])
+  const clashes = moduleSplices.some(splice =>
+    splices.some(other => splice.start < other.end && other.start < splice.end))
+  if (clashes) {
     const retried = applyEdits(source, options, edits.filter(edit => !importing.includes(edit)))
     const overlapping = importing.map(edit => ({ ...edit, reason: 'overlaps another edit' }))
     // A skip carries its edit's path array, which tells the edits apart.
@@ -277,6 +280,7 @@ export function applyEdits (
       skipped: [...retried.skipped, ...overlapping].sort((a, b) => order(a) - order(b)),
     }
   }
+  moduleSplices.forEach(splice => claim(splice))
 
   splices.sort((a, b) => b.start - a.start)
   let result = text

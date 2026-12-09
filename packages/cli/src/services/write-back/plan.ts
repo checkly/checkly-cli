@@ -1,4 +1,4 @@
-import crypto from 'node:crypto'
+import crypto, { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -46,6 +46,9 @@ import {
   StatusPageV3AutomationRule, type StatusPageV3AutomationRuleProps,
 } from '../../constructs/status-page-v3-automation-rule.js'
 import {
+  type StatusPageV3AutomationRuleComponentResource, valueForAutomationRuleComponents,
+} from '../../constructs/status-page-v3-automation-rule-codegen.js'
+import {
   StatusPageV3Component, type StatusPageV3ComponentProps, type StatusPageV3GroupComponentProps,
   type StatusPageV3ServiceComponentProps,
 } from '../../constructs/status-page-v3-component.js'
@@ -69,7 +72,7 @@ import { TracerouteMonitor, type TracerouteMonitorProps } from '../../constructs
 import type { TracerouteRequest } from '../../constructs/traceroute-request.js'
 import { UrlMonitor, type UrlMonitorProps } from '../../constructs/url-monitor.js'
 import type { UrlRequest } from '../../constructs/url-request.js'
-import type { DiffChange, DiffEntry } from '../../rest/projects.js'
+import type { DiffChange, DiffEntry, ResourceSync } from '../../rest/projects.js'
 import { hasEscalationPolicy } from '../../constructs/alert-escalation-policy-codegen.js'
 import { PLAYWRIGHT_CHECK_OMITTED_PROPS } from '../../constructs/playwright-check-codegen.js'
 import {
@@ -185,6 +188,12 @@ export interface Rule {
   target: string[]
   /** A list the API reports per element rather than whole; the code holds the whole list. */
   set?: boolean
+  /**
+   * A list of objects the API reports as a set keyed by the reference one
+   * member holds (`componentId`), each member of an element as a leaf of
+   * its own; the code holds the whole list.
+   */
+  keyed?: { by: string }
   /** Properties that only mean something together are written together or not at all. */
   group?: string
   /** The helper the construct spells the property with; the value is written as its expression. */
@@ -227,6 +236,8 @@ interface ReferenceHelper {
   type: 'check-group' | 'status-page-service' | 'status-page' | 'status-page-component'
   /** What the resource is called in the reason a removed reference is refused with. */
   noun: string
+  /** The reason a missing value is refused with, when it is not a removed reference (a list of them). */
+  missing?: string
   build: ReferenceBuilder['build']
 }
 
@@ -244,6 +255,20 @@ const STATUS_PAGE_RULE = reference(['statusPageId'], ['statusPage'], 'status-pag
   (genfile, context, value) => valueForStatusPageV3Ref(genfile, String(value), context))
 const PARENT_RULE = reference(['parentId'], ['parent'], 'status-page-component', 'parent',
   (genfile, context, value) => valueForStatusPageV3ComponentRef(genfile, String(value), context))
+// Written whole, as `[{ component, targetImpact }]`.
+const AUTOMATION_RULE_COMPONENTS_RULE: Rule = {
+  pointer: ['components'],
+  target: ['components'],
+  keyed: { by: 'componentId' },
+  helper: {
+    kind: 'reference',
+    type: 'status-page-component',
+    noun: 'components',
+    missing: 'Checkly did not report the rule\'s components; edit them by hand',
+    build: (genfile, context, value) => valueForAutomationRuleComponents(
+      genfile, value as StatusPageV3AutomationRuleComponentResource[], context),
+  },
+}
 
 /**
  * Who holds the alert policy: a check or a v1 group spells "the global
@@ -627,6 +652,7 @@ const AUTOMATION_RULE_SET_KEYS = ['tags'] as const satisfies readonly (keyof Sta
 const AUTOMATION_RULE_RULES: Rule[] = [
   ...AUTOMATION_RULE_KEYS.map(key => identity(key)), ...AUTOMATION_RULE_SET_KEYS.map(set),
   { pointer: ['coolDownWindowMinutes'], target: ['coolDownMinutes'] }, STATUS_PAGE_RULE,
+  AUTOMATION_RULE_COMPONENTS_RULE,
 ]
 
 // What each class writes, at the top level of its props. `request`,
@@ -666,7 +692,7 @@ const MAINTENANCE_WINDOW_WRITTEN = [
 const STATUS_PAGE_V3_WRITTEN = [...STATUS_PAGE_V3_KEYS, 'themeColors'] as const
 const COMPONENT_WRITTEN = [...COMPONENT_KEYS, ...COMPONENT_CONFIGURATION_KEYS, 'statusPage', 'parent'] as const
 const AUTOMATION_RULE_WRITTEN = [
-  ...AUTOMATION_RULE_KEYS, ...AUTOMATION_RULE_SET_KEYS, 'coolDownMinutes', 'statusPage',
+  ...AUTOMATION_RULE_KEYS, ...AUTOMATION_RULE_SET_KEYS, 'coolDownMinutes', 'statusPage', 'components',
 ] as const
 
 /**
@@ -701,7 +727,7 @@ type RootlyDerivedKey = 'secret'
 /** A dashboard's stylesheet, a file or content the bundle sends as one string. */
 type StylesheetKey = 'customCSS'
 /** A status page prop that names other status page resources. */
-type StatusPageReferenceKey = 'cards' | 'components'
+type StatusPageReferenceKey = 'cards'
 
 /** `true` when every key of `Written` is a key of `T`, `never` otherwise. */
 type Within<T, Written extends PropertyKey> = Exclude<Written, keyof T> extends never ? true : never
@@ -789,7 +815,8 @@ const _everyResourcePropIsListed: [
  * and a `refusing` rule names the reason for a leaf the construct fixes or
  * derives. A reference to one other resource (a check's `group`, a
  * component's `statusPage`) is written through the import's codegen
- * (`ReferenceHelper`). Anything else — lists of references, scripts, a
+ * (`ReferenceHelper`), and so is a rule's `components` list. Anything
+ * else — other lists of references, scripts, a
  * request key the construct does not take — is left to the user.
  *
  * Keyed by the exact class, not by `instanceof`: a class this table does not
@@ -904,7 +931,6 @@ const REFERENCE_PROPERTIES: ReadonlyMap<string, string> = new Map([
   ['privateLocations', 'privateLocations'],
   ['alertChannelSubscriptions', 'alertChannelSubscriptions'],
   ['privateLocationAssignments', 'privateLocationAssignments'],
-  ['components', 'components'],
   ['statusPageVisibility/statusPageIds', 'statusPageVisibility.statusPages'],
   ['statusPageVisibility/serviceIds', 'statusPageVisibility.services'],
   ['statusPageVisibility/componentConfigs', 'statusPageVisibility.componentConfigs'],
@@ -971,6 +997,9 @@ function agrees (
   change: DiffChange, rule: Rule, remaining: readonly string[], raw: unknown, ids: PhysicalIds,
 ): boolean {
   const current = reported(change, 'after')
+  if (rule.keyed !== undefined && rule.helper?.kind === 'reference') {
+    return agreesKeyed(change, rule.keyed.by, rule.helper.type, remaining, raw, ids)
+  }
   if (rule.helper?.kind === 'reference') {
     const held = nodeAt(raw, remaining)
     // A reference Checkly no longer holds is reported as null or absent.
@@ -1012,6 +1041,88 @@ function agrees (
   // parent would be written without the key, so the disagreement stands.
   const cleared = remaining.length === 0 && held === undefined && current.value === null
   return withheld(current.value) || cleared || isDeepStrictEqual(held, current.value)
+}
+
+/**
+ * Whether a change below a keyed set agrees with the element of `raw` it
+ * names. The backend keys an element by the shortest prefix (six characters
+ * or more) of the base64url SHA-256 of its identity reference in canonical
+ * JSON, `{ "$ref": logicalId }` for a resource the project maps and
+ * `{ "$id": "<physical id>" }` otherwise. The element a key names is found
+ * by recomputing that digest for each held element under every spelling its
+ * id could have had, so a change to one member (`targetImpact`), which does
+ * not carry the reference, is still checked against its own element. A key
+ * that names no held element or more than one disagrees, as does an
+ * element Checkly says is gone but `raw` still holds.
+ */
+function agreesKeyed (
+  change: DiffChange, by: string, type: string, remaining: readonly string[], raw: unknown, ids: PhysicalIds,
+): boolean {
+  const current = reported(change, 'after')
+  if (remaining.length === 0) {
+    // The whole list is reported only as empty; a list with elements is
+    // reported element by element, and the list leaf goes absent.
+    return current.present ? isDeepStrictEqual(raw, current.value) : Array.isArray(raw)
+  }
+  if (!Array.isArray(raw) || remaining.length > 2) {
+    return false
+  }
+  const [key, member] = remaining
+  const matches = raw.filter(element => setIdentities(nodeAt(element, [by]), type, ids)
+    .some(digest => digest.startsWith(key)))
+  if (matches.length > 1) {
+    return false
+  }
+  const [element] = matches as unknown[]
+  if (!current.present) {
+    return element === undefined
+  }
+  if (element === null || typeof element !== 'object') {
+    return false
+  }
+  const reportedMembers = member === undefined ? current.value : { [member]: current.value }
+  if (reportedMembers === null || typeof reportedMembers !== 'object' || Array.isArray(reportedMembers)) {
+    return false
+  }
+  const held = element as Record<string, unknown>
+  const names = member === undefined
+    ? new Set([...Object.keys(held), ...Object.keys(reportedMembers)])
+    : new Set([member])
+  return [...names].every(name => {
+    const value = (reportedMembers as Record<string, unknown>)[name]
+    return name === by ? sameReference(value, held[name], type, ids) : isDeepStrictEqual(held[name], value)
+  })
+}
+
+/**
+ * The digests the backend could have keyed a set element by whose identity
+ * is the resource with physical id `physicalId`: under its `$id`, and under
+ * the `$ref` of every logical id the plan or the project knows it by.
+ */
+function setIdentities (physicalId: unknown, type: string, ids: PhysicalIds): string[] {
+  if (physicalId === null || physicalId === undefined) {
+    return []
+  }
+  const id = (value: unknown) => NUMERIC_ID_TYPES.has(type) ? Number(value) : String(value)
+  const identities: ({ $ref: string } | { $id: string })[] = [{ $id: String(physicalId) }]
+  const prefix = idKey(type, '')
+  for (const [key, other] of ids) {
+    if (key.startsWith(prefix) && id(other) === id(physicalId)) {
+      identities.push({ $ref: key.slice(prefix.length) })
+    }
+  }
+  return identities.map(setIdentityDigest)
+}
+
+/**
+ * The digest the backend keys a set element by, before shortening it to a
+ * key: the base64url SHA-256 of the element's identity in canonical JSON
+ * (RFC 8785). Only the identity references the write-back compares are
+ * passed here, one-member objects of a string, whose `JSON.stringify` is
+ * their canonical JSON.
+ */
+export function setIdentityDigest (identity: { $ref: string } | { $id: string }): string {
+  return createHash('sha256').update(JSON.stringify(identity)).digest('base64url')
 }
 
 /**
@@ -1368,7 +1479,8 @@ function valueFor (
     case 'reference':
       // Nothing is ever removed from the code.
       if (raw === null || raw === undefined) {
-        context.skip(`the ${rule.helper.noun} was removed in Checkly; remove ${property} from the code by hand`, property)
+        context.skip(rule.helper.missing
+          ?? `the ${rule.helper.noun} was removed in Checkly; remove ${property} from the code by hand`, property)
         return undefined
       }
       break
@@ -1440,7 +1552,7 @@ export function hasWritableChanges (diff: readonly DiffEntry[], project: Project
 export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): Promise<WriteBackPlan> {
   const skipped: WriteBackSkip[] = []
   const byFile = new Map<string, FileWork[]>()
-  const ids = physicalIdsFromPlan(diff, [])
+  const ids = referenceIds(diff, project)
 
   for (const entry of diff) {
     if (entry.foldedInto !== undefined || !(entry.changes ?? []).some(c => c.origin === 'remote' || c.origin === 'both')) {
@@ -1676,6 +1788,21 @@ function resolveReferences (
       reference: { context: construct.context, friends: construct.friends, build },
     }
   })
+}
+
+/**
+ * The physical id of each resource of the plan, and of each construct the
+ * project refers to by id (`fromId`), which the plan may not list: the
+ * logical ids a reported `$ref` or a set key can name a resource by.
+ */
+function referenceIds (diff: readonly DiffEntry[], project: Project): PhysicalIds {
+  const fromIds: ResourceSync[] = Object.entries(project.data).flatMap(([type, constructs]) =>
+    Object.entries(constructs as Record<string, Construct>)
+      .filter(([, construct]) => construct.member === false && construct.physicalId !== undefined)
+      .map(([logicalId, construct]) => ({
+        type, logicalId, physicalId: construct.physicalId, member: false, payload: null,
+      })))
+  return physicalIdsFromPlan(diff, fromIds)
 }
 
 /**

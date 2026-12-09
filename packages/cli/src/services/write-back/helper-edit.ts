@@ -585,8 +585,17 @@ export function renderExpression (value: Value, style: SourceStyle, layout: Expr
   }
   if (value instanceof ObjectValue) {
     const sorter = value.options?.sort ?? sortObjectPropertiesByOrderAndName
-    const members = [...value.value].sort(sorter)
-      .map(property => `${renderKey(property.name, style.quote)}: ${nested(property.value)}`)
+    const members = [...value.value].sort(sorter).map(property => {
+      const rendered = nested(property.value)
+      // A variable named like its key is written shorthand (`{ component }`).
+      let inner = property.value
+      while (inner instanceof TrailingCommentValue) {
+        inner = inner.value
+      }
+      return inner instanceof IdentifierValue && rendered === property.name
+        ? rendered
+        : `${renderKey(property.name, style.quote)}: ${rendered}`
+    })
     return layoutList('{', members, '}', style, layout)
   }
   throw new WriteBackSkipped(`a ${value.constructor.name} cannot be written into the code`)

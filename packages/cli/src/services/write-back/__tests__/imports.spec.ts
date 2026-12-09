@@ -237,8 +237,8 @@ describe('specifierFor', () => {
 describe('appendModuleImports', () => {
   const append = (file: string, text: string, needs: Parameters<typeof appendModuleImports>[1]) => {
     const source = parseSource(file, text)
-    const splice = appendModuleImports(source, needs)
-    return splice === undefined ? text : text.slice(0, splice.start) + splice.text + text.slice(splice.end)
+    return [...appendModuleImports(source, needs)].sort((a, b) => b.start - a.start)
+      .reduce((result, splice) => result.slice(0, splice.start) + splice.text + result.slice(splice.end), text)
   }
 
   it('adds one statement per module after the last import, in the file\'s quotes and semicolons', () => {
@@ -298,8 +298,8 @@ describe('appendModuleImports', () => {
     ].join('\n')
     const file = at('src', 'api.check.js')
     const source = parseSource(file, text)
-    const splice = appendModuleImports(source, [{ name: 'backendGroup', specifier: './groups' }], text.indexOf('{})'))
-    expect(splice && text.slice(0, splice.start) + splice.text + text.slice(splice.end)).toBe([
+    const [splice] = appendModuleImports(source, [{ name: 'backendGroup', specifier: './groups' }], text.indexOf('{})'))
+    expect(text.slice(0, splice.start) + splice.text + text.slice(splice.end)).toBe([
       'const { ApiCheck } = require(\'checkly/constructs\')',
       'const util = require(\'./util\')',
       'const { backendGroup } = require(\'./groups\')',
@@ -318,8 +318,52 @@ describe('appendModuleImports', () => {
   })
 
   it('adds nothing without needs or a checkly/constructs declaration', () => {
-    expect(appendModuleImports(parseSource(at('a.ts'), ESM), [])).toBeUndefined()
+    expect(appendModuleImports(parseSource(at('a.ts'), ESM), [])).toEqual([])
     expect(appendModuleImports(parseSource(at('a.ts'), 'import * as c from \'checkly/constructs\'\n'),
-      [{ name: 'x', specifier: './x' }])).toBeUndefined()
+      [{ name: 'x', specifier: './x' }])).toEqual([])
+  })
+
+  it('adds a name to the braces of a module the file already imports from, or requires before the construct', () => {
+    expect(append(at('src', 'api.check.ts'), [
+      'import { ApiCheck } from \'checkly/constructs\'',
+      'import { page } from \'./pages\'',
+      'import type { Api } from \'./groups\'',
+      '',
+    ].join('\n'), [
+      { name: 'api', specifier: './pages' },
+      { name: 'service', alias: 'service2', specifier: './pages' },
+      { name: 'backendGroup', specifier: './groups' },
+    ])).toBe([
+      'import { ApiCheck } from \'checkly/constructs\'',
+      'import { page, api, service as service2 } from \'./pages\'',
+      'import type { Api } from \'./groups\'',
+      'import { backendGroup } from \'./groups\'',
+      '',
+    ].join('\n'))
+    const text = [
+      'const { ApiCheck } = require(\'checkly/constructs\')',
+      'const {',
+      '  page,',
+      '} = require(\'./pages\')',
+      'new ApiCheck(\'api\', {})',
+      'const { late } = require(\'./late\')',
+      '',
+    ].join('\n')
+    const source = parseSource(at('src', 'api.check.js'), text)
+    const splices = appendModuleImports(source, [
+      { name: 'service', alias: 'service2', specifier: './pages' }, { name: 'other', specifier: './late' },
+    ], text.indexOf('{})'))
+    expect(splices.sort((a, b) => b.start - a.start)
+      .reduce((result, splice) => result.slice(0, splice.start) + splice.text + result.slice(splice.end), text)).toBe([
+      'const { ApiCheck } = require(\'checkly/constructs\')',
+      'const {',
+      '  page,',
+      '  service: service2,',
+      '} = require(\'./pages\')',
+      'const { other } = require(\'./late\')',
+      'new ApiCheck(\'api\', {})',
+      'const { late } = require(\'./late\')',
+      '',
+    ].join('\n'))
   })
 })

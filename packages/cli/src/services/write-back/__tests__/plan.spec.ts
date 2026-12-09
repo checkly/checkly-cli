@@ -25,8 +25,8 @@ import { GrpcMonitor } from '../../../constructs/grpc-monitor.js'
 import { Monitor } from '../../../constructs/monitor.js'
 import * as literalEdit from '../literal-edit.js'
 import {
-  applyWriteBack, type ConstructClass, hasWritableChanges, planWriteBack, type Rule, RULES_BY_CLASS, type WriteBackSkip,
-  WRITTEN_BY_CLASS,
+  applyWriteBack, type ConstructClass, hasWritableChanges, planWriteBack, type Rule, RULES_BY_CLASS, setIdentityDigest,
+  type WriteBackSkip, WRITTEN_BY_CLASS,
 } from '../plan.js'
 
 /** The names an edit added to the file's `checkly/constructs` import, as the result lists them. */
@@ -1635,9 +1635,8 @@ new StatusPageV3AutomationRule('rule', {
         entry('status-page-component', 'comp', { configuration: { showHistoricalData: false } }, [
           remote('/configuration/showHistoricalData', true, false),
         ]),
-        entry('status-page-automation-rule', 'rule', { coolDownWindowMinutes: 10, tags: ['t', 'u'], components: [] }, [
+        entry('status-page-automation-rule', 'rule', { coolDownWindowMinutes: 10, tags: ['t', 'u'] }, [
           remote('/coolDownWindowMinutes', 5, 10), { path: '/tags/x', origin: 'remote', after: 'u' },
-          { path: '/components/x', origin: 'remote', before: { componentId: 'c' } },
         ]),
       ],
       project,
@@ -1652,7 +1651,6 @@ new StatusPageV3AutomationRule('rule', {
       'dashboard dash /customCSS: a stylesheet, not a property; edit the file or the content by hand',
       'status-page v2 /cards/0/name: cards hold status page services; edit them by hand',
       'status-page v3 /version: fixed by the construct; it cannot be changed in the code',
-      'status-page-automation-rule rule components.x: references another resource',
       'maintenance-window mw5 repeatInterval: written together with repeatEndsAt',
       'maintenance-window mw5 repeatEndsAt: Checkly has no value for repeatEndsAt; edit the property by hand',
       'maintenance-window mw2 repeatInterval: written together with repeatUnit',
@@ -2674,6 +2672,175 @@ new StatusPageV3AutomationRule('rule', { statusPage: StatusPageV3.fromId('p'), n
       'status-page-component orphan statusPage: the status page was removed in Checkly; remove statusPage from the code by hand',
       'status-page-component moved statusPage: Checkly reported two different current values',
       'status-page-automation-rule rule statusPage: the status page was removed in Checkly; remove statusPage from the code by hand',
+    ])
+  })
+})
+
+describe('an automation rule\'s components', () => {
+  /**
+   * The key the backend gives a set element: the shortest prefix, six
+   * characters here, of the digest of its identity reference.
+   */
+  const setKey = (identity: { $ref: string } | { $id: string }) => setIdentityDigest(identity).slice(0, 6)
+  const PAGES = `import { StatusPageV3, StatusPageV3Component } from 'checkly/constructs'
+
+export const page = new StatusPageV3('page', { name: 'Page', url: 'page' })
+export const api = new StatusPageV3Component('api', { statusPage: page, name: 'API' })
+export const web = new StatusPageV3Component('web', { statusPage: page, name: 'Web' })
+const hidden = new StatusPageV3Component('hidden', { statusPage: page, name: 'Hidden' })
+`
+  const RULE = (components: string, imported = 'page, api') => `import { StatusPageV3AutomationRule, StatusPageV3Component } from 'checkly/constructs'
+import { ${imported} } from './pages'
+
+new StatusPageV3AutomationRule('rule', {
+  statusPage: page,
+  name: 'Rule',
+  firstUpdate: 'a',
+  lastUpdate: 'b',
+  components: ${components},
+})
+`
+  const known = (type: string, logicalId: string, physicalId: string): DiffEntry =>
+    ({ ...entry(type, logicalId, {}, []), physicalId })
+  const KNOWN = [
+    known('status-page', 'page', 'p1'), known('status-page-component', 'api', 'c-api'),
+    known('status-page-component', 'web', 'c-web'), known('status-page-component', 'hidden', 'c-hidden'),
+  ]
+  const ruleEntry = (components: unknown[], changes: DiffChange[]): DiffEntry =>
+    entry('status-page-automation-rule', 'rule', { statusPageId: 'p1', components }, changes)
+  const API = setKey({ $ref: 'api' })
+  const WEB = setKey({ $ref: 'web' })
+
+  async function declareRule (components: string, imported?: string) {
+    await declare('pages.ts', PAGES, () => {
+      const page = new StatusPageV3('page', { name: 'Page', url: 'page' })
+      new StatusPageV3Component('api', { statusPage: page, name: 'API' })
+      new StatusPageV3Component('web', { statusPage: page, name: 'Web' })
+      new StatusPageV3Component('hidden', { statusPage: page, name: 'Hidden' })
+    })
+    await declare('rule.ts', RULE(components, imported), () => {
+      new StatusPageV3AutomationRule('rule', {
+        statusPage: StatusPageV3.fromId('p1'), name: 'Rule', firstUpdate: 'a', lastUpdate: 'b',
+      })
+    })
+  }
+  const plan = (rule: DiffEntry) => planWriteBack({ diff: [...KNOWN, rule], project, cwd: dir })
+
+  it('writes an impact changed in Checkly over a shorthand member, under the name the file imports it by', async () => {
+    await declareRule('[{ component, targetImpact: \'MAJOR_OUTAGE\' }]', 'page, api as component')
+    // The key the backend gives `{ "$ref": "api" }`, as a literal: computed
+    // once with node by the algorithm of `setIdentityDigest` and
+    // `setIdentityKeys` in the monorepo's
+    // apps/backend/api/src/modules/project-diff/hashing.ts, so a change to
+    // either side's derivation fails here.
+    const result = await plan(ruleEntry([{ componentId: 'c-api', targetImpact: 'PARTIAL_OUTAGE' }], [
+      remote('/components/lbr90K/targetImpact', 'MAJOR_OUTAGE', 'PARTIAL_OUTAGE'),
+    ]))
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(result.applied.map(line => [line.property, line.previous, line.rendered])).toEqual([[
+      'components', '[{ component, targetImpact: \'MAJOR_OUTAGE\' }]',
+      '[{ component, targetImpact: \'PARTIAL_OUTAGE\' }]',
+    ]])
+  })
+
+  it('writes a component added in Checkly, importing it, and a resource the project does not declare by id', async () => {
+    await declareRule('[{ component: api, targetImpact: \'MAJOR_OUTAGE\' }, { component: StatusPageV3Component.fromId(\'c-old\'), targetImpact: \'MAJOR_OUTAGE\' }]')
+    const other = setKey({ $id: 'c-other' })
+    const result = await plan(ruleEntry([
+      { componentId: 'c-api', targetImpact: 'MAJOR_OUTAGE' },
+      { componentId: 'c-web', targetImpact: 'DEGRADED_PERFORMANCE' },
+      { componentId: 'c-other', targetImpact: 'MAJOR_OUTAGE' },
+    ], [
+      { path: `/components/${WEB}/componentId`, origin: 'remote', after: { $ref: 'web' } },
+      { path: `/components/${WEB}/targetImpact`, origin: 'remote', after: 'DEGRADED_PERFORMANCE' },
+      { path: `/components/${other}/componentId`, origin: 'remote', after: { $id: 'c-other' } },
+      { path: `/components/${other}/targetImpact`, origin: 'remote', after: 'MAJOR_OUTAGE' },
+      { path: `/components/${setKey({ $id: 'c-old' })}/componentId`, origin: 'remote', before: { $id: 'c-old' } },
+      { path: `/components/${setKey({ $id: 'c-old' })}/targetImpact`, origin: 'remote', before: 'MAJOR_OUTAGE' },
+    ]))
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(result.applied.map(line => line.rendered)).toEqual([
+      '[{ component: api, targetImpact: \'MAJOR_OUTAGE\' }, { component: web, targetImpact: \'DEGRADED_PERFORMANCE\' }, '
+      + '{ component: StatusPageV3Component.fromId(\'c-other\'), targetImpact: \'MAJOR_OUTAGE\' }]',
+    ])
+    // The file imports from `./pages` already; the new name joins that import.
+    expect(result.files[0].text).toContain('import { page, api, web } from \'./pages\'\n')
+  })
+
+  it('keys a component the project refers to by id under the logical id its fromId gives it', async () => {
+    await declare('pages.ts', PAGES, () => {})
+    await declare('rule.ts', RULE('[{ component: StatusPageV3Component.fromId(\'c-old\'), targetImpact: \'MAJOR_OUTAGE\' }]'), () => {
+      StatusPageV3Component.fromId('c-old')
+      new StatusPageV3AutomationRule('rule', {
+        statusPage: StatusPageV3.fromId('p1'), name: 'Rule', firstUpdate: 'a', lastUpdate: 'b',
+      })
+    })
+    // No plan entry names `c-old`; only the project's `fromId` construct does.
+    const result = await plan(ruleEntry([{ componentId: 'c-old', targetImpact: 'PARTIAL_OUTAGE' }], [
+      remote(`/components/${setKey({ $ref: 'status-page-component-c-old' })}/targetImpact`, 'MAJOR_OUTAGE', 'PARTIAL_OUTAGE'),
+    ]))
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(result.applied.map(line => line.rendered))
+      .toEqual(['[{ component: StatusPageV3Component.fromId(\'c-old\'), targetImpact: \'PARTIAL_OUTAGE\' }]'])
+  })
+
+  it('digests a set identity the way the backend does', () => {
+    // Computed once with node by `setIdentityDigest` in the monorepo's
+    // apps/backend/api/src/modules/project-diff/hashing.ts.
+    expect(setIdentityDigest({ $ref: 'api' })).toBe('lbr90KDEZ6d3TqR5a52AMmiF0UJ1sk6Fi5SfKiYrYfQ')
+    expect(setIdentityDigest({ $id: 'c-other' })).toBe('lOQ-Mdu3wtRst0ZKL-yffCyAPimcCzWmy_oOBLvhDlM')
+  })
+
+  it('writes a component removed in Checkly', async () => {
+    await declareRule('[{ component: api, targetImpact: \'MAJOR_OUTAGE\' }]')
+    const result = await plan(ruleEntry([], [
+      { path: '/components', origin: 'remote', after: [] },
+      { path: `/components/${API}/componentId`, origin: 'remote', before: { $ref: 'api' } },
+      { path: `/components/${API}/targetImpact`, origin: 'remote', before: 'MAJOR_OUTAGE' },
+    ]))
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(result.applied.map(line => [line.previous, line.rendered]))
+      .toEqual([['[{ component: api, targetImpact: \'MAJOR_OUTAGE\' }]', '[]']])
+  })
+
+  it('refuses a component the project declares without exporting it', async () => {
+    await declareRule('[]')
+    const result = await plan(ruleEntry([{ componentId: 'c-hidden', targetImpact: 'MAJOR_OUTAGE' }], [
+      { path: `/components/${setKey({ $ref: 'hidden' })}/componentId`, origin: 'remote', after: { $ref: 'hidden' } },
+      { path: `/components/${setKey({ $ref: 'hidden' })}/targetImpact`, origin: 'remote', after: 'MAJOR_OUTAGE' },
+    ]))
+    expect(result.files).toEqual([])
+    expect(result.skipped.map(describeSkip)).toEqual([
+      'status-page-automation-rule rule components: the StatusPageV3Component \'hidden\' in pages.ts is not exported; '
+      + 'export it (`export const hidden = new StatusPageV3Component(...)`) and deploy again to write this change',
+    ])
+  })
+
+  it('refuses a list the code changed too, a change that disagrees, and a list it cannot replace', async () => {
+    await declareRule('[{ component: api, targetImpact: \'MAJOR_OUTAGE\' }]')
+    const local = await plan(ruleEntry([{ componentId: 'c-api', targetImpact: 'PARTIAL_OUTAGE' }], [
+      remote(`/components/${API}/targetImpact`, 'MAJOR_OUTAGE', 'PARTIAL_OUTAGE'),
+      { path: `/components/${WEB}/componentId`, origin: 'code', after: { $ref: 'web' } },
+    ]))
+    expect(local.skipped.map(describeSkip)).toEqual([
+      'status-page-automation-rule rule components: your code also changed it since the last deploy; merge by hand',
+    ])
+    // `before` holds another impact than the change reports, and a key that names no held component.
+    for (const changes of [
+      [remote(`/components/${API}/targetImpact`, 'MAJOR_OUTAGE', 'DEGRADED_PERFORMANCE')],
+      [{ path: `/components/${WEB}/targetImpact`, origin: 'remote', after: 'MAJOR_OUTAGE' } as DiffChange],
+    ]) {
+      const disagreeing = await plan(ruleEntry([{ componentId: 'c-api', targetImpact: 'PARTIAL_OUTAGE' }], changes))
+      expect(disagreeing.skipped.map(describeSkip)).toEqual([
+        'status-page-automation-rule rule components: Checkly reported two different current values',
+      ])
+    }
+    await declare('rule.ts', RULE('[api, web].map(component => ({ component, targetImpact: \'MAJOR_OUTAGE\' }))'), () => {})
+    const computed = await plan(ruleEntry([{ componentId: 'c-api', targetImpact: 'PARTIAL_OUTAGE' }], [
+      remote(`/components/${API}/targetImpact`, 'MAJOR_OUTAGE', 'PARTIAL_OUTAGE'),
+    ]))
+    expect(computed.skipped.map(describeSkip)).toEqual([
+      'status-page-automation-rule rule components: components is spelled with an expression this tool cannot replace',
     ])
   })
 })

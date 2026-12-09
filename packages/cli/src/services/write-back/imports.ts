@@ -80,6 +80,11 @@ export function appendImports (source: ParsedSource, names: readonly string[]): 
   if (declaration === undefined || names.length === 0) {
     return undefined
   }
+  return appendToDeclaration(source, declaration, names)
+}
+
+/** The splice adding `names` (spelled for the declaration) inside a declaration's braces. */
+function appendToDeclaration (source: ParsedSource, declaration: Declaration, names: readonly string[]): Splice {
   const { text } = source
   const { last, open, close } = declaration
   if (!text.slice(open, close).includes('\n')) {
@@ -105,11 +110,21 @@ interface Declaration {
  * destructuring `require` of the same module.
  */
 function constructsDeclaration (source: ParsedSource): Declaration | undefined {
+  return namedDeclaration(source, CONSTRUCTS_MODULE)
+}
+
+/**
+ * The top-level declaration that names what `module` (as the file spells
+ * it) exports: a value import with named specifiers, or a destructuring
+ * `require` of it that ends at or before `before`, since a require runs
+ * where it stands.
+ */
+function namedDeclaration (source: ParsedSource, module: string, before = Infinity): Declaration | undefined {
   const { program } = source
   const brace = (start: number, end: number, value: '{' | '}'): number | undefined =>
     gapTokens(source, start, end).find(token => token.kind === 'token' && token.value === value)?.range[0]
   for (const statement of program.body) {
-    if (statement.type === 'ImportDeclaration' && statement.source.value === CONSTRUCTS_MODULE
+    if (statement.type === 'ImportDeclaration' && statement.source.value === module
       && statement.importKind !== 'type') {
       const named = statement.specifiers.filter(specifier => specifier.type === 'ImportSpecifier')
       if (named.length === 0) {
@@ -122,10 +137,9 @@ function constructsDeclaration (source: ParsedSource): Declaration | undefined {
         return { statement, last, open, close }
       }
     }
-    if (statement.type === 'VariableDeclaration') {
+    if (statement.type === 'VariableDeclaration' && statement.range[1] <= before) {
       for (const declarator of statement.declarations) {
-        if (declarator.id.type !== 'ObjectPattern' || !isChecklyRequire(declarator.init)
-          || stringOf((declarator.init as TSESTree.CallExpression).arguments[0]) !== CONSTRUCTS_MODULE) {
+        if (declarator.id.type !== 'ObjectPattern' || requiredModule(declarator.init) !== module) {
           continue
         }
         const properties = declarator.id.properties.filter(property => property.type === 'Property')
@@ -477,8 +491,11 @@ export function specifierFor (source: ParsedSource, target: string, loader: File
 }
 
 /**
- * The edit that adds one import statement per module of `needs` (each one
- * `moduleBinding` reported missing), on new lines after the file's last
+ * The edits that import `needs` (each one `moduleBinding` reported
+ * missing). A module the file already names things from by a value import,
+ * or by a destructuring `require` that runs before `before`, gets the new
+ * names in that declaration's braces. Every other module gets one
+ * statement of its own, on new lines after the file's last
  * top-level `import`, or for a CommonJS file its last top-level `require`
  * declaration that ends before `before` (the offset of the construct that
  * reads the names; a `require` binds them only once it has run), else its
@@ -491,10 +508,10 @@ export function appendModuleImports (
   source: ParsedSource,
   needs: readonly { name: string, alias?: string, specifier: string }[],
   before = Infinity,
-): Splice | undefined {
+): Splice[] {
   const declaration = constructsDeclaration(source)
   if (declaration === undefined || needs.length === 0) {
-    return undefined
+    return []
   }
   const { text, program } = source
   const { statement } = declaration
@@ -514,6 +531,20 @@ export function appendModuleImports (
   for (const need of needs) {
     modules.set(need.specifier, [...modules.get(need.specifier) ?? [], specifierText(need)])
   }
+  // A module the file already names things from gets the new names in the
+  // same braces.
+  const splices: Splice[] = []
+  for (const [specifier, names] of modules) {
+    const existing = namedDeclaration(source, specifier, before)
+    if (existing !== undefined) {
+      const spelled = existing.statement.type === 'VariableDeclaration' ? names.map(name => name.replace(' as ', ': ')) : names
+      splices.push(appendToDeclaration(source, existing, spelled))
+      modules.delete(specifier)
+    }
+  }
+  if (modules.size === 0) {
+    return splices
+  }
   const lines = [...modules].map(([specifier, names]) => commonjs
     ? `${statement.kind} { ${names.map(name => name.replace(' as ', ': ')).join(', ')} } = require(${quoteString(specifier, quote)})${semicolon}`
     : `import { ${names.join(', ')} } from ${quoteString(specifier, quote)}${semicolon}`)
@@ -522,7 +553,7 @@ export function appendModuleImports (
   const lineEnd = breakAt === -1 ? text.length : text[breakAt - 1] === '\r' ? breakAt - 1 : breakAt
   const straddles = source.comments.some(([start, stop]) => start < lineEnd && stop > lineEnd)
   const at = straddles ? end : lineEnd
-  return { start: at, end: at, text: lines.map(line => `${lineEnding}${line}`).join('') }
+  return [...splices, { start: at, end: at, text: lines.map(line => `${lineEnding}${line}`).join('') }]
 }
 
 /** Whether `loader` loads the file with jiti: itself, or as the loader a mixed one picks for it. */
