@@ -288,6 +288,27 @@ new ApiCheck('api', {
   },`)
   })
 
+  it('takes the form to copy from a non-empty object', () => {
+    const source = (request: string) => `import { ApiCheck } from 'checkly'
+new ApiCheck('api', {
+  request: {
+${request}  },
+})
+`
+    const value = { url: 'v', basicAuth: { username: 'a', password: 'b' } }
+    // An empty object has no form; the expanded one after it decides.
+    const empty = edit('a.ts', source(`    extra: {},
+    basicAuth: {
+      username: 'u',
+      password: 'p',
+    },
+`), [{ path: ['request'], value }])
+    expect(empty.text).toContain(`    basicAuth: {
+      username: 'a',
+      password: 'b',
+    },`)
+  })
+
   it('counts a tab in the indentation as four columns when an object must fit its line', () => {
     expect(fitsLine('\t'.repeat(10), 'x'.repeat(39))).toBe(true)
     expect(fitsLine('\t'.repeat(10), 'x'.repeat(40))).toBe(false)

@@ -445,15 +445,17 @@ function firstList (node: Node): TSESTree.ArrayExpression | TSESTree.ObjectExpre
  * renderer may keep on one line.
  */
 function isPlainObjectNode (node: Node): node is TSESTree.ObjectExpression {
+  const scalar = (value: Node): boolean => (value.type === 'Literal' && value.value === null)
+    || (isPlainLiteral(value) && value.type !== 'ArrayExpression' && value.type !== 'ObjectExpression')
   const plainMember = (value: Node): boolean => {
     if (value.type === 'CallExpression') {
       const { callee } = value
       return callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier'
-        && callee.property.name === 'fromId' && value.arguments.every(plainMember)
+        && callee.property.name === 'fromId' && value.arguments.every(scalar)
     }
-    return value.type === 'Identifier'
-      || (isPlainLiteral(value) && value.type !== 'ArrayExpression' && value.type !== 'ObjectExpression')
+    return value.type === 'Identifier' || scalar(value)
   }
-  return node.type === 'ObjectExpression'
+  // An empty object has no form to copy.
+  return node.type === 'ObjectExpression' && node.properties.length > 0
     && node.properties.every(property => property.type === 'Property' && plainMember(property.value))
 }

@@ -2673,6 +2673,38 @@ new MaintenanceWindow('without', {
     ],`)
     })
 
+    it('copies an inline object with a null member, even past the line it fits', async () => {
+      await declareLinked(`    statusPages: [page, StatusPageV3.fromId('p-other')],
+    services: [service],
+    componentConfigs: [
+      {
+        statusPage: page,
+        components: [
+          { component: api, status: null },
+        ],
+      },
+    ],
+`, ({ page, api, service }) => ({
+        statusPages: [page, StatusPageV3.fromId('p-other')],
+        services: [service],
+        componentConfigs: [{ statusPage: page, components: [{ component: api }] }],
+      }))
+      const long = `c-${'x'.repeat(40)}`
+      const LONG = key({ $id: long })
+      const result = await plan(window('with', [
+        { path: `/statusPageVisibility/componentConfigs/${PAGE}/components/${LONG}/componentId`, origin: 'remote', after: { $id: long } },
+        { path: `/statusPageVisibility/componentConfigs/${PAGE}/components/${LONG}/status`, origin: 'remote', after: 'MAJOR_OUTAGE' },
+      ], {
+        componentConfigs: [{
+          statusPageId: 'p1',
+          affectAllComponents: false,
+          components: [{ componentId: 'c-api', status: 'UNDER_MAINTENANCE' }, { componentId: long, status: 'MAJOR_OUTAGE' }],
+        }],
+      }))
+      expect(result.skipped.map(describeSkip)).toEqual([])
+      expect(result.files[0].text).toContain(`          { component: StatusPageV3Component.fromId('${long}'), status: 'MAJOR_OUTAGE' },`)
+    })
+
     it('empties the services the code spells out when Checkly affects every service', async () => {
       await declareLinked(`    statusPages: [page, StatusPageV3.fromId('p-other')],
     services: [service],
