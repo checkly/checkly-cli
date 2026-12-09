@@ -150,8 +150,12 @@ export interface WriteBackPlan {
   /** One entry per construct `applied` has lines for, in the order they were edited. */
   constructs: WriteBackConstruct[]
   skipped: WriteBackSkip[]
-  /** The helper classes added to each edited file's `checkly/constructs` import. */
-  imports: { file: string, names: string[] }[]
+  /**
+   * The names added to each edited file's imports, with the module each
+   * comes from: `checkly/constructs` for a helper class, or the relative
+   * specifier of the user's file that exports a referenced construct.
+   */
+  imports: { file: string, names: { name: string, from: string }[] }[]
 }
 
 /** The whole lines of `text` that the range `[start, end)` touches. */
@@ -1417,7 +1421,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
     const original = text
     const lines: WriteBackLine[] = []
     const edited: WriteBackConstruct[] = []
-    const added = new Set<string>()
+    const added: { name: string, from: string }[] = []
     // Constructs of one file are edited one after another, each against a
     // fresh parse of the text the previous one produced, so no range is stale.
     for (const { names, context, edits } of work) {
@@ -1476,7 +1480,11 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
           after: linesSpanning(result.text, reparsed.range),
         })
         text = result.text
-        result.imports.forEach(name => added.add(name))
+        for (const name of result.imports) {
+          if (!added.some(other => other.name === name.name && other.from === name.from)) {
+            added.push(name)
+          }
+        }
         for (const edit of result.applied) {
           lines.push({
             file,
@@ -1500,7 +1508,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
         text = original
         lines.length = 0
         edited.length = 0
-        added.clear()
+        added.length = 0
         break
       }
     }
@@ -1508,8 +1516,8 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
       files.push({ path: filePath, text, original })
       applied.push(...lines)
       constructs.push(...edited)
-      if (added.size > 0) {
-        imports.push({ file, names: [...added] })
+      if (added.length > 0) {
+        imports.push({ file, names: added })
       }
     }
   }

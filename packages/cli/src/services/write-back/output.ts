@@ -78,12 +78,19 @@ export function formatWriteBackUpdated ({ writeBack, project }: WriteBackOutputI
     for (const line of lines.filter(line => line.replacesLocalEdit)) {
       output.push(`  ${styled({ kind: 'note', text: `${line.property}: replaced a local edit` })}`)
     }
-    // The import belongs to the file, so it is said once, under the last
-    // construct of that file.
+    // An import belongs to the file, so it is said once, under the last
+    // construct of that file: one line per module, in the order the names
+    // were added.
     const lastOfFile = !constructs.slice(index + 1).some(other => other.file === construct.file)
     const imported = imports.find(entry => entry.file === construct.file)
     if (lastOfFile && imported !== undefined) {
-      output.push(`  ${styled({ kind: 'note', text: `imported ${imported.names.join(', ')} from 'checkly/constructs'` })}`)
+      const modules = new Map<string, string[]>()
+      for (const { name, from } of imported.names) {
+        modules.set(from, [...modules.get(from) ?? [], name])
+      }
+      for (const [from, names] of modules) {
+        output.push(`  ${styled({ kind: 'note', text: `imported ${names.join(', ')} from '${from}'` })}`)
+      }
     }
     output.push('')
   })

@@ -29,6 +29,9 @@ import {
   WRITTEN_BY_CLASS,
 } from '../plan.js'
 
+/** The names an edit added to the file's `checkly/constructs` import, as the result lists them. */
+const fromConstructs = (...names: string[]) => names.map(name => ({ name, from: 'checkly/constructs' }))
+
 /** A skip as one line: the resource, the property if any, and the reason. */
 const describeSkip = ({ type, logicalId, property, reason }: WriteBackSkip): string =>
   `${type} ${logicalId}${property === undefined ? '' : ` ${property}`}: ${reason}`
@@ -399,7 +402,7 @@ describe('planWriteBack', () => {
       ['description', `'${'x'.repeat(300)}'`],
       ['retryStrategy', 'RetryStrategyBuilder.fixedStrategy({})'],
     ])
-    expect(plan.imports).toEqual([{ file: 'api.check.ts', names: ['RetryStrategyBuilder'] }])
+    expect(plan.imports).toEqual([{ file: 'api.check.ts', names: fromConstructs('RetryStrategyBuilder') }])
     expect(plan.skipped.map(describeSkip)).toEqual([
       'check api group: references another resource',
       'check api /script: not a property this tool can update',
@@ -773,7 +776,7 @@ new UrlMonitor('url', {
     ])
     expect(plan.imports).toEqual([{
       file: 'helpers.check.ts',
-      names: ['Frequency', 'RetryStrategyBuilder', 'AlertEscalationBuilder', 'AssertionBuilder', 'UrlAssertionBuilder'],
+      names: fromConstructs('Frequency', 'RetryStrategyBuilder', 'AlertEscalationBuilder', 'AssertionBuilder', 'UrlAssertionBuilder'),
     }])
     expect(plan.files[0].text).toContain(
       'import { ApiCheck, UrlMonitor, Frequency, RetryStrategyBuilder, AlertEscalationBuilder, AssertionBuilder, UrlAssertionBuilder } from \'checkly/constructs\'',

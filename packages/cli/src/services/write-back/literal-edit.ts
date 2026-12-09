@@ -69,8 +69,13 @@ export interface EditResult {
   text: string
   applied: AppliedEdit[]
   skipped: SkippedEdit[]
-  /** Helper classes added to the file's `checkly/constructs` import. */
-  imports: string[]
+  /**
+   * The names added to the file's imports, each with the module: a helper
+   * class from `checkly/constructs`, or a construct from the relative
+   * specifier of the user's file that exports it (`name` as the braces
+   * list it, `group as group2` when renamed).
+   */
+  imports: { name: string, from: string }[]
 }
 
 export interface SourceStyle {
@@ -168,6 +173,8 @@ export interface ResolveOptions {
   replaceable?: (node: Node) => boolean
   /** What a refused node should have been, for the reason. */
   expected?: string
+  /** The whole reason for a refused node at the dotted path `at`, instead of naming what it should have been. */
+  refusal?: (at: string) => string
   /**
    * Whether a `null` in the code may be replaced. A literal edit never
    * writes null (`renderValue`), so by default a null is left for the user;
@@ -182,7 +189,7 @@ export interface ResolveOptions {
  * must not touch.
  */
 export function resolvePath (options: ObjectNode, path: readonly string[], resolve: ResolveOptions = {}): Resolution {
-  const { replaceable = isPlainLiteral, expected = 'a plain literal', replaceNull = false } = resolve
+  const { replaceable = isPlainLiteral, expected = 'a plain literal', refusal, replaceNull = false } = resolve
   if (path.length === 0) {
     return { kind: 'unsupported', reason: 'no property named' }
   }
@@ -236,7 +243,8 @@ export function resolvePath (options: ObjectNode, path: readonly string[], resol
     return { kind: 'unsupported', reason: `${path.join('.')} is null in the code; set a value by hand` }
   }
   if (!replaceable(node)) {
-    return { kind: 'unsupported', reason: `${path.join('.')} is ${describe(node)}, not ${expected}` }
+    const at = path.join('.')
+    return { kind: 'unsupported', reason: refusal?.(at) ?? `${at} is ${describe(node)}, not ${expected}` }
   }
   return { kind: 'found', node, parent }
 }

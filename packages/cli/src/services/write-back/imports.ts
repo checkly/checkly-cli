@@ -1,8 +1,15 @@
+import path from 'node:path'
+
 import type { TSESTree } from '@typescript-eslint/types'
 
-import { indentationAt, lineEndingOf } from './literal-edit.js'
+import { Session } from '../../constructs/session.js'
+import { type FileLoader, JitiFileLoader, MixedFileLoader } from '../../loader/index.js'
+import { indentationAt, lineEndingOf, quoteString } from './literal-edit.js'
 import {
   appendAfterLast,
+  JAVASCRIPT_EXTENSIONS,
+  SOURCE_EXTENSIONS,
+  TYPESCRIPT_EXTENSIONS,
   checklyBindings,
   CONSTRUCTS_MODULE,
   isChecklyRequire,
@@ -15,16 +22,22 @@ import {
 } from './source-file.js'
 
 /**
- * Makes the classes a helper expression references (`Frequency`,
- * `RetryStrategyBuilder`, an assertion builder — all exports of
- * `checkly/constructs`) available in a construct file: under the local name
- * an existing import or `require` of a checkly package already binds them
- * to, or by adding them to the file's top-level
- * `import { … } from 'checkly/constructs'` (or
- * `const { … } = require('checkly/constructs')`). A name the file already
- * uses for something else is refused, and so is every name when the file
- * has no such declaration to extend: no statement is ever added, which
- * would mean guessing the file's module style.
+ * Makes the names an expression references available in a construct file.
+ *
+ * A class of `checkly/constructs` (`Frequency`, `RetryStrategyBuilder`, an
+ * assertion builder, a `fromId` receiver) is used under the local name an
+ * existing import or `require` of a checkly package already binds it to, or
+ * added to the file's top-level `import { … } from 'checkly/constructs'` (or
+ * `const { … } = require('checkly/constructs')`).
+ *
+ * A construct exported by another of the user's files (`moduleBinding`) is
+ * used under the name an import of that file already binds it to, or
+ * imported by a new statement after the file's last import (or `require`),
+ * in the module style of its `checkly/constructs` declaration.
+ *
+ * A name the file already uses for something else is refused, and so is
+ * every name when the file has no `checkly/constructs` declaration: its
+ * module style would have to be guessed.
  */
 
 export interface ImportResolution {
@@ -76,6 +89,8 @@ export function appendImports (source: ParsedSource, names: readonly string[]): 
 }
 
 interface Declaration {
+  /** The top-level statement: an `import`, or the `const`/`let`/`var` holding the `require`. */
+  statement: TSESTree.ImportDeclaration | TSESTree.VariableDeclaration
   /** The last named specifier, or pattern property. */
   last: Node
   /** The offset of the opening brace. */
@@ -104,7 +119,7 @@ function constructsDeclaration (source: ParsedSource): Declaration | undefined {
       const open = brace(statement.range[0], named[0].range[0], '{')
       const close = brace(last.range[1], statement.source.range[0], '}')
       if (open !== undefined && close !== undefined) {
-        return { last, open, close }
+        return { statement, last, open, close }
       }
     }
     if (statement.type === 'VariableDeclaration') {
@@ -121,11 +136,400 @@ function constructsDeclaration (source: ParsedSource): Declaration | undefined {
           // the pattern's range; the closing brace comes before it.
           const close = brace(last.range[1], pattern.typeAnnotation?.range[0] ?? pattern.range[1], '}')
           if (close !== undefined) {
-            return { last, open: pattern.range[0], close }
+            return { statement, last, open: pattern.range[0], close }
           }
         }
       }
     }
   }
   return undefined
+}
+
+/** The TypeScript file a `.js`-style specifier names when the file on disk is TypeScript. */
+const TYPESCRIPT_FOR: Readonly<Record<string, readonly string[]>> = {
+  '.js': ['.ts', '.tsx'],
+  '.jsx': ['.tsx'],
+  '.mjs': ['.mts'],
+  '.cjs': ['.cts'],
+}
+
+/** The extension a `.js`-style specifier gives a file of each extension. */
+const JAVASCRIPT_FOR: Readonly<Record<string, string>> = {
+  '.ts': '.js',
+  '.tsx': '.js',
+  '.mts': '.mjs',
+  '.cts': '.cjs',
+}
+
+export const isRelative = (specifier: string): boolean =>
+  specifier === '.' || specifier === '..' || specifier.startsWith('./') || specifier.startsWith('../')
+
+/**
+ * The files the relative `specifier`, written in `fromFile`, may name, most
+ * likely first: as it is, for a `.js`-style specifier the TypeScript file
+ * it stands for (`./group.js` for `group.ts`), with an extension added, or
+ * as a directory's `index` file. Empty for a package specifier.
+ */
+export function moduleCandidates (fromFile: string, specifier: string): string[] {
+  if (!isRelative(specifier)) {
+    return []
+  }
+  const base = path.resolve(path.dirname(fromFile), specifier)
+  const extension = path.extname(base)
+  return [
+    base,
+    ...(TYPESCRIPT_FOR[extension] ?? []).map(ext => base.slice(0, -extension.length) + ext),
+    ...SOURCE_EXTENSIONS.map(ext => base + ext),
+    ...SOURCE_EXTENSIONS.map(ext => path.join(base, `index${ext}`)),
+  ]
+}
+
+/**
+ * Whether the relative `specifier`, written in `fromFile`, names the file
+ * `target` (one of its `moduleCandidates`). Decided on the paths alone; the
+ * disk is not read, so a specifier that could name several files is taken
+ * to name any of them.
+ */
+export function resolvesTo (fromFile: string, specifier: string, target: string): boolean {
+  const wanted = path.resolve(target)
+  return moduleCandidates(fromFile, specifier).some(candidate => candidate === wanted)
+}
+
+/** A top-level `import` or `require` of a module, with the names it binds. */
+export interface ModuleDeclaration {
+  specifier: string
+  /**
+   * Each binding: the name the module exports (none for a default or
+   * namespace binding), the local name, and whether it binds a type only,
+   * which takes the name but cannot stand for a value.
+   */
+  bindings: { imported?: string, local: string, typeOnly?: boolean }[]
+  /** Whether it is a `require`, which binds its names only once it has run, rather than a hoisted `import`. */
+  required: boolean
+  /** Where the statement ends. */
+  end: number
+}
+
+/** The string a `require('<specifier>')` call names, or undefined for anything else. */
+function requiredModule (node: Node | null | undefined): string | undefined {
+  if (node?.type !== 'CallExpression' || node.callee.type !== 'Identifier' || node.callee.name !== 'require'
+    || node.arguments.length !== 1) {
+    return undefined
+  }
+  return stringOf(node.arguments[0])
+}
+
+/**
+ * Every top-level declaration that binds names from a module: an `import`
+ * (type-only ones included, as they take the name too) or a variable
+ * initialised with `require(…)`, destructured or not.
+ */
+export function moduleDeclarations (program: TSESTree.Program): ModuleDeclaration[] {
+  const declarations: ModuleDeclaration[] = []
+  for (const statement of program.body) {
+    if (statement.type === 'ImportDeclaration' && typeof statement.source.value === 'string') {
+      declarations.push({
+        specifier: statement.source.value,
+        bindings: statement.specifiers.map(specifier => specifier.type === 'ImportSpecifier'
+          ? {
+              imported: specifier.imported.type === 'Identifier' ? specifier.imported.name : stringOf(specifier.imported),
+              local: specifier.local.name,
+              typeOnly: statement.importKind === 'type' || specifier.importKind === 'type',
+            }
+          : { local: specifier.local.name, typeOnly: statement.importKind === 'type' }),
+        required: false,
+        end: statement.range[1],
+      })
+    } else if (statement.type === 'VariableDeclaration') {
+      for (const declarator of statement.declarations) {
+        const specifier = requiredModule(declarator.init)
+        if (specifier === undefined) {
+          continue
+        }
+        const bindings: ModuleDeclaration['bindings'] = []
+        if (declarator.id.type === 'Identifier') {
+          bindings.push({ local: declarator.id.name })
+        } else if (declarator.id.type === 'ObjectPattern') {
+          for (const property of declarator.id.properties) {
+            if (property.type === 'Property' && !property.computed && property.value.type === 'Identifier') {
+              const imported = property.key.type === 'Identifier' ? property.key.name : stringOf(property.key)
+              bindings.push({ imported, local: property.value.name })
+            } else if (property.type === 'RestElement' && property.argument.type === 'Identifier') {
+              bindings.push({ local: property.argument.name })
+            }
+          }
+        }
+        declarations.push({ specifier, bindings, required: true, end: statement.range[1] })
+      }
+    }
+  }
+  return declarations
+}
+
+const FUNCTION_TYPES: ReadonlySet<string> = new Set([
+  'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'MethodDefinition',
+  'TSDeclareFunction', 'TSMethodSignature',
+])
+
+/**
+ * The string of every `require('<literal>')` call in `node` that runs when
+ * the statement does: anywhere in it (`require('./x').y`,
+ * `module.exports = require('./x')`) except inside a function, which runs
+ * later if at all.
+ */
+function requiresIn (node: Node, found: string[] = []): string[] {
+  if (FUNCTION_TYPES.has(node.type)) {
+    return found
+  }
+  const specifier = requiredModule(node)
+  if (specifier !== undefined) {
+    found.push(specifier)
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'parent') {
+      continue
+    }
+    for (const child of Array.isArray(value) ? value : [value]) {
+      if (typeof child === 'object' && child !== null && typeof (child as { type?: unknown }).type === 'string') {
+        requiresIn(child as Node, found)
+      }
+    }
+  }
+  return found
+}
+
+/**
+ * The specifiers of the modules the file loads when it runs, in source
+ * order, relative or not: its value imports (a bare `import './x'` too),
+ * re-exports (`export … from`), `import x = require('./x')`, and every
+ * `require('<literal>')` its top-level statements call outside a function.
+ * An import or re-export of types only is erased before the file runs and
+ * loads nothing.
+ */
+export function loadedModules (source: ParsedSource): string[] {
+  const specifiers: string[] = []
+  for (const statement of source.program.body) {
+    switch (statement.type) {
+      case 'ImportDeclaration': {
+        const typeOnly = statement.importKind === 'type' || (statement.specifiers.length > 0
+          && statement.specifiers.every(specifier => specifier.type === 'ImportSpecifier' && specifier.importKind === 'type'))
+        if (!typeOnly && typeof statement.source.value === 'string') {
+          specifiers.push(statement.source.value)
+        }
+        break
+      }
+      case 'ExportAllDeclaration':
+      case 'ExportNamedDeclaration': {
+        const typeOnly = statement.exportKind === 'type' || (statement.type === 'ExportNamedDeclaration'
+          && statement.specifiers.length > 0 && statement.specifiers.every(specifier => specifier.exportKind === 'type'))
+        if (typeof statement.source?.value === 'string') {
+          if (!typeOnly) {
+            specifiers.push(statement.source.value)
+          }
+        } else {
+          specifiers.push(...requiresIn(statement))
+        }
+        break
+      }
+      case 'TSImportEqualsDeclaration': {
+        const reference = statement.moduleReference
+        if (statement.importKind !== 'type' && reference.type === 'TSExternalModuleReference') {
+          const specifier = stringOf(reference.expression)
+          if (specifier !== undefined) {
+            specifiers.push(specifier)
+          }
+        }
+        break
+      }
+      default:
+        specifiers.push(...requiresIn(statement))
+    }
+  }
+  return specifiers
+}
+
+/** A construct one of the user's files exports, which an expression references by name. */
+export interface ModuleImport {
+  /** The name the module exports it by. */
+  name: string
+  /** The name the expression calls it by, when the codegen had to give it another. */
+  alias?: string
+  /** The module's absolute path. */
+  from: string
+  /** What the construct is, for a refusal: `CheckGroupV2 'backend'`. */
+  label: string
+}
+
+export type ModuleBinding =
+  /** The file binds the construct already, under `local`. */
+  | { kind: 'bound', local: string }
+  /** The file lacks it; `appendModuleImports` adds it from `specifier` under the name the expression uses. */
+  | { kind: 'missing', specifier: string }
+  | { kind: 'refused', reason: string }
+
+/**
+ * How `source` can refer to the construct `need` names: under the local
+ * name an import of its module already binds it to (whatever specifier
+ * spells that module), or by a new import. A `require` binds its names only
+ * once it has run, so one that ends after `before` (the offset of the
+ * construct reading the name) is refused. The name the expression uses may
+ * not be taken already, by an import of another module or anything else
+ * the file declares or refers to.
+ */
+export function moduleBinding (source: ParsedSource, need: ModuleImport, before = Infinity): ModuleBinding {
+  const declarations = moduleDeclarations(source.program)
+  for (const declaration of declarations) {
+    if (!resolvesTo(source.path, declaration.specifier, need.from)) {
+      continue
+    }
+    const binding = declaration.bindings.find(candidate => candidate.imported === need.name && !candidate.typeOnly)
+    if (binding === undefined) {
+      continue
+    }
+    if (declaration.required && declaration.end > before) {
+      return {
+        kind: 'refused',
+        reason: `${binding.local} is required after this construct in this file;`
+          + ` move the require of '${declaration.specifier}' above it to write this change`,
+      }
+    }
+    return { kind: 'bound', local: binding.local }
+  }
+  const local = need.alias ?? need.name
+  const specifier = specifierFor(source, need.from)
+  const other = declarations.find(declaration => declaration.bindings.some(binding => binding.local === local))
+  if (other !== undefined) {
+    return {
+      kind: 'refused',
+      reason: `${local} is imported from '${other.specifier}' in this file; import ${need.label} from '${specifier}' by hand`,
+    }
+  }
+  if (usesIdentifier(source.program, local)) {
+    return { kind: 'refused', reason: `${local} is already used for something else in this file` }
+  }
+  if (constructsDeclaration(source) === undefined) {
+    return { kind: 'refused', reason: `add \`import { ${specifierText(need)} } from '${specifier}'\` by hand` }
+  }
+  return { kind: 'missing', specifier }
+}
+
+/** How a need is listed in an import's braces: `name`, or `name as alias`. */
+export function specifierText ({ name, alias }: { name: string, alias?: string }): string {
+  return alias === undefined || alias === name ? name : `${name} as ${alias}`
+}
+
+type ExtensionStyle = 'js' | 'own' | 'none'
+
+/**
+ * The extension style of a relative specifier: `.js` (for a TypeScript file
+ * too), the file's own extension, or none; undefined for a file that is not
+ * a module (`./data.json`), which says nothing about the style.
+ */
+function extensionStyle (specifier: string): ExtensionStyle | undefined {
+  const extension = path.posix.extname(specifier)
+  if (extension === '' || specifier.endsWith('/') || /(^|\/)\.\.?$/.test(specifier)) {
+    return 'none'
+  }
+  if (JAVASCRIPT_EXTENSIONS.includes(extension)) {
+    return 'js'
+  }
+  if (TYPESCRIPT_EXTENSIONS.includes(extension)) {
+    return 'own'
+  }
+  return undefined
+}
+
+/**
+ * The specifier `source` imports `target` by: relative, with forward
+ * slashes, and with the extension style its other relative imports use.
+ * With none to copy, the extension is left out, as `checkly import` does,
+ * where that resolves: in a CommonJS file (`require` resolves it) and in a
+ * file the CLI loads with jiti (by default every TypeScript file). An ES
+ * module the runtime's own `import()` loads (by default every JavaScript
+ * file, or any file under a `loader` set to native loading) names the file
+ * as it is, because that resolves no specifier without its extension.
+ */
+export function specifierFor (source: ParsedSource, target: string, loader: FileLoader = Session.loader): string {
+  let relative = path.relative(path.dirname(source.path), target).split(path.sep).join('/')
+  if (!isRelative(relative)) {
+    relative = `./${relative}`
+  }
+  const precedent = moduleDeclarations(source.program)
+    .map(declaration => declaration.specifier)
+    .filter(isRelative)
+    .map(extensionStyle)
+    .find(style => style !== undefined)
+  const extension = path.posix.extname(relative)
+  const stripped = SOURCE_EXTENSIONS.includes(extension)
+    ? relative.slice(0, -extension.length)
+    : relative
+  const commonjs = path.extname(source.path) === '.cjs'
+    || constructsDeclaration(source)?.statement.type === 'VariableDeclaration'
+  const style = precedent ?? (commonjs || loadsWithJiti(loader, source.path) ? 'none' : 'own')
+  switch (style) {
+    case 'none':
+      return stripped
+    case 'js':
+      return stripped + (JAVASCRIPT_FOR[extension] ?? extension)
+    case 'own':
+      return relative
+  }
+}
+
+/**
+ * The edit that adds one import statement per module of `needs` (each one
+ * `moduleBinding` reported missing), on new lines after the file's last
+ * top-level `import`, or for a CommonJS file its last top-level `require`
+ * declaration that ends before `before` (the offset of the construct that
+ * reads the names; a `require` binds them only once it has run), else its
+ * `checkly/constructs` one. The statements take the module style, quotes and
+ * semicolons of the `checkly/constructs` declaration. The new lines go after
+ * the line the statement before them ends on, unless a comment runs on past
+ * that line's end.
+ */
+export function appendModuleImports (
+  source: ParsedSource,
+  needs: readonly { name: string, alias?: string, specifier: string }[],
+  before = Infinity,
+): Splice | undefined {
+  const declaration = constructsDeclaration(source)
+  if (declaration === undefined || needs.length === 0) {
+    return undefined
+  }
+  const { text, program } = source
+  const { statement } = declaration
+  const commonjs = statement.type === 'VariableDeclaration'
+  const anchor = program.body.filter(candidate => commonjs
+    ? candidate.type === 'VariableDeclaration' && candidate.range[1] <= before
+    && candidate.declarations.some(declarator => requiredModule(declarator.init) !== undefined)
+    : candidate.type === 'ImportDeclaration').pop() ?? statement
+  const quoted = commonjs
+    ? (statement.declarations.find(declarator => isChecklyRequire(declarator.init))?.init as TSESTree.CallExpression)
+        .arguments[0]
+    : statement.source
+  const quote = text[quoted.range[0]] === '"' ? '"' : '\''
+  const semicolon = text[statement.range[1] - 1] === ';' ? ';' : ''
+  const lineEnding = lineEndingOf(text)
+  const modules = new Map<string, string[]>()
+  for (const need of needs) {
+    modules.set(need.specifier, [...modules.get(need.specifier) ?? [], specifierText(need)])
+  }
+  const lines = [...modules].map(([specifier, names]) => commonjs
+    ? `${statement.kind} { ${names.map(name => name.replace(' as ', ': ')).join(', ')} } = require(${quoteString(specifier, quote)})${semicolon}`
+    : `import { ${names.join(', ')} } from ${quoteString(specifier, quote)}${semicolon}`)
+  const end = anchor.range[1]
+  const breakAt = text.indexOf('\n', end)
+  const lineEnd = breakAt === -1 ? text.length : text[breakAt - 1] === '\r' ? breakAt - 1 : breakAt
+  const straddles = source.comments.some(([start, stop]) => start < lineEnd && stop > lineEnd)
+  const at = straddles ? end : lineEnd
+  return { start: at, end: at, text: lines.map(line => `${lineEnding}${line}`).join('') }
+}
+
+/** Whether `loader` loads the file with jiti: itself, or as the loader a mixed one picks for it. */
+export function loadsWithJiti (loader: FileLoader, filePath: string): boolean {
+  if (loader instanceof MixedFileLoader) {
+    const chosen = [...loader.loaders].find(candidate => candidate.isAuthoritativeFor(filePath))
+    return chosen !== undefined && loadsWithJiti(chosen, filePath)
+  }
+  return loader instanceof JitiFileLoader && loader.isAuthoritativeFor(filePath)
 }
