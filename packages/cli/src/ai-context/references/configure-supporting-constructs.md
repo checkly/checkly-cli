@@ -68,7 +68,7 @@ new StatusPageV3AutomationRule('example-api-down-rule', {
 - Maintenance windows pause checks (`tags` or `pauseAllChecks`) and/or silence their alerts while the checks keep running (`silenceAlertsTags` or `silenceAllAlerts`).
 - Set `timezone` (an IANA name such as `America/New_York`) so recurring windows keep their local time.
 - A window repeats by `repeatInterval` and `repeatUnit`, or by `repeatCron`, never both. `repeatCron` is a five-field cron expression read in `timezone`, with a single number for the minute and for the hour, such as `'0 22 * * 6'` for every Saturday at 22:00. `startsAt` must be an occurrence of the expression.
-- `statusPageVisibility` shows the window on status pages: `enabled`, `severity`, subscriber notifications, the linked `statusPages`, affected `services`, and per v3 page `componentConfigs` (`{ statusPage, components: [{ component, status }] }` or `affectAllComponents: true`). Leaving it out hides the window from status pages and unlinks it on deploy.
+- `statusPageVisibility` shows the window on status pages: `enabled`, `severity`, subscriber notifications, the linked `statusPages` (v3 pages, or a deprecated v2 `StatusPage`, which shows services only), affected `services`, and per v3 page `componentConfigs` (`{ statusPage, components: [{ component, status }] }` or `affectAllComponents: true`). Leaving it out hides the window from status pages and unlinks it on deploy.
 
 <!-- EXAMPLE: MAINTENANCE_WINDOW -->
 
