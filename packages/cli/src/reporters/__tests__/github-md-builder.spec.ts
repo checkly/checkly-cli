@@ -94,6 +94,21 @@ describe('GithubMdBuilder', () => {
     expect(markdown).toContain('|❌ Fail (1 retry)|Crashed check|')
     expect(markdown).toContain('## Execution Errors')
   })
+  test.each([false, true])('labels a cancelled Playwright check when hasFailures is %s', hasFailures => {
+    const name = 'Checkout journey'
+    const sourceFile = 'checkout.check.ts'
+    const map: checkFilesMap = new Map([
+      [sourceFile, new Map([
+        ['seq-cancelled', {
+          result: { name, sourceFile, checkType: 'PLAYWRIGHT', isCancelled: true, hasFailures },
+          titleString: name,
+          numRetries: 0,
+        }],
+      ])],
+    ])
+    const markdown = new GithubMdBuilder({ numChecks: 1, runLocation, checkFilesMap: map }).render()
+    expect(markdown).toContain('|⊘ Cancelled|Checkout journey|PLAYWRIGHT|')
+  })
   test('shows the retry count in the status cell of a check that needed retries', () => {
     const row = (name: string, hasFailures: boolean, numRetries: number) => [`seq-${name}`, {
       result: { name, sourceFile: 'folder/retry.check.ts', hasFailures, checkType: 'API', responseTime: 10 },

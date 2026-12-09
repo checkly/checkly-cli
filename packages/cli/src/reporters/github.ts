@@ -7,6 +7,14 @@ import { CheckStatus, formatDuration, formatRunError, getTestSessionUrl, printLn
 
 const outputFile = './checkly-github-report.md'
 
+const resultStatusLabels: Partial<Record<CheckStatus, string>> = {
+  [CheckStatus.SUCCESSFUL]: '✅ Pass',
+  [CheckStatus.FAILED]: '❌ Fail',
+  [CheckStatus.DEGRADED]: '⚠️ Degraded',
+  [CheckStatus.TIMED_OUT]: '⏱️ Timed out',
+  [CheckStatus.CANCELLED]: '⊘ Cancelled',
+}
+
 type GithubMdBuilderOptions = {
   testSessionId?: string
   numChecks: number
@@ -100,10 +108,7 @@ export class GithubMdBuilder {
           ].filter(nonNullable).join(this.tableSeparator) + this.tableSeparator)
           continue
         }
-        const checkStatus = resultToCheckStatus(result)
-        const statusCell = checkStatus === CheckStatus.TIMED_OUT
-          ? '⏱️ Timed out'
-          : checkStatus === CheckStatus.FAILED ? '❌ Fail' : checkStatus === CheckStatus.DEGRADED ? '⚠️ Degraded' : '✅ Pass'
+        const statusCell = resultStatusLabels[resultToCheckStatus(result)] ?? '-'
         const tableRow: Array<string> = [
           `${statusCell}${retries}`,
           escapeCell(result.name),
