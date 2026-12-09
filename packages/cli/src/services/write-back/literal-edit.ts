@@ -88,7 +88,13 @@ type ObjectNode = TSESTree.ObjectExpression
 type PropertyNode = TSESTree.ObjectExpressionProperty
 
 export type Resolution =
-  | { kind: 'found', node: Node, parent: ObjectNode | TSESTree.ArrayExpression }
+  | {
+    kind: 'found'
+    node: Node
+    parent: ObjectNode | TSESTree.ArrayExpression
+    /** The key of the shorthand member (`{ service }`) the node is the value of, which a replacement has to spell out. */
+    shorthand?: string
+  }
   | { kind: 'missing', parent: ObjectNode, key: string }
   | { kind: 'unsupported', reason: string }
 
@@ -181,6 +187,11 @@ export interface ResolveOptions {
    * a helper edit writes an expression and may replace it like any literal.
    */
   replaceNull?: boolean
+  /**
+   * Whether the path may end at a shorthand member (`{ service }`), whose
+   * value is the variable of the same name: a reference may name one.
+   */
+  shorthand?: boolean
 }
 
 /**
@@ -189,12 +200,15 @@ export interface ResolveOptions {
  * must not touch.
  */
 export function resolvePath (options: ObjectNode, path: readonly string[], resolve: ResolveOptions = {}): Resolution {
-  const { replaceable = isPlainLiteral, expected = 'a plain literal', refusal, replaceNull = false } = resolve
+  const {
+    replaceable = isPlainLiteral, expected = 'a plain literal', refusal, replaceNull = false, shorthand = false,
+  } = resolve
   if (path.length === 0) {
     return { kind: 'unsupported', reason: 'no property named' }
   }
   let node: Node = options
   let parent: ObjectNode | TSESTree.ArrayExpression = options
+  let shorthandKey: string | undefined
   for (let i = 0; i < path.length; i++) {
     const segment = path[i]
     const last = i === path.length - 1
@@ -216,7 +230,9 @@ export function resolvePath (options: ObjectNode, path: readonly string[], resol
         }
         return { kind: 'missing', parent: node, key: segment }
       }
-      if (members[0].shorthand) {
+      if (members[0].shorthand && last && shorthand) {
+        shorthandKey = segment
+      } else if (members[0].shorthand) {
         return { kind: 'unsupported', reason: `${segment} is the variable ${segment}, not a literal` }
       }
       // A spread or an unreadable member after it could override the value
@@ -246,7 +262,7 @@ export function resolvePath (options: ObjectNode, path: readonly string[], resol
     const at = path.join('.')
     return { kind: 'unsupported', reason: refusal?.(at) ?? `${at} is ${describe(node)}, not ${expected}` }
   }
-  return { kind: 'found', node, parent }
+  return shorthandKey === undefined ? { kind: 'found', node, parent } : { kind: 'found', node, parent, shorthand: shorthandKey }
 }
 
 /**

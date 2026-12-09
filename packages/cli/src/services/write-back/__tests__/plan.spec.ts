@@ -378,7 +378,8 @@ describe('planWriteBack', () => {
           { path: '/description', origin: 'remote', before: 'd', after: { $hash: 'abc' } },
           { path: '/frequency', origin: 'remote', before: 10, after: 0 },
           { path: '/frequencyOffset', origin: 'remote', after: 30 },
-          { path: '/groupId', origin: 'remote', after: 7 },
+          // A group other than the one `before` holds.
+          { path: '/groupId', origin: 'remote', after: { $id: '8' } },
           // A strategy where there was none: the leaf became a subtree.
           { path: '/retryStrategy', origin: 'remote', before: null },
           { path: '/retryStrategy/type', origin: 'remote', after: 'FIXED' },
@@ -404,10 +405,10 @@ describe('planWriteBack', () => {
     ])
     expect(plan.imports).toEqual([{ file: 'api.check.ts', names: fromConstructs('RetryStrategyBuilder') }])
     expect(plan.skipped.map(describeSkip)).toEqual([
-      'check api group: references another resource',
       'check api /script: not a property this tool can update',
       'check api /environmentVariables: a secret changed; Checkly does not return its value',
       'check api /codeBundle: a new code bundle: content, not a property',
+      'check api group: Checkly reported two different current values',
       'check api request.headers: contains a locked or secret value that Checkly does not return',
       'check api request.basicAuth: contains a locked or secret value that Checkly does not return',
       'check api request.url: Checkly reported two different current values',
@@ -1631,8 +1632,8 @@ new StatusPageV3AutomationRule('rule', {
           remote('/themeColors/dark/bodyBackgroundColor', null, '#111'), remote('/version', 2, 3),
         ]),
         entry('status-page-service', 'svc', { name: 'Service' }, [remote('/name', 'Svc', 'Service')]),
-        entry('status-page-component', 'comp', { configuration: { showHistoricalData: false }, statusPageId: 'p', parentId: 'q' }, [
-          remote('/configuration/showHistoricalData', true, false), remote('/statusPageId', 'p', 'p2'), remote('/parentId', null, 'q'),
+        entry('status-page-component', 'comp', { configuration: { showHistoricalData: false } }, [
+          remote('/configuration/showHistoricalData', true, false),
         ]),
         entry('status-page-automation-rule', 'rule', { coolDownWindowMinutes: 10, tags: ['t', 'u'], components: [] }, [
           remote('/coolDownWindowMinutes', 5, 10), { path: '/tags/x', origin: 'remote', after: 'u' },
@@ -1651,8 +1652,6 @@ new StatusPageV3AutomationRule('rule', {
       'dashboard dash /customCSS: a stylesheet, not a property; edit the file or the content by hand',
       'status-page v2 /cards/0/name: cards hold status page services; edit them by hand',
       'status-page v3 /version: fixed by the construct; it cannot be changed in the code',
-      'status-page-component comp statusPage: references another resource',
-      'status-page-component comp parent: references another resource',
       'status-page-automation-rule rule components.x: references another resource',
       'maintenance-window mw5 repeatInterval: written together with repeatEndsAt',
       'maintenance-window mw5 repeatEndsAt: Checkly has no value for repeatEndsAt; edit the property by hand',
@@ -1946,13 +1945,14 @@ new ApiCheck('none', {
   const check = (logicalId: string, before: Record<string, unknown>, changes: DiffChange[]): DiffEntry =>
     entry('check', logicalId, { checkType: 'API', name: logicalId, request, ...before }, changes)
 
-  it('writes each setting, whatever spells the service, and refuses the service as a reference', async () => {
+  it('writes each setting and the service, whatever spells it', async () => {
     const changed = {
       ...deployed, serviceId: 'svc-2', severity: 'CRITICAL', name: 'Login is broken', description: 'Nobody can log in',
       notifySubscribers: true,
     }
     const changes = [
-      remote('/triggerIncident/serviceId', { $ref: 'service' }, { $ref: 'other-service' }),
+      // A service of the account the project does not declare.
+      remote('/triggerIncident/serviceId', { $ref: 'service' }, { $id: 'svc-2' }),
       remote('/triggerIncident/severity', 'MINOR', 'CRITICAL'),
       remote('/triggerIncident/name', 'Login is down', 'Login is broken'),
       remote('/triggerIncident/description', 'The login check is failing', 'Nobody can log in'),
@@ -1963,10 +1963,7 @@ new ApiCheck('none', {
       project,
       cwd: dir,
     })
-    expect(plan.skipped.map(describeSkip)).toEqual([
-      'check api triggerIncident.service: references another resource',
-      'check by-id triggerIncident.service: references another resource',
-    ])
+    expect(plan.skipped.map(describeSkip)).toEqual([])
     const leaves = [
       ['triggerIncident.severity', '\'MINOR\'', '\'CRITICAL\''],
       ['triggerIncident.name', '\'Login is down\'', '\'Login is broken\''],
@@ -1974,18 +1971,20 @@ new ApiCheck('none', {
       ['triggerIncident.notifySubscribers', 'false', 'true'],
     ]
     expect(plan.applied.map(line => [line.logicalId, line.property, line.previous, line.rendered])).toEqual([
+      ['api', 'triggerIncident.service', 'service', 'StatusPageService.fromId(\'svc-2\')'],
       ...leaves.map(leaf => ['api', ...leaf]),
+      ['by-id', 'triggerIncident.service', 'StatusPageService.fromId(\'svc-1\')', 'StatusPageService.fromId(\'svc-2\')'],
       ...leaves.map(leaf => ['by-id', ...leaf]),
     ])
     const written = plan.files[0].text
     expect(written).toContain(`  triggerIncident: {
-    service,
+    service: StatusPageService.fromId('svc-2'),
     severity: 'CRITICAL',
     name: 'Login is broken',
     description: 'Nobody can log in',
     notifySubscribers: true,
   },`)
-    expect(written).toContain('service: StatusPageService.fromId(\'svc-1\'),\n    severity: \'CRITICAL\',')
+    expect(written).not.toContain('svc-1')
   })
 
   it('refuses a setting the code also changed, and writes one both sides changed', async () => {
@@ -2073,13 +2072,12 @@ new ApiCheck('none', {
         { path: '/triggerIncident', origin: 'both', before: null, remote: { before: null } },
         { path: '/triggerIncident/serviceId', origin: 'both', after: { $ref: 'service' }, remote: { after: { $ref: 'service' } } },
         { path: '/triggerIncident/severity', origin: 'both', after: 'MINOR', remote: { after: 'MAJOR' } },
-      ])],
+      ]), { ...entry('status-page-service', 'service', {}, []), physicalId: 'svc-1' }],
       project,
       cwd: dir,
     })
-    expect(plan.skipped.map(describeSkip)).toEqual([
-      'check api triggerIncident.service: references another resource',
-    ])
+    // The service is the one the code names already.
+    expect(plan.skipped.map(describeSkip)).toEqual([])
     expect(plan.applied.map(line => [line.property, line.rendered, line.replacesLocalEdit])).toEqual([
       ['triggerIncident.severity', '\'MAJOR\'', true],
     ])
@@ -2412,5 +2410,270 @@ new MaintenanceWindow('without', {
     expect(plan.files).toEqual([])
     expect(hasWritableChanges([window('without', changes())], project)).toBe(false)
     expect(hasWritableChanges([window('with', changes())], project)).toBe(true)
+  })
+})
+
+describe('references', () => {
+  const API_CHECK = (group: string) => `import { ApiCheck, CheckGroupV2 } from 'checkly/constructs'
+
+new ApiCheck('api', {
+  name: 'API',
+  request: { url: 'https://example.com', method: 'GET' },${group}
+})
+`
+  const request = { url: 'https://example.com', method: 'GET' }
+  /** The check `api` with Checkly's group `groupId`, reported as `reported`. */
+  const checkEntry = (groupId: unknown, reported: unknown, previous: unknown = { $id: '1' }): DiffEntry =>
+    entry('check', 'api', { checkType: 'API', name: 'API', request, groupId }, [remote('/groupId', previous, reported)])
+  /** The plan entry that gives a construct its physical id, without changes of its own. */
+  const known = (type: string, logicalId: string, physicalId: string | number): DiffEntry =>
+    ({ ...entry(type, logicalId, {}, []), physicalId })
+  const declareCheck = (group: string) => declare('api.check.ts', API_CHECK(group), () => {
+    new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
+  })
+
+  it('writes a group another file exports, importing it', async () => {
+    await declare('groups.ts', `import { CheckGroupV2 } from 'checkly/constructs'
+
+export const backendGroup = new CheckGroupV2('backend', { name: 'Backend' })
+`, () => new CheckGroupV2('backend', { name: 'Backend' }))
+    await declareCheck(`\n  group: CheckGroupV2.fromId(1),`)
+    const plan = await planWriteBack({
+      diff: [checkEntry(42, { $ref: 'backend' }), known('check-group', 'backend', 42)],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([])
+    expect(plan.applied.map(line => [line.property, line.previous, line.rendered]))
+      .toEqual([['group', 'CheckGroupV2.fromId(1)', 'backendGroup']])
+    expect(plan.imports).toEqual([{ file: 'api.check.ts', names: [{ name: 'backendGroup', from: './groups' }] }])
+    expect(plan.files[0].text).toBe(`import { ApiCheck, CheckGroupV2 } from 'checkly/constructs'
+import { backendGroup } from './groups'
+
+new ApiCheck('api', {
+  name: 'API',
+  request: { url: 'https://example.com', method: 'GET' },
+  group: backendGroup,
+})
+`)
+  })
+
+  it('writes a group a CommonJS file exports, requiring it', async () => {
+    await declare('groups.js', `const { CheckGroupV2 } = require('checkly/constructs')
+
+const backendGroup = new CheckGroupV2('backend', { name: 'Backend' })
+module.exports = { backendGroup }
+`, () => new CheckGroupV2('backend', { name: 'Backend' }))
+    await declare('api.check.js', `const { ApiCheck } = require('checkly/constructs')
+
+new ApiCheck('api', {
+  name: 'API',
+  request: { url: 'https://example.com', method: 'GET' },
+})
+`, () => {
+      new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
+    })
+    const plan = await planWriteBack({
+      diff: [checkEntry(42, { $ref: 'backend' }, null), known('check-group', 'backend', 42)],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([])
+    expect(plan.files[0].text).toBe(`const { ApiCheck } = require('checkly/constructs')
+const { backendGroup } = require('./groups')
+
+new ApiCheck('api', {
+  name: 'API',
+  request: { url: 'https://example.com', method: 'GET' },
+  group: backendGroup,
+})
+`)
+  })
+
+  it('writes a group declared above in the same file, and refuses one declared below', async () => {
+    const source = `import { ApiCheck, CheckGroupV2 } from 'checkly/constructs'
+
+const above = new CheckGroupV2('above', { name: 'Above' })
+
+new ApiCheck('api', {
+  name: 'API',
+  request: { url: 'https://example.com', method: 'GET' },
+  group: above,
+})
+
+new ApiCheck('other', {
+  name: 'Other',
+  request: { url: 'https://example.com', method: 'GET' },
+})
+
+const below = new CheckGroupV2('below', { name: 'Below' })
+`
+    await declare('api.check.ts', source, () => {
+      new CheckGroupV2('above', { name: 'Above' })
+      new ApiCheck('api', { name: 'API', request })
+      new ApiCheck('other', { name: 'Other', request })
+      new CheckGroupV2('below', { name: 'Below' })
+    })
+    const plan = await planWriteBack({
+      diff: [
+        checkEntry(41, { $ref: 'above' }, null),
+        { ...checkEntry(42, { $ref: 'below' }, null), logicalId: 'other' },
+        known('check-group', 'above', 41), known('check-group', 'below', 42),
+      ],
+      project,
+      cwd: dir,
+    })
+    // The check that names `above` already does.
+    expect(plan.applied).toEqual([])
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'check other group: CheckGroupV2 \'below\' is declared after this construct in api.check.ts; move it above to write this change',
+    ])
+  })
+
+  it('refuses a group another file declares without exporting it, saying how to export it', async () => {
+    await declare('groups.ts', `import { CheckGroupV2 } from 'checkly/constructs'
+
+const hidden = new CheckGroupV2('hidden', { name: 'Hidden' })
+`, () => new CheckGroupV2('hidden', { name: 'Hidden' }))
+    await declareCheck('')
+    const plan = await planWriteBack({
+      diff: [checkEntry(42, { $ref: 'hidden' }, null), known('check-group', 'hidden', 42)],
+      project,
+      cwd: dir,
+    })
+    expect(plan.files).toEqual([])
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'check api group: the CheckGroupV2 \'hidden\' in groups.ts is not exported; '
+      + 'export it (`export const hidden = new CheckGroupV2(...)`) and deploy again to write this change',
+    ])
+  })
+
+  it('spells a group the project only references by id, or does not declare, with fromId', async () => {
+    await declare('refs.ts', `import { CheckGroupV2 } from 'checkly/constructs'
+
+export const shared = CheckGroupV2.fromId(42)
+`, () => CheckGroupV2.fromId(42))
+    await declareCheck(`\n  group: CheckGroupV2.fromId(1),`)
+    const byRef = await planWriteBack({
+      diff: [checkEntry(42, { $ref: 'check-group-42' }), known('check-group', 'check-group-42', 42)],
+      project,
+      cwd: dir,
+    })
+    expect(byRef.skipped.map(describeSkip)).toEqual([])
+    expect(byRef.applied.map(line => line.rendered)).toEqual(['CheckGroupV2.fromId(42)'])
+    // A numeric id arrives as a string.
+    const byId = await planWriteBack({ diff: [checkEntry(43, { $id: '43' })], project, cwd: dir })
+    expect(byId.skipped.map(describeSkip)).toEqual([])
+    expect(byId.applied.map(line => line.rendered)).toEqual(['CheckGroupV2.fromId(43)'])
+  })
+
+  it('writes a status page by its uuid, and a parent and a rule\'s page by variable', async () => {
+    const source = `import { StatusPageV3, StatusPageV3Component, StatusPageV3AutomationRule } from 'checkly/constructs'
+
+const page = new StatusPageV3('page', { name: 'Page', url: 'page' })
+const parent = new StatusPageV3Component('parent', { statusPage: page, name: 'Parent', type: 'GROUP' })
+new StatusPageV3Component('child', { statusPage: page, name: 'Child' })
+new StatusPageV3AutomationRule('rule', { statusPage: StatusPageV3.fromId('p0'), name: 'Rule', firstUpdate: 'a', lastUpdate: 'b' })
+`
+    await declare('pages.ts', source, () => {
+      const page = new StatusPageV3('page', { name: 'Page', url: 'page' })
+      new StatusPageV3Component('parent', { statusPage: page, name: 'Parent', type: 'GROUP' })
+      new StatusPageV3Component('child', { statusPage: page, name: 'Child' })
+      new StatusPageV3AutomationRule('rule', { statusPage: StatusPageV3.fromId('p0'), name: 'Rule', firstUpdate: 'a', lastUpdate: 'b' })
+    })
+    const uuid = '3f1b2c4d-0000-4000-8000-000000000001'
+    const plan = await planWriteBack({
+      diff: [
+        known('status-page', 'page', 'p1'), known('status-page-component', 'parent', 'c1'),
+        entry('status-page-component', 'child', { statusPageId: uuid, parentId: 'c1' }, [
+          remote('/statusPageId', { $ref: 'page' }, { $id: uuid }), remote('/parentId', null, { $ref: 'parent' }),
+        ]),
+        entry('status-page-automation-rule', 'rule', { statusPageId: 'p1' }, [
+          remote('/statusPageId', { $id: 'p0' }, { $ref: 'page' }),
+        ]),
+      ],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([])
+    expect(plan.applied.map(line => [line.logicalId, line.property, line.previous, line.rendered])).toEqual([
+      ['child', 'statusPage', 'page', `StatusPageV3.fromId('${uuid}')`],
+      ['child', 'parent', undefined, 'parent'],
+      ['rule', 'statusPage', 'StatusPageV3.fromId(\'p0\')', 'page'],
+    ])
+  })
+
+  it('refuses an expression it cannot replace, a removed group or parent, and a $ref whose id disagrees', async () => {
+    const source = `import { ApiCheck, CheckGroupV2, StatusPageV3, StatusPageV3Component } from 'checkly/constructs'
+
+const groups = [CheckGroupV2.fromId(1)]
+new ApiCheck('computed', { name: 'Computed', request: { url: 'https://example.com', method: 'GET' }, group: groups[0] })
+new ApiCheck('removed', { name: 'Removed', request: { url: 'https://example.com', method: 'GET' }, group: groups[0] })
+new ApiCheck('moved', { name: 'Moved', request: { url: 'https://example.com', method: 'GET' }, group: CheckGroupV2.fromId(1) })
+new ApiCheck('unknown', { name: 'Unknown', request: { url: 'https://example.com', method: 'GET' }, group: CheckGroupV2.fromId(1) })
+new StatusPageV3Component('child', { statusPage: StatusPageV3.fromId('p'), name: 'Child', parent: StatusPageV3Component.fromId('c') })
+`
+    await declare('api.check.ts', source, () => {
+      for (const logicalId of ['computed', 'removed', 'moved', 'unknown']) {
+        new ApiCheck(logicalId, { name: logicalId, request })
+      }
+      new CheckGroupV2('backend', { name: 'Backend' })
+      new StatusPageV3Component('child', { statusPage: StatusPageV3.fromId('p'), name: 'Child' })
+    })
+    const check = (logicalId: string, groupId: unknown, reported: unknown): DiffEntry =>
+      ({ ...checkEntry(groupId, reported), logicalId })
+    const plan = await planWriteBack({
+      diff: [
+        check('computed', 42, { $id: '42' }),
+        check('removed', null, null),
+        // The plan reports `backend` under another id than `before` holds.
+        check('moved', 42, { $ref: 'backend' }),
+        // No entry for `elsewhere`.
+        check('unknown', 42, { $ref: 'elsewhere' }),
+        known('check-group', 'backend', 43),
+        entry('status-page-component', 'child', { statusPageId: 'p', parentId: null }, [remote('/parentId', { $id: 'c' }, null)]),
+      ],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied).toEqual([])
+    // Planning refuses first; the splicer, which reads the code, after.
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'check removed group: the group was removed in Checkly; remove group from the code by hand',
+      'check moved group: Checkly reported two different current values',
+      'check unknown group: Checkly reported two different current values',
+      'status-page-component child parent: the parent was removed in Checkly; remove parent from the code by hand',
+      'check computed group: group is spelled with an expression this tool cannot replace',
+    ])
+  })
+
+  it('refuses a status page removed in Checkly, and a page id that disagrees', async () => {
+    const source = `import { StatusPageV3, StatusPageV3Component, StatusPageV3AutomationRule } from 'checkly/constructs'
+
+new StatusPageV3Component('orphan', { statusPage: StatusPageV3.fromId('p'), name: 'Orphan' })
+new StatusPageV3Component('moved', { statusPage: StatusPageV3.fromId('p'), name: 'Moved' })
+new StatusPageV3AutomationRule('rule', { statusPage: StatusPageV3.fromId('p'), name: 'Rule', firstUpdate: 'a', lastUpdate: 'b' })
+`
+    await declare('pages.ts', source, () => {
+      new StatusPageV3Component('orphan', { statusPage: StatusPageV3.fromId('p'), name: 'Orphan' })
+      new StatusPageV3Component('moved', { statusPage: StatusPageV3.fromId('p'), name: 'Moved' })
+      new StatusPageV3AutomationRule('rule', { statusPage: StatusPageV3.fromId('p'), name: 'Rule', firstUpdate: 'a', lastUpdate: 'b' })
+    })
+    const plan = await planWriteBack({
+      diff: [
+        entry('status-page-component', 'orphan', { statusPageId: null }, [remote('/statusPageId', { $id: 'p' }, null)]),
+        // `before` holds another page than the change reports.
+        entry('status-page-component', 'moved', { statusPageId: 'p2' }, [remote('/statusPageId', { $id: 'p' }, { $id: 'p3' })]),
+        entry('status-page-automation-rule', 'rule', { statusPageId: null }, [remote('/statusPageId', { $id: 'p' }, null)]),
+      ],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied).toEqual([])
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'status-page-component orphan statusPage: the status page was removed in Checkly; remove statusPage from the code by hand',
+      'status-page-component moved statusPage: Checkly reported two different current values',
+      'status-page-automation-rule rule statusPage: the status page was removed in Checkly; remove statusPage from the code by hand',
+    ])
   })
 })

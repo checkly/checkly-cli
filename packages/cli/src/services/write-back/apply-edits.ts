@@ -111,6 +111,7 @@ export function applyEdits (
                 isReplaceableReference(node, source, options.range[0], helper.reference?.friends ?? []),
               refusal: at => `${at} is spelled with an expression this tool cannot replace`,
               replaceNull: true,
+              shorthand: true,
             })
           : resolvePath(options, edit.path, {
               replaceable: node => isReplaceableByHelper(node, locals),
@@ -152,7 +153,9 @@ export function applyEdits (
           || (rendered.expression !== undefined
             && matchesValue(node, rendered.expression.value, rendered.expression.locals))
         if (!unchanged) {
-          const splice = { start: node.range[0], end: node.range[1], text: rendered.text }
+          // A shorthand member (`{ service }`) gets its key back.
+          const spliced = resolution.shorthand === undefined ? rendered.text : `${resolution.shorthand}: ${rendered.text}`
+          const splice = { start: node.range[0], end: node.range[1], text: spliced }
           replacements.push({ ...rendered, splice, previous })
         }
         continue
@@ -304,7 +307,7 @@ export function readsBack (options: TSESTree.ObjectExpression, edit: AppliedEdit
     const resolution = resolvePath(options, edit.path)
     return resolution.kind === 'found' && isDeepStrictEqual(evaluateLiteral(resolution.node), edit.expected)
   }
-  const resolution = resolvePath(options, edit.path, { replaceable: () => true, replaceNull: true })
+  const resolution = resolvePath(options, edit.path, { replaceable: () => true, replaceNull: true, shorthand: true })
   return resolution.kind === 'found' && matchesValue(resolution.node, edit.expression.value, edit.expression.locals)
 }
 

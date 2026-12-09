@@ -3,6 +3,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
+import type { TSESTree } from '@typescript-eslint/types'
+
 import { ApiCheck, type ApiCheckDefaultConfig, type ApiCheckProps } from '../../constructs/api-check.js'
 import type { Request } from '../../constructs/api-request.js'
 import type { IncidentTrigger } from '../../constructs/incident.js'
@@ -10,6 +12,7 @@ import { BrowserCheck, type BrowserCheckProps } from '../../constructs/browser-c
 import { type CheckIntentResource, intentConstraints } from '../../constructs/check-codegen.js'
 import type { CheckIntentProps, CheckProps, RuntimeCheckProps, ShouldFailProps } from '../../constructs/check.js'
 import { CheckGroupV1, type CheckGroupV1Props } from '../../constructs/check-group-v1.js'
+import { valueForCheckGroupReference } from '../../constructs/check-group-codegen.js'
 import { CheckGroupV2, type CheckGroupV2Props } from '../../constructs/check-group-v2.js'
 import type { Construct } from '../../constructs/construct.js'
 import type { AlertChannelProps } from '../../constructs/alert-channel.js'
@@ -33,6 +36,9 @@ import { SlackAppAlertChannel, type SlackAppAlertChannelProps } from '../../cons
 import { SmsAlertChannel, type SmsAlertChannelProps } from '../../constructs/sms-alert-channel.js'
 import { StatusPage, type StatusPageProps } from '../../constructs/status-page.js'
 import { StatusPageService, type StatusPageServiceProps } from '../../constructs/status-page-service.js'
+import { valueForStatusPageServiceReference } from '../../constructs/status-page-service-codegen.js'
+import { valueForStatusPageV3Ref } from '../../constructs/status-page-v3-codegen.js'
+import { valueForStatusPageV3ComponentRef } from '../../constructs/status-page-v3-component-codegen.js'
 import {
   StatusPageV3, type StatusPageV3Props, type StatusPageV3ThemeColorGroup, type StatusPageV3ThemeColors,
 } from '../../constructs/status-page-v3.js'
@@ -66,11 +72,17 @@ import type { UrlRequest } from '../../constructs/url-request.js'
 import type { DiffChange, DiffEntry } from '../../rest/projects.js'
 import { hasEscalationPolicy } from '../../constructs/alert-escalation-policy-codegen.js'
 import { PLAYWRIGHT_CHECK_OMITTED_PROPS } from '../../constructs/playwright-check-codegen.js'
-import { blankRedacted, nodeAt, pointerSegments, UnshapeableError } from '../deploy-diff/import-shape.js'
+import {
+  blankRedacted, idKey, nodeAt, NUMERIC_ID_TYPES, physicalIdsFromPlan, type PhysicalIds, pointerSegments,
+  UnshapeableError,
+} from '../deploy-diff/import-shape.js'
 import { asStoredRetryStrategy } from '../deploy-diff/double-check.js'
 import { applyEdits, readsBack, type SourceEdit } from './apply-edits.js'
-import type { AssertionBuilderName } from './helper-edit.js'
-import { exportedNamesOf, findConstructOptions, parseSource, WriteBackSkipped } from './source-file.js'
+import type { AssertionBuilderName, ReferenceBuilder } from './helper-edit.js'
+import { WriteBackReferences } from './references.js'
+import {
+  exportedNamesOf, findConstructOptions, type ParsedSource, parseSource, WriteBackSkipped,
+} from './source-file.js'
 
 /**
  * Turns the remote changes of a deploy plan into edits of the construct
@@ -180,6 +192,7 @@ export interface Rule {
     | { kind: 'frequency' | 'retryStrategy' | 'date' }
     | { kind: 'alertEscalation', policy: AlertPolicyHolder }
     | { kind: 'assertions', builder: AssertionBuilderName }
+    | ReferenceHelper
   /** Further pointers whose `before` values the expression needs (`frequencyOffset` beside `frequency`). */
   reads?: string[][]
   /** Sibling keys of the property that make the edit wrong (`doubleCheck` beside `retryStrategy`). */
@@ -202,6 +215,35 @@ export interface Rule {
   /** For a companion, the reason its changes are refused given the deployed resource, if they are. */
   refuse?: (before: unknown) => string | undefined
 }
+
+/**
+ * A property that names another resource by its physical id, which the
+ * codegen of the import spells as the variable of a construct the project
+ * declares or as `<Class>.fromId(…)` (`references.ts`).
+ */
+interface ReferenceHelper {
+  kind: 'reference'
+  /** The resource type the id belongs to. */
+  type: 'check-group' | 'status-page-service' | 'status-page' | 'status-page-component'
+  /** What the resource is called in the reason a removed reference is refused with. */
+  noun: string
+  build: ReferenceBuilder['build']
+}
+
+const reference = (
+  pointer: string[], target: string[], type: ReferenceHelper['type'], noun: string, build: ReferenceHelper['build'],
+): Rule => ({ pointer, target, helper: { kind: 'reference', type, noun, build } })
+const GROUP_RULE = reference(['groupId'], ['group'], 'check-group', 'group',
+  (genfile, context, value) => valueForCheckGroupReference(genfile, Number(value), context))
+// A leaf of a trigger the code has; one Checkly added or removed as a whole
+// is refused first (`wholeTriggerRefusal`).
+const TRIGGER_SERVICE_RULE = reference(['triggerIncident', 'serviceId'], ['triggerIncident', 'service'],
+  'status-page-service', 'status page service',
+  (genfile, context, value) => valueForStatusPageServiceReference(genfile, String(value), context))
+const STATUS_PAGE_RULE = reference(['statusPageId'], ['statusPage'], 'status-page', 'status page',
+  (genfile, context, value) => valueForStatusPageV3Ref(genfile, String(value), context))
+const PARENT_RULE = reference(['parentId'], ['parent'], 'status-page-component', 'parent',
+  (genfile, context, value) => valueForStatusPageV3ComponentRef(genfile, String(value), context))
 
 /**
  * Who holds the alert policy: a check or a v1 group spells "the global
@@ -255,20 +297,23 @@ const alertRules = (policy: AlertPolicyHolder): Rule[] => [
 const CHECK_KEYS = ['name', 'description', 'activated', 'muted'] as const satisfies readonly (keyof CheckProps)[]
 const CHECK_SET_KEYS = ['tags', 'locations'] as const satisfies readonly (keyof CheckProps)[]
 const CHECK_HELPER_KEYS = ['frequency', 'retryStrategy', 'alertEscalationPolicy'] as const satisfies readonly (keyof CheckProps)[]
-// The incident trigger is written leaf by leaf. Its status page service is a
-// reference (`REFERENCE_PROPERTIES`), and a trigger Checkly added or removed
-// as a whole is refused before any rule is consulted (`wholeTriggerRefusal`).
+const CHECK_REFERENCE_KEYS = ['group'] as const satisfies readonly (keyof CheckProps)[]
+// The incident trigger is written leaf by leaf, its status page service
+// too, and a trigger Checkly added or removed as a whole is refused before
+// any rule is consulted (`wholeTriggerRefusal`).
 const CHECK_OBJECT_KEYS = ['triggerIncident'] as const satisfies readonly (keyof CheckProps)[]
 const INCIDENT_TRIGGER_KEYS = [
   'severity', 'name', 'description', 'notifySubscribers',
 ] as const satisfies readonly (keyof IncidentTrigger)[]
-const CHECK_WRITTEN = [...CHECK_KEYS, ...CHECK_SET_KEYS, ...CHECK_HELPER_KEYS, ...CHECK_OBJECT_KEYS] as const
+const CHECK_WRITTEN = [
+  ...CHECK_KEYS, ...CHECK_SET_KEYS, ...CHECK_HELPER_KEYS, ...CHECK_OBJECT_KEYS, ...CHECK_REFERENCE_KEYS,
+] as const
 // Every check class takes these; a class whose props omit some (as its
 // codegen's omitted props say) gets the rest.
 const CHECK_RULES: Rule[] = [
   ...CHECK_KEYS.map(key => identity(key)), ...CHECK_SET_KEYS.map(set),
   ...FREQUENCY_RULES, ...RETRY_RULES, ...alertRules('check'),
-  ...under('triggerIncident', INCIDENT_TRIGGER_KEYS),
+  ...under('triggerIncident', INCIDENT_TRIGGER_KEYS), TRIGGER_SERVICE_RULE, GROUP_RULE,
 ]
 const omitting = (rules: readonly Rule[], props: readonly string[]): Rule[] =>
   rules.filter(rule => !props.includes(rule.target[0]))
@@ -563,7 +608,7 @@ const STATUS_PAGE_V3_RULES: Rule[] = [
 ]
 const STATUS_PAGE_SERVICE_KEYS = ['name'] as const satisfies readonly (keyof StatusPageServiceProps)[]
 // A component's `showHistoricalData` and `expandedByDefault` travel inside
-// `configuration`; its page and parent are references.
+// `configuration`.
 const COMPONENT_KEYS = [
   'type', 'name', 'description', 'hidden', 'displayOrder',
 ] as const satisfies readonly (keyof StatusPageV3ComponentProps)[]
@@ -573,6 +618,7 @@ const COMPONENT_CONFIGURATION_KEYS = [
 const COMPONENT_RULES: Rule[] = [
   ...COMPONENT_KEYS.map(key => identity(key)),
   ...COMPONENT_CONFIGURATION_KEYS.map(key => ({ pointer: ['configuration', key], target: [key] })),
+  STATUS_PAGE_RULE, PARENT_RULE,
 ]
 const AUTOMATION_RULE_KEYS = [
   'name', 'enabled', 'firstUpdate', 'lastUpdate', 'notifySubscribers',
@@ -580,7 +626,7 @@ const AUTOMATION_RULE_KEYS = [
 const AUTOMATION_RULE_SET_KEYS = ['tags'] as const satisfies readonly (keyof StatusPageV3AutomationRuleProps)[]
 const AUTOMATION_RULE_RULES: Rule[] = [
   ...AUTOMATION_RULE_KEYS.map(key => identity(key)), ...AUTOMATION_RULE_SET_KEYS.map(set),
-  { pointer: ['coolDownWindowMinutes'], target: ['coolDownMinutes'] },
+  { pointer: ['coolDownWindowMinutes'], target: ['coolDownMinutes'] }, STATUS_PAGE_RULE,
 ]
 
 // What each class writes, at the top level of its props. `request`,
@@ -618,8 +664,10 @@ const MAINTENANCE_WINDOW_WRITTEN = [
   ...REPEAT_KEYS, ...REPEAT_DATE_KEYS, ...MAINTENANCE_WINDOW_OBJECT_KEYS,
 ] as const
 const STATUS_PAGE_V3_WRITTEN = [...STATUS_PAGE_V3_KEYS, 'themeColors'] as const
-const COMPONENT_WRITTEN = [...COMPONENT_KEYS, ...COMPONENT_CONFIGURATION_KEYS] as const
-const AUTOMATION_RULE_WRITTEN = [...AUTOMATION_RULE_KEYS, ...AUTOMATION_RULE_SET_KEYS, 'coolDownMinutes'] as const
+const COMPONENT_WRITTEN = [...COMPONENT_KEYS, ...COMPONENT_CONFIGURATION_KEYS, 'statusPage', 'parent'] as const
+const AUTOMATION_RULE_WRITTEN = [
+  ...AUTOMATION_RULE_KEYS, ...AUTOMATION_RULE_SET_KEYS, 'coolDownMinutes', 'statusPage',
+] as const
 
 /**
  * The props keys the write-back leaves out on purpose, by reason; each
@@ -627,7 +675,7 @@ const AUTOMATION_RULE_WRITTEN = [...AUTOMATION_RULE_KEYS, ...AUTOMATION_RULE_SET
  * written list fails `_everyPropIsListed`.
  */
 /** Names another resource; refused as `references another resource`. */
-type ReferenceKey = 'alertChannels' | 'privateLocations' | 'group'
+type ReferenceKey = 'alertChannels' | 'privateLocations'
 /** Script or bundle content, which the plan reports with a cause rather than a value. */
 type ContentKey = 'code' | 'setupScript' | 'tearDownScript' | 'localSetupScript' | 'localTearDownScript'
 /** Reaches the account only through the Playwright code bundle. */
@@ -653,7 +701,7 @@ type RootlyDerivedKey = 'secret'
 /** A dashboard's stylesheet, a file or content the bundle sends as one string. */
 type StylesheetKey = 'customCSS'
 /** A status page prop that names other status page resources. */
-type StatusPageReferenceKey = 'cards' | 'statusPage' | 'parent' | 'components'
+type StatusPageReferenceKey = 'cards' | 'components'
 
 /** `true` when every key of `Written` is a key of `T`, `never` otherwise. */
 type Within<T, Written extends PropertyKey> = Exclude<Written, keyof T> extends never ? true : never
@@ -739,8 +787,10 @@ const _everyResourcePropIsListed: [
  * alert channel's `config/<key>` onto its flat prop, a component's
  * `configuration/<key>`, `coolDownWindowMinutes` onto `coolDownMinutes`),
  * and a `refusing` rule names the reason for a leaf the construct fixes or
- * derives. Anything else — references, scripts, a request key the
- * construct does not take — is left to the user.
+ * derives. A reference to one other resource (a check's `group`, a
+ * component's `statusPage`) is written through the import's codegen
+ * (`ReferenceHelper`). Anything else — lists of references, scripts, a
+ * request key the construct does not take — is left to the user.
  *
  * Keyed by the exact class, not by `instanceof`: a class this table does not
  * name gets nothing rather than a base class's rules, so a construct that
@@ -841,23 +891,20 @@ export const WRITTEN_BY_CLASS: ReadonlyMap<ConstructClass, readonly string[]> =
   ])
 
 /**
- * Paths that name another resource or a relation rather than a value of this
- * one, by the property the construct spells them as. A refused reference is
- * reported under that property, since the plan above the note names it that
- * way too: Checkly reports a check's group as `groupId`, the construct takes
- * `group`. A key is one segment or two (`triggerIncident/serviceId`); the
- * two-segment key wins.
+ * Paths that name other resources or a relation rather than a value of this
+ * one, and that this tool does not write yet, by the property the construct
+ * spells them as. A refused reference is reported under that property, since
+ * the plan above the note names it that way too: Checkly reports a window's
+ * linked pages as `statusPageIds`, the construct takes `statusPages`. A key
+ * is one segment or two (`statusPageVisibility/serviceIds`); the two-segment
+ * key wins. The references a rule writes (`ReferenceHelper`) are not here.
  */
 const REFERENCE_PROPERTIES: ReadonlyMap<string, string> = new Map([
   ['alertChannels', 'alertChannels'],
   ['privateLocations', 'privateLocations'],
   ['alertChannelSubscriptions', 'alertChannelSubscriptions'],
   ['privateLocationAssignments', 'privateLocationAssignments'],
-  ['groupId', 'group'],
-  ['statusPageId', 'statusPage'],
-  ['parentId', 'parent'],
   ['components', 'components'],
-  ['triggerIncident/serviceId', 'triggerIncident.service'],
   ['statusPageVisibility/statusPageIds', 'statusPageVisibility.statusPages'],
   ['statusPageVisibility/serviceIds', 'statusPageVisibility.services'],
   ['statusPageVisibility/componentConfigs', 'statusPageVisibility.componentConfigs'],
@@ -920,8 +967,18 @@ function reported (change: DiffChange, side: 'before' | 'after'): { present: boo
  * an element the change says is there must be in the list, one it says is
  * gone must not be. A withheld value cannot be compared and passes.
  */
-function agrees (change: DiffChange, rule: Rule, remaining: readonly string[], raw: unknown): boolean {
+function agrees (
+  change: DiffChange, rule: Rule, remaining: readonly string[], raw: unknown, ids: PhysicalIds,
+): boolean {
   const current = reported(change, 'after')
+  if (rule.helper?.kind === 'reference') {
+    const held = nodeAt(raw, remaining)
+    // A reference Checkly no longer holds is reported as null or absent.
+    if (!current.present || current.value === null) {
+      return held === null || held === undefined
+    }
+    return sameReference(current.value, held, rule.helper.type, ids)
+  }
   if (rule.set && remaining.length > 0) {
     if (!Array.isArray(raw)) {
       return false
@@ -955,6 +1012,31 @@ function agrees (change: DiffChange, rule: Rule, remaining: readonly string[], r
   // parent would be written without the key, so the disagreement stands.
   const cleared = remaining.length === 0 && held === undefined && current.value === null
   return withheld(current.value) || cleared || isDeepStrictEqual(held, current.value)
+}
+
+/**
+ * Whether a reported reference names the resource whose physical id `held`
+ * is: `{ $id }` carries the id as a string, `{ $ref }` the logical id of a
+ * resource of the project, whose physical id the plan's own entry for it
+ * carries (no entry, no agreement).
+ */
+function sameReference (reported: unknown, held: unknown, type: string, ids: PhysicalIds): boolean {
+  if (held === null || held === undefined) {
+    return false
+  }
+  const id = (value: unknown) => NUMERIC_ID_TYPES.has(type) ? Number(value) : String(value)
+  if (reported !== null && typeof reported === 'object' && !Array.isArray(reported)) {
+    const { $id, $ref } = reported as { $id?: unknown, $ref?: unknown }
+    if (typeof $id === 'string' || typeof $id === 'number') {
+      return id($id) === id(held)
+    }
+    if (typeof $ref === 'string') {
+      const physicalId = ids.get(idKey(type, $ref))
+      return physicalId !== undefined && id(physicalId) === id(held)
+    }
+    return false
+  }
+  return isDeepStrictEqual(reported, held)
 }
 
 interface Candidate {
@@ -1214,6 +1296,7 @@ function valueFor (
   candidate: Candidate,
   before: unknown,
   blanked: unknown,
+  ids: PhysicalIds,
 ): Found | undefined {
   const { rule } = candidate
   const property = rule.target.join('.')
@@ -1243,7 +1326,7 @@ function valueFor (
       return undefined
     }
     const remaining = pointerSegments(change.path).slice(own.pointer.length)
-    if (!views.some(view => agrees(change, own, remaining, nodeAt(view, own.pointer)))) {
+    if (!views.some(view => agrees(change, own, remaining, nodeAt(view, own.pointer), ids))) {
       context.skip('Checkly reported two different current values', property)
       return undefined
     }
@@ -1282,28 +1365,56 @@ function valueFor (
       }
       break
     }
+    case 'reference':
+      // Nothing is ever removed from the code.
+      if (raw === null || raw === undefined) {
+        context.skip(`the ${rule.helper.noun} was removed in Checkly; remove ${property} from the code by hand`, property)
+        return undefined
+      }
+      break
     default:
       break
   }
   return found
 }
 
+/**
+ * A reference edit before its construct's source is read: the codegen
+ * context it is built on depends on where the construct sits in its file
+ * (`WriteBackReferences.forConstruct`).
+ */
+interface PendingReference {
+  path: string[]
+  value: unknown
+  build: ReferenceBuilder['build']
+}
+
 /** The edit for a found value: a literal one, or the helper one the rule asks for. */
-function editFor (path: string[], found: Found): SourceEdit {
+function editFor (path: string[], found: Found): SourceEdit | PendingReference {
   const { value, helper, unless, literalAlternative } = found
   if (helper === undefined) {
     return { path, value }
   }
-  return helper.kind === 'assertions'
-    ? { path, value, helper: 'assertions', builder: helper.builder, unless, literalAlternative }
-    : { path, value, helper: helper.kind, unless, literalAlternative }
+  switch (helper.kind) {
+    case 'reference':
+      return { path, value, build: helper.build }
+    case 'assertions':
+      return { path, value, helper: 'assertions', builder: helper.builder, unless, literalAlternative }
+    default:
+      return { path, value, helper: helper.kind, unless, literalAlternative }
+  }
+}
+
+interface EditMeta {
+  replacesLocalEdit: boolean
+  group?: string
 }
 
 interface FileWork {
   /** The names `checkly/constructs` exports for the construct's class. */
   names: ReadonlySet<string>
   context: EntryContext
-  edits: (SourceEdit & { replacesLocalEdit: boolean, group?: string })[]
+  edits: ((SourceEdit | PendingReference) & EditMeta)[]
 }
 
 /**
@@ -1329,6 +1440,7 @@ export function hasWritableChanges (diff: readonly DiffEntry[], project: Project
 export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): Promise<WriteBackPlan> {
   const skipped: WriteBackSkip[] = []
   const byFile = new Map<string, FileWork[]>()
+  const ids = physicalIdsFromPlan(diff, [])
 
   for (const entry of diff) {
     if (entry.foldedInto !== undefined || !(entry.changes ?? []).some(c => c.origin === 'remote' || c.origin === 'both')) {
@@ -1372,7 +1484,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
       throw err
     }
     const found = candidates(context, rules, construct).map(candidate => ({
-      candidate, found: valueFor(context, candidate, entry.before, blanked),
+      candidate, found: valueFor(context, candidate, entry.before, blanked, ids),
     }))
     // A member of a group refused here takes the rest of its group with it,
     // as one the splicer refuses does below.
@@ -1403,6 +1515,11 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
     byFile.set(construct.checkFileAbsolutePath, work)
   }
 
+  // Read only when a reference is to be written: it reads the files of the
+  // constructs a reference could name.
+  const references = [...byFile.values()].some(work => work.some(({ edits }) => edits.some(edit => 'build' in edit)))
+    ? new WriteBackReferences({ diff, project, cwd })
+    : undefined
   const files: WriteBackPlan['files'] = []
   const applied: WriteBackLine[] = []
   const constructs: WriteBackConstruct[] = []
@@ -1424,7 +1541,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
     const added: { name: string, from: string }[] = []
     // Constructs of one file are edited one after another, each against a
     // fresh parse of the text the previous one produced, so no range is stale.
-    for (const { names, context, edits } of work) {
+    for (const { names, context, edits: planned } of work) {
       const logicalId = context.entry.logicalId
       let source
       let options
@@ -1439,6 +1556,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
         continue
       }
       try {
+        const edits = resolveReferences(planned, source, options, references)
         // A member of a group the splicer refuses takes the rest of its group
         // with it: a period without its unit would mean something else.
         let attempt = edits
@@ -1480,6 +1598,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
           after: linesSpanning(result.text, reparsed.range),
         })
         text = result.text
+        references?.setText(filePath, text)
         for (const name of result.imports) {
           if (!added.some(other => other.name === name.name && other.from === name.from)) {
             added.push(name)
@@ -1506,6 +1625,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
           other.skip(`${file}: ${err.message}`)
         }
         text = original
+        references?.setText(filePath, original)
         lines.length = 0
         edited.length = 0
         added.length = 0
@@ -1528,6 +1648,34 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
     line.type === skip.type && line.logicalId === skip.logicalId && line.property === 'retryStrategy')
   const reported = skipped.filter(skip => !(skip.property === '/doubleCheck' && wroteRetryStrategy(skip)))
   return { files, applied, constructs, skipped: reported, imports }
+}
+
+/**
+ * The edits of one construct with its references ready to build, on the
+ * codegen context of the construct as it sits in `source`.
+ */
+function resolveReferences (
+  planned: FileWork['edits'],
+  source: ParsedSource,
+  options: TSESTree.ObjectExpression,
+  references: WriteBackReferences | undefined,
+): (SourceEdit & EditMeta)[] {
+  let construct: ReturnType<WriteBackReferences['forConstruct']> | undefined
+  return planned.map(edit => {
+    if (!('build' in edit)) {
+      return edit
+    }
+    if (references === undefined) {
+      throw new Error('a reference edit was planned without the project\'s references')
+    }
+    construct ??= references.forConstruct(source, options)
+    const { path, value, build, replacesLocalEdit, group } = edit
+    return {
+      path, value, replacesLocalEdit, group,
+      helper: 'reference' as const,
+      reference: { context: construct.context, friends: construct.friends, build },
+    }
+  })
 }
 
 /**

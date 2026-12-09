@@ -11,7 +11,7 @@ import { type FriendRegistration, type FriendType, registerFriend } from '../../
 import type { Project, ProjectData } from '../../constructs/project.js'
 import { type ConstructExport, Session } from '../../constructs/session.js'
 import type { DiffEntry, FriendResourceSync } from '../../rest/projects.js'
-import { idKey, physicalIdsFromPlan, REFERENCEABLE_TYPES } from '../deploy-diff/import-shape.js'
+import { idKey, NUMERIC_ID_TYPES, physicalIdsFromPlan, REFERENCEABLE_TYPES } from '../deploy-diff/import-shape.js'
 import { SourceIndex } from '../deploy-diff/source-index.js'
 import { ownExportName } from '../deploy-diff/variable-names.js'
 import { isRelative, loadedModules, moduleCandidates, resolvesTo } from './imports.js'
@@ -63,9 +63,6 @@ export interface ConstructReferences {
   /** `WriteBackReferences.classify` for this construct. */
   classify: (type: string, physicalId: string | number) => Classification
 }
-
-/** The types of the resources whose physical id is a number; the others' is a string. */
-const NUMERIC_ID_TYPES: ReadonlySet<string> = new Set(['check-group', 'alert-channel'])
 
 /**
  * The codegen context of one edited construct. A codegen looks a referenced
