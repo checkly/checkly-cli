@@ -57,14 +57,6 @@ export interface MaintenanceWindowResource {
   silenceAlertsTags?: Array<string>
   silenceAllAlerts?: boolean
   statusPageVisibility?: MaintenanceWindowStatusPageVisibilityResource | null
-  /**
-   * The version (2 or 3) of every status page the window links, by page ID,
-   * which picks `StatusPage.fromId()` or `StatusPageV3.fromId()` for a page
-   * referenced by ID. Only an import plan carries it; without it, the
-   * versions registered on the codegen context decide, and a page known to
-   * neither is referenced as a v3 page.
-   */
-  statusPageVersions?: Record<string, number> | null
 }
 
 const VISIBILITY = 'statusPageVisibility'
@@ -101,18 +93,13 @@ function normalizedVisibility (visibility: MaintenanceWindowStatusPageVisibility
 }
 
 /**
- * A page linked in `statusPages`, of either generation: a v2 page (by
- * `versions`, or else by the version registered on the context) through
- * `StatusPage`, any other through `StatusPageV3`.
+ * A page linked in `statusPages`, of either generation: through `StatusPage`
+ * when the context knows it as a v2 page (see `registerStatusPageVersion`),
+ * through `StatusPageV3` otherwise.
  */
-function valueForLinkedStatusPage (
-  file: GeneratedFile,
-  statusPageId: string,
-  versions: Record<string, number> | null | undefined,
-  context: Context,
-): Value {
-  const version = versions?.[statusPageId] ?? context.statusPageVersion(statusPageId)
-  return valueForStatusPageV3Ref(file, statusPageId, context, version === 2 ? 'StatusPage' : 'StatusPageV3')
+function valueForLinkedStatusPage (file: GeneratedFile, statusPageId: string, context: Context): Value {
+  const fromIdConstruct = context.statusPageVersion(statusPageId) === 2 ? 'StatusPage' : 'StatusPageV3'
+  return valueForStatusPageV3Ref(file, statusPageId, context, fromIdConstruct)
 }
 
 /**
@@ -143,7 +130,6 @@ function refuseUnaffectedStatusPages (visibility: MaintenanceWindowStatusPageVis
 function buildStatusPageVisibility (
   builder: ObjectValueBuilder,
   visibility: MaintenanceWindowStatusPageVisibilityResource,
-  statusPageVersions: Record<string, number> | null | undefined,
   file: GeneratedFile,
   context: Context,
 ): void {
@@ -197,7 +183,7 @@ function buildStatusPageVisibility (
     if (pages) {
       builder.array('statusPages', builder => {
         for (const statusPageId of normalized.statusPageIds) {
-          builder.value(valueForLinkedStatusPage(file, statusPageId, statusPageVersions, context))
+          builder.value(valueForLinkedStatusPage(file, statusPageId, context))
         }
       })
     }
@@ -320,8 +306,7 @@ export class MaintenanceWindowCodegen extends Codegen<MaintenanceWindowResource>
           }
 
           if (resource.statusPageVisibility) {
-            const { statusPageVisibility, statusPageVersions } = resource
-            buildStatusPageVisibility(builder, statusPageVisibility, statusPageVersions, file, context)
+            buildStatusPageVisibility(builder, resource.statusPageVisibility, file, context)
           }
         })
       })

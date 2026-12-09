@@ -16,7 +16,7 @@ import { Session } from '../../../constructs/session.js'
 import { StatusPage } from '../../../constructs/status-page.js'
 import { StatusPageService } from '../../../constructs/status-page-service.js'
 import { StatusPageV3 } from '../../../constructs/status-page-v3.js'
-import type { DiffEntry, ResourceSync } from '../../../rest/projects.js'
+import type { AuxiliaryResourceSync, DiffEntry, ResourceSync } from '../../../rest/projects.js'
 import { idKey, physicalIdsFromPlan } from '../import-shape.js'
 import { renderResourceDiff, type RenderedLine } from '../render.js'
 import { isShapeChangePath } from '../shape-changes.js'
@@ -117,7 +117,13 @@ function plain (lines: RenderedLine[]): string[] {
   })
 }
 
-function render (entry: DiffEntry, local: ResourceSync[], extra: DiffEntry[] = [], pruneRelations = false) {
+function render (
+  entry: DiffEntry,
+  local: ResourceSync[],
+  extra: DiffEntry[] = [],
+  pruneRelations = false,
+  auxiliary?: AuxiliaryResourceSync[],
+) {
   const diff = plan(entry, ...extra)
   return plain(renderResourceDiff({
     entry,
@@ -127,6 +133,7 @@ function render (entry: DiffEntry, local: ResourceSync[], extra: DiffEntry[] = [
     project,
     ids: physicalIdsFromPlan(diff, local),
     pruneRelations,
+    auxiliary,
   }))
 }
 
@@ -336,8 +343,9 @@ describe('renderResourceDiff', () => {
         physicalId: 'mw-uuid',
         action: 'UPDATE',
         changes: [{ path: '/name', origin: 'code', before: 'MW', after: 'MW v2' }],
-        // Versions a preview's deployed row does not carry: no property of
-        // the construct, so neither side prints them.
+        // Versions a window's row carries when the request did not ask for
+        // auxiliary status pages: no property of the construct, so neither
+        // side prints them.
         before: {
           ...window.synthesize(),
           id: 'mw-uuid',
@@ -1779,36 +1787,17 @@ describe('renderResourceDiff for a maintenance window linked to a v2 status page
     expect(lines).toContain(`       StatusPage.fromId('${V2_PAGE_ID}'),`)
   })
 
-  // A page linked in Checkly only, which the code does not reference: its
-  // class comes from the deployed page row the preview reports, if any.
-  // Known by its ID alone it renders as a v3 page, whatever it is.
-  it.each<[string, DiffEntry[], string]>([
-    ['by its deployed row', [{
-      type: 'status-page',
-      logicalId: 'legacy',
-      physicalId: V2_PAGE_ID,
-      action: 'UPDATE',
-      changes: [],
-      before: { id: V2_PAGE_ID, name: 'Legacy', url: 'legacy', cards: [] },
-    }], 'StatusPage'],
-    ['by the explicit version of its deployed row', [{
-      type: 'status-page',
-      logicalId: 'legacy',
-      physicalId: V2_PAGE_ID,
-      action: 'UPDATE',
-      changes: [],
-      before: { id: V2_PAGE_ID, version: 2, name: 'Legacy', url: 'legacy' },
-    }], 'StatusPage'],
-    ['as a v3 page when its deployed row says 3, whatever else it holds', [{
-      type: 'status-page',
-      logicalId: 'acme',
-      physicalId: V2_PAGE_ID,
-      action: 'UPDATE',
-      changes: [],
-      before: { id: V2_PAGE_ID, version: 3, name: 'ACME', url: 'acme', cards: [] },
-    }], 'StatusPageV3'],
-    ['as a v3 page when known by its ID alone', [], 'StatusPageV3'],
-  ])('renders a page linked only in Checkly %s', (_, extra, construct) => {
+  // A page linked in Checkly only, which the code does not reference: the
+  // preview's auxiliary entry for it gives its class and name. Known by its
+  // ID alone it renders as a v3 page, whatever it is.
+  const auxiliaryPage = (version: number): AuxiliaryResourceSync =>
+    ({ type: 'status-page', physicalId: V2_PAGE_ID, payload: { id: V2_PAGE_ID, name: 'Legacy', version } })
+  it.each<[string, AuxiliaryResourceSync[] | undefined, string]>([
+    ['by the preview\'s auxiliary v2 page', [auxiliaryPage(2)], 'StatusPage.fromId(\'%s\'), // Legacy'],
+    ['by the preview\'s auxiliary v3 page', [auxiliaryPage(3)], 'StatusPageV3.fromId(\'%s\'), // Legacy'],
+    ['skipping an auxiliary page of an unknown version', [auxiliaryPage(4)], 'StatusPageV3.fromId(\'%s\'),'],
+    ['as a v3 page when known by its ID alone', undefined, 'StatusPageV3.fromId(\'%s\'),'],
+  ])('renders a page linked only in Checkly %s', (_, auxiliary, reference) => {
     const service = StatusPageService.fromId(SERVICE_ID)
     const window = new MaintenanceWindow('mw', {
       name: 'MW',
@@ -1827,10 +1816,39 @@ describe('renderResourceDiff for a maintenance window linked to a v2 status page
         redactions: [],
       },
       sent(window, [service]),
-      extra,
+      [],
+      false,
+      auxiliary,
     )
     expect(lines.join('\n')).not.toContain('could not render')
-    expect(lines).toContain(`-      ${construct}.fromId('${V2_PAGE_ID}'),`)
+    expect(lines).toContain(`-      ${reference.replace('%s', V2_PAGE_ID)}`)
+  })
+
+  it('keeps the class of a page the code declares over a preview\'s auxiliary entry', () => {
+    const page = StatusPage.fromId(V2_PAGE_ID)
+    const service = StatusPageService.fromId(SERVICE_ID)
+    const window = new MaintenanceWindow('mw', {
+      name: 'MW',
+      tags: ['prod'],
+      ...dates,
+      statusPageVisibility: { enabled: true, severity: 'MAJOR', statusPages: [page], services: [service] },
+    })
+    const lines = render(
+      {
+        type: 'maintenance-window',
+        logicalId: 'mw',
+        physicalId: 'mw-uuid',
+        action: 'UPDATE',
+        changes: [{ path: '/statusPageVisibility/severity', origin: 'code', before: 'MINOR', after: 'MAJOR' }],
+        before: deployedWindow({ statusPageVisibility: { ...visibility, severity: 'MINOR' } }),
+        redactions: [],
+      },
+      sent(window, [page, service]),
+      [],
+      false,
+      [auxiliaryPage(3)],
+    )
+    expect(lines).toContain(`       StatusPage.fromId('${V2_PAGE_ID}'), // Legacy`)
   })
 })
 

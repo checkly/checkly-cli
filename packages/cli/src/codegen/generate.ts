@@ -6,6 +6,7 @@ import { ConstructCodegen, sortResources } from '../constructs/construct-codegen
 import { IMPORT_REFUSED_CHECK_TYPES } from '../constructs/check-codegen.js'
 import { Context, type ProjectDefaults, type ReferencedNames } from '../constructs/internal/codegen/index.js'
 import { isSnippet, parseSnippetDependencies } from '../constructs/internal/codegen/snippet.js'
+import type { StatusPageVersion } from '../constructs/internal/codegen/context.js'
 import type { ConstructExport } from '../constructs/session.js'
 import type { AuxiliaryResourceSync, FriendResourceSync } from '../rest/projects.js'
 
@@ -24,7 +25,10 @@ export interface GenerateResource {
  * snippet as its payload), and the private locations a check or group is
  * assigned to that are not among the resources (`private-location`, with
  * the payload `{ id, slugName }`; other fields are ignored), which the
- * generated code then refers to by slug name.
+ * generated code then refers to by slug name, and the status pages a
+ * maintenance window links that are not among the resources (`status-page`,
+ * with the payload `{ id, name, version }`), which the generated code refers
+ * to with `fromId()` on the class of the page's version, named in a comment.
  */
 export interface GenerateChanges<R extends GenerateResource = GenerateResource> {
   resources: R[]
@@ -154,6 +158,64 @@ export function auxiliaryPrivateLocation (
   return { physicalId, slugName }
 }
 
+/**
+ * The status page an auxiliary `status-page` resource describes. Its ID (the
+ * payload's `id`, or the resource's physical ID) and name must be strings,
+ * and its version 2 or 3.
+ *
+ * @throws Error if the resource does not describe a status page.
+ */
+export function auxiliaryStatusPage (
+  resource: AuxiliaryResourceSync,
+): { physicalId: string, name: string, version: StatusPageVersion } {
+  const payload = resource.payload
+  const physicalId = payload?.id ?? resource.physicalId
+  const name = payload?.name
+  const version = payload?.version
+  if (typeof physicalId !== 'string' || typeof name !== 'string' || (version !== 2 && version !== 3)) {
+    throw new Error(`Invalid auxiliary status page`)
+  }
+  return { physicalId, name, version }
+}
+
+/**
+ * Makes an auxiliary status page known to the codegens: its version picks
+ * the class of a `fromId()` reference to it, and its name is the comment
+ * beside that reference.
+ */
+export function registerAuxiliaryStatusPage (
+  context: Context,
+  page: { physicalId: string, name: string, version: StatusPageVersion },
+): void {
+  context.registerStatusPageVersion(page.physicalId, page.version)
+  context.registerReferencedName('status-page', page.physicalId, page.name)
+}
+
+/**
+ * Registers every valid auxiliary status page of `auxiliary` (see
+ * `registerAuxiliaryStatusPage`), for a rendering that must not throw: a
+ * non-object, an entry of another type, and a status page
+ * `auxiliaryStatusPage` refuses are skipped, so a reference to such a page
+ * stays `StatusPageV3.fromId()` without a name.
+ */
+export function registerValidAuxiliaryStatusPages (
+  context: Context,
+  auxiliary: readonly unknown[] | undefined,
+): void {
+  for (const resource of Array.isArray(auxiliary) ? auxiliary : []) {
+    if (typeof resource !== 'object' || resource === null || (resource as { type?: unknown }).type !== 'status-page') {
+      continue
+    }
+    let page: ReturnType<typeof auxiliaryStatusPage>
+    try {
+      page = auxiliaryStatusPage(resource as AuxiliaryResourceSync)
+    } catch {
+      continue
+    }
+    registerAuxiliaryStatusPage(context, page)
+  }
+}
+
 type FriendType = FriendResourceSync['type']
 
 type FriendRegistration<T extends FriendType> = (
@@ -265,6 +327,10 @@ export function generateIntoProgram<R extends GenerateResource> (
           case 'private-location': {
             const { physicalId, slugName } = auxiliaryPrivateLocation(resource)
             context.registerAuxiliaryPrivateLocationSlug(physicalId, slugName)
+            break
+          }
+          case 'status-page': {
+            registerAuxiliaryStatusPage(context, auxiliaryStatusPage(resource))
             break
           }
           default:

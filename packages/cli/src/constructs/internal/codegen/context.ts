@@ -318,11 +318,29 @@ export class Context {
     this.#declaredPrivateLocationSlugs = options.declaredPrivateLocationSlugs ?? new Set()
   }
 
-  /** The name of a resource referenced by ID, if known (see `ContextOptions.referencedNames`). */
+  /**
+   * The name of a resource referenced by ID, if known: from
+   * `ContextOptions.referencedNames`, or else as registered with
+   * `registerReferencedName`.
+   */
   referencedName (type: ReferencedResourceType, physicalId: string | number): string | undefined {
     const names = this.#referencedNames[type]
     const key = String(physicalId)
-    return names !== undefined && Object.hasOwn(names, key) ? names[key] : undefined
+    return names !== undefined && Object.hasOwn(names, key)
+      ? names[key]
+      : this.#registeredNames.get(`${type}\0${key}`)
+  }
+
+  /**
+   * Records the name of a resource the code may refer to by ID, such as an
+   * auxiliary status page. A name `ContextOptions.referencedNames` gives
+   * takes precedence, and the first registration of a resource wins.
+   */
+  registerReferencedName (type: ReferencedResourceType, physicalId: string | number, name: string): void {
+    const key = `${type}\0${String(physicalId)}`
+    if (!this.#registeredNames.has(key)) {
+      this.#registeredNames.set(key, name)
+    }
   }
 
   /** Whether the code being rendered spells out the property at `path` (see `ContextOptions.spelledOut`). */
@@ -369,6 +387,7 @@ export class Context {
   #statusPageVariablesByPhysicalId = new Map<string, GeneratedVariableLocator>()
   #statusPageFriendVariablesByPhysicalId = new Map<string, FriendVariableLocator>()
   #statusPageVersionsByPhysicalId = new Map<string, StatusPageVersion>()
+  #registeredNames = new Map<string, string>()
 
   #statusPageComponentVariablesByPhysicalId = new Map<string, GeneratedVariableLocator>()
   #statusPageComponentFriendVariablesByPhysicalId = new Map<string, FriendVariableLocator>()

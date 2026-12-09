@@ -973,13 +973,9 @@ describe('generateConstructDiff', () => {
       statusPageVisibility: visibility,
     }
 
-    it('renders each linked page by its class, as the window\'s statusPageVersions give it', () => {
-      const lines = plain(generateConstructDiff({
-        resource: {
-          type: 'maintenance-window',
-          logicalId: 'mw',
-          payload: { ...window, statusPageVersions: { [V3_PAGE_ID]: 3, [V2_PAGE_ID]: 2 } },
-        },
+    const drift = (payload: Record<string, unknown>, auxiliary?: GenerateDiffInput['auxiliary']) =>
+      plain(generateConstructDiff({
+        resource: { type: 'maintenance-window', logicalId: 'mw', payload },
         deployed: {
           ...window,
           statusPageVisibility: { ...visibility, severity: 'MINOR', statusPageIds: [{ ref: 'acme' }, { ref: 'legacy' }] },
@@ -987,16 +983,30 @@ describe('generateConstructDiff', () => {
         changes: [{ path: '/statusPageVisibility/severity', before: 'MINOR', after: 'MAJOR' }],
         redactions: [],
         references: [
-          { type: 'status-page', logicalId: 'acme', physicalId: V3_PAGE_ID, name: 'ACME' },
-          { type: 'status-page', logicalId: 'legacy', physicalId: V2_PAGE_ID, name: 'Legacy' },
+          { type: 'status-page', logicalId: 'acme', physicalId: V3_PAGE_ID },
+          { type: 'status-page', logicalId: 'legacy', physicalId: V2_PAGE_ID },
         ],
+        auxiliary,
       }, { context: Infinity }))
+
+    it('renders each linked page by the class and name its auxiliary entry gives', () => {
+      const lines = drift(window, [
+        { type: 'status-page', physicalId: V3_PAGE_ID, payload: { id: V3_PAGE_ID, name: 'ACME', version: 3 } },
+        { type: 'status-page', physicalId: V2_PAGE_ID, payload: { id: V2_PAGE_ID, name: 'Legacy', version: 2 } },
+        // Not a status page this codegen takes: ignored, as an invalid private location is.
+        { type: 'status-page', physicalId: 'other', payload: { id: 'other', version: 2 } },
+      ])
       expect(changedLines(lines)).toEqual([
         '-    severity: \'MINOR\',',
         '+    severity: \'MAJOR\',',
       ])
       expect(lines).toContain(`       StatusPageV3.fromId('${V3_PAGE_ID}'), // ACME`)
       expect(lines).toContain(`       StatusPage.fromId('${V2_PAGE_ID}'), // Legacy`)
+    })
+
+    it('takes no class from the window\'s statusPageVersions: without an auxiliary entry a page is a v3 page', () => {
+      const lines = drift({ ...window, statusPageVersions: { [V3_PAGE_ID]: 3, [V2_PAGE_ID]: 2 } })
+      expect(lines).toContain(`       StatusPageV3.fromId('${V2_PAGE_ID}'),`)
       expect(lines.join('\n')).not.toContain('statusPageVersions')
     })
 

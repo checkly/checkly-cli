@@ -12,7 +12,7 @@ import { importVariableNames, type RenderedLine } from '../services/deploy-diff/
 import type { DiffLine } from '../services/deploy-diff/diff-lines.js'
 import { renderDriftDiff } from '../services/deploy-diff/drift.js'
 import { idKey } from '../services/deploy-diff/import-shape.js'
-import { auxiliaryPrivateLocation, type GenerateResource } from './generate.js'
+import { auxiliaryPrivateLocation, type GenerateResource, registerValidAuxiliaryStatusPages } from './generate.js'
 
 /**
  * One property of the resource that changed since its last deploy, as a
@@ -101,9 +101,13 @@ export interface GenerateDiffInput {
    * Account data the code refers to, as `GenerateChanges.auxiliary` takes
    * it: the private locations a check or group is assigned to
    * (`private-location`, with the payload `{ id, slugName }`), which both
-   * sides then refer to by slug name, as `generateConstructFiles` does. Any
-   * other type, and a private location without a string ID and slug name,
-   * is ignored and leaves the reference as `fromId()`.
+   * sides then refer to by slug name, as `generateConstructFiles` does, and
+   * the status pages a maintenance window links (`status-page`, with the
+   * payload `{ id, name, version }`), which both sides refer to with
+   * `fromId()` on the class of the page's version, named in a comment. Any
+   * other type, and an entry `generateConstructFiles` would refuse, is
+   * ignored and leaves the reference as `fromId()` (a status page's on
+   * `StatusPageV3`).
    */
   auxiliary?: AuxiliaryResourceSync[]
 }
@@ -194,9 +198,9 @@ function playwrightConfigRelativeTo (resource: GenerateResource | undefined): Pl
 }
 
 /**
- * Registers the auxiliary private locations' slugs on the context of each
- * side. One that `generateConstructFiles` would refuse is skipped, since a
- * diff never throws.
+ * Registers the auxiliary private locations' slugs, and the auxiliary status
+ * pages' versions and names, on the context of each side. One that
+ * `generateConstructFiles` would refuse is skipped, since a diff never throws.
  */
 function registerAuxiliary (
   auxiliary: AuxiliaryResourceSync[] | undefined,
@@ -216,6 +220,7 @@ function registerAuxiliary (
     for (const { physicalId, slugName } of slugs) {
       context.registerAuxiliaryPrivateLocationSlug(physicalId, slugName)
     }
+    registerValidAuxiliaryStatusPages(context, auxiliary)
   }
 }
 
@@ -235,6 +240,8 @@ function redactionOf (rule: GenerateDiffRedaction): GenerateDiffRedaction {
  * A private location `auxiliary` lists renders as its slug name on both
  * sides, as `generateConstructFiles` renders it, unless its slug is in
  * `declaredPrivateLocationSlugs`.
+ * A status page `auxiliary` lists is referred to on both sides as
+ * `generateConstructFiles` refers to it.
  *
  * A Playwright check suite's `playwrightConfigPath` reads as
  * `generateConstructFiles` writes it for the suite as it is now, on both

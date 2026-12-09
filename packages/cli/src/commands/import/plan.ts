@@ -317,8 +317,9 @@ future deployments include the imported resources.`
         filters,
         friends,
         // Lets the generated code refer to an external private location by
-        // its slug name rather than its ID.
-        auxiliaryTypes: ['private-location'],
+        // its slug name rather than its ID, and to an external status page
+        // with the construct of its version, named in a comment.
+        auxiliaryTypes: ['private-location', 'status-page'],
       })
       if (!plan) {
         return

@@ -686,7 +686,9 @@ export default class Deploy extends AuthCommand {
       project,
       verbose,
       pruneRelations,
-      rendering: plan !== undefined ? { plan: plan.diff, local: projectPayload.resources } : undefined,
+      rendering: plan !== undefined
+        ? { plan: plan.diff, local: projectPayload.resources, auxiliary: plan.auxiliary }
+        : undefined,
       planToken,
     })
 
@@ -871,7 +873,9 @@ export default class Deploy extends AuthCommand {
           project,
           verbose,
           pruneRelations,
-          rendering: plan !== undefined ? { plan: plan.diff, local: projectPayload.resources } : undefined,
+          rendering: plan !== undefined
+            ? { plan: plan.diff, local: projectPayload.resources, auxiliary: plan.auxiliary }
+            : undefined,
         }))
       }
       await setTimeout(500)

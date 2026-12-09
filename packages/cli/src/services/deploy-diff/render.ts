@@ -2,7 +2,8 @@ import type { Context } from '../../constructs/internal/codegen/index.js'
 import type { Project } from '../../constructs/project.js'
 import { Session } from '../../constructs/session.js'
 import { StatusPage, StatusPageRef } from '../../constructs/status-page.js'
-import type { DiffChange, DiffEntry, ResourceSync } from '../../rest/projects.js'
+import { registerValidAuxiliaryStatusPages } from '../../codegen/generate.js'
+import type { AuxiliaryResourceSync, DiffChange, DiffEntry, ResourceSync } from '../../rest/projects.js'
 import {
   blankRedacted,
   carriesMarker,
@@ -10,7 +11,6 @@ import {
   idKey,
   type PhysicalIds,
   UNRENDERED_KEYS,
-  registerDeployedStatusPageVersions,
   registerProject,
   relationResourcesForAfter,
   relationResourcesFromBefore,
@@ -54,6 +54,12 @@ export interface RenderResourceInput {
   spelledOut?: ReadonlySet<string>
   /** The most lines a diff may take before the listing is printed instead. */
   maxLines?: number
+  /**
+   * The preview's auxiliary resources: the status pages the deployed
+   * maintenance windows link, whose versions and names the rendering refers
+   * to them by.
+   */
+  auxiliary?: readonly AuxiliaryResourceSync[]
 }
 
 /**
@@ -88,7 +94,7 @@ function originNote (change: DiffChange): string {
 
 export function renderResourceDiff (input: RenderResourceInput): RenderedLine[] {
   const { entry, local, localResources, diff, project, ids, ...options } = input
-  const { pruneRelations, variableNames, spelledOut, maxLines } = options
+  const { pruneRelations, variableNames, spelledOut, maxLines, auxiliary } = options
   const lines: RenderedLine[] = []
   const changes = entry.changes ?? []
   // A secret is shown inline, masked, with `(changed)` on the element the
@@ -104,7 +110,7 @@ export function renderResourceDiff (input: RenderResourceInput): RenderedLine[] 
     lines.push(
       ...renderShown(
         shown, marked, entry, local, localResources, diff, project, ids,
-        { pruneRelations, variableNames, spelledOut, maxLines },
+        { pruneRelations, variableNames, spelledOut, maxLines, auxiliary },
       ),
     )
   } catch (cause) {
@@ -150,9 +156,9 @@ function renderShown (
   diff: readonly DiffEntry[],
   project: Project,
   ids: PhysicalIds,
-  options: Pick<RenderResourceInput, 'pruneRelations' | 'variableNames' | 'spelledOut' | 'maxLines'>,
+  options: Pick<RenderResourceInput, 'pruneRelations' | 'variableNames' | 'spelledOut' | 'maxLines' | 'auxiliary'>,
 ): RenderedLine[] {
-  const { pruneRelations, variableNames, spelledOut, maxLines } = options
+  const { pruneRelations, variableNames, spelledOut, maxLines, auxiliary } = options
   // A secret change withholds the list it is in whole, plain siblings' edits
   // included, so the construct diff — both sides blanked — is the only place
   // such an edit shows: an entry with a secret change is rendered even when
@@ -233,7 +239,7 @@ function renderShown (
         // The project's own pages first: their classes are certain, and the
         // first version registered for a page is the one kept.
         registerProjectStatusPageVersions(context, project, ids)
-        registerDeployedStatusPageVersions(context, diff)
+        registerValidAuxiliaryStatusPages(context, auxiliary)
         registerProject(context, program, project, ids, variableNames)
       },
     },
