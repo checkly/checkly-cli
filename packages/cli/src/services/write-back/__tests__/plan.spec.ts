@@ -264,11 +264,7 @@ describe('planWriteBack', () => {
     expect(plan.applied.map(line => [line.property, line.rendered])).toEqual([
       ['tags', '[\'a\', \'b\']'],
       ['request.headers', `[
-      {
-        key: 'x',
-        value: '1',
-        locked: false,
-      },
+      { key: 'x', value: '1', locked: false },
     ]`],
     ])
   })
@@ -758,9 +754,7 @@ new UrlMonitor('url', {
     expect(plan.skipped.map(describeSkip)).toEqual([])
     expect(plan.applied.map(line => [line.logicalId, line.property, line.rendered])).toEqual([
       ['api', 'frequency', 'Frequency.EVERY_30S'],
-      ['api', 'retryStrategy', `RetryStrategyBuilder.fixedStrategy({
-    maxRetries: 3,
-  })`],
+      ['api', 'retryStrategy', 'RetryStrategyBuilder.fixedStrategy({ maxRetries: 3 })'],
       ['api', 'alertEscalationPolicy', `AlertEscalationBuilder.runBasedEscalation(3, {
     amount: 0,
     interval: 5,
@@ -2405,12 +2399,8 @@ new MaintenanceWindow('without', {
     severity: 'MAJOR',
     notifyOnStart: true,
     notifyBefore: [
-      {
-        hours: 1,
-      },
-      {
-        days: 1,
-      },
+      { hours: 1 },
+      { days: 1 },
     ],
     autoEnd: false,
     statusPages: [
@@ -2424,10 +2414,7 @@ new MaintenanceWindow('without', {
       {
         statusPage: page,
         components: [
-          {
-            component: api,
-            status: 'DEGRADED_PERFORMANCE',
-          },
+          { component: api, status: 'DEGRADED_PERFORMANCE' },
         ],
       },
     ],
@@ -2455,7 +2442,7 @@ new MaintenanceWindow('without', {
       ['statusPageVisibility.statusPages', undefined, '[ page, StatusPageV3.fromId(\'p-other\'), ]'],
       ['statusPageVisibility.services', undefined, '[ service, ]'],
       ['statusPageVisibility.componentConfigs', undefined,
-        '[ { statusPage: page, components: [ { component: api, status: \'DEGRADED_PERFORMANCE\', }, ], }, ]'],
+        '[ { statusPage: page, components: [ { component: api, status: \'DEGRADED_PERFORMANCE\' }, ], }, ]'],
     ])
     expect(result.imports).toEqual([{
       file: 'windows.check.ts',
@@ -2645,6 +2632,45 @@ new MaintenanceWindow('without', {
         { path: `/statusPageVisibility/statusPageIds/${PAGE}`, origin: 'code', after: { $ref: 'page' } },
         { path: `/statusPageVisibility/serviceIds/${key({ $ref: 'service' })}`, origin: 'remote', after: { $ref: 'service' } },
       ])).toEqual([])
+    })
+
+    it('keeps the layout its own component configs were written in', async () => {
+      await declareLinked(`    statusPages: [page, StatusPageV3.fromId('p-other')],
+    services: [service],
+    componentConfigs: [
+      {
+        statusPage: page,
+        components: [
+          { component: api, status: 'DEGRADED_PERFORMANCE' },
+        ],
+      },
+    ],
+`, ({ page, api, service }) => ({
+        statusPages: [page, StatusPageV3.fromId('p-other')],
+        services: [service],
+        componentConfigs: [{ statusPage: page, components: [{ component: api, status: 'DEGRADED_PERFORMANCE' }] }],
+      }))
+      const OTHER = key({ $id: 'c-other' })
+      const result = await plan(window('with', [
+        { path: `/statusPageVisibility/componentConfigs/${PAGE}/components/${OTHER}/componentId`, origin: 'remote', after: { $id: 'c-other' } },
+        { path: `/statusPageVisibility/componentConfigs/${PAGE}/components/${OTHER}/status`, origin: 'remote', after: 'MAJOR_OUTAGE' },
+      ], {
+        componentConfigs: [{
+          statusPageId: 'p1',
+          affectAllComponents: false,
+          components: [{ componentId: 'c-api', status: 'DEGRADED_PERFORMANCE' }, { componentId: 'c-other', status: 'MAJOR_OUTAGE' }],
+        }],
+      }))
+      expect(result.skipped.map(describeSkip)).toEqual([])
+      expect(result.files[0].text).toContain(`    componentConfigs: [
+      {
+        statusPage: page,
+        components: [
+          { component: api, status: 'DEGRADED_PERFORMANCE' },
+          { component: StatusPageV3Component.fromId('c-other'), status: 'MAJOR_OUTAGE' },
+        ],
+      },
+    ],`)
     })
 
     it('empties the services the code spells out when Checkly affects every service', async () => {

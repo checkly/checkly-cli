@@ -42,7 +42,10 @@ import {
   Value,
 } from '../../sourcegen/index.js'
 import { type ModuleImport, moduleDeclarations, resolvesTo } from './imports.js'
-import { isPlainLiteral, layoutList, type LiteralEdit, quoteString, renderKey, type SourceStyle } from './literal-edit.js'
+import {
+  fitsLine, isPlainLiteral, layoutList, type LiteralEdit, objectInline, quoteString, renderKey, type SourceStyle,
+  type ValueLayout,
+} from './literal-edit.js'
 import { type ReferenceFriend, WriteBackContext } from './references.js'
 import { checklyBindings, memberName, type Node, type ParsedSource, WriteBackSkipped } from './source-file.js'
 
@@ -528,21 +531,16 @@ export function isReplaceableReference (
   return replaceable(node)
 }
 
-export interface ExpressionLayout {
-  /** The indentation of the line the expression starts on. */
-  column: string
-  /** Whether objects and lists inside stay on one line, as the replaced node did. */
-  inline: boolean
-  /** Whether a multi-line object or list ends its last member with a comma. */
-  trailingComma: boolean
+export interface ExpressionLayout extends ValueLayout {
   /** The local name of each class the expression references, where the file binds it under another. */
   locals: ReadonlyMap<string, string>
 }
 
 /**
- * The source text of a sourcegen expression in the file's style. Objects
- * keep the order the codegen gave them (its own sorter), so the text is
- * the one `checkly import` would print, reindented and requoted.
+ * The source text of a sourcegen expression in the file's style, laid out
+ * as `renderValue` lays out a value; a reference (a name, or a `fromId()`
+ * call) counts as a scalar there. Objects keep the member order the codegen
+ * gave them (its own sorter), which is the order `checkly import` prints.
  *
  * @throws WriteBackSkipped for a value class the codegen never produces for
  * these properties and this renderer does not spell.
@@ -553,7 +551,7 @@ export function renderExpression (value: Value, style: SourceStyle, layout: Expr
   // The name a `fromId` reference carries as a comment is not written: the
   // code names the resource by its own means.
   if (value instanceof TrailingCommentValue) {
-    return renderExpression(value.value, style, layout)
+    return renderExpression(withoutComments(value), style, layout)
   }
   if (value instanceof IdentifierValue) {
     return layout.locals.get(value.value) ?? value.value
@@ -589,24 +587,59 @@ export function renderExpression (value: Value, style: SourceStyle, layout: Expr
     return 'null'
   }
   if (value instanceof ArrayValue) {
-    return layoutList('[', value.value.map(nested), ']', style, layout)
+    const elements = value.value.map(element => {
+      if (layout.objects === undefined && element instanceof ObjectValue
+        && element.value.every(property => isPlainMember(property.value))) {
+        const inline = renderExpression(element, style, { ...layout, column: inner, inline: true })
+        if (fitsLine(inner, inline)) {
+          return inline
+        }
+      }
+      return nested(element)
+    })
+    return layoutList('[', elements, ']', style, layout)
   }
   if (value instanceof ObjectValue) {
     const sorter = value.options?.sort ?? sortObjectPropertiesByOrderAndName
     const members = [...value.value].sort(sorter).map(property => {
       const rendered = nested(property.value)
       // A variable named like its key is written shorthand (`{ component }`).
-      let inner = property.value
-      while (inner instanceof TrailingCommentValue) {
-        inner = inner.value
-      }
-      return inner instanceof IdentifierValue && rendered === property.name
+      return withoutComments(property.value) instanceof IdentifierValue && rendered === property.name
         ? rendered
         : `${renderKey(property.name, style.quote)}: ${rendered}`
     })
-    return layoutList('{', members, '}', style, layout)
+    const plain = value.value.every(property => isPlainMember(property.value))
+    const single = value.value.length === 1 && isScalarValue(value.value[0].value)
+    return layoutList('{', members, '}', style, { ...layout, inline: objectInline(layout, plain, single) })
   }
   throw new WriteBackSkipped(`a ${value.constructor.name} cannot be written into the code`)
+}
+
+/** `value` without the comments sourcegen wraps around it. */
+function withoutComments (value: Value): Value {
+  while (value instanceof TrailingCommentValue) {
+    value = value.value
+  }
+  return value
+}
+
+function isScalarValue (value: Value): boolean {
+  return value instanceof StringValue || value instanceof NumberValue || value instanceof BooleanValue
+    || value instanceof NullValue
+}
+
+/**
+ * Whether a member value keeps the object holding it short enough to stay
+ * on one line: a scalar, or a reference (a name, or a `fromId()` call).
+ */
+function isPlainMember (member: Value): boolean {
+  const value = withoutComments(member)
+  if (value instanceof CallExpressionValue) {
+    const { callee, args } = value
+    return callee instanceof MemberExpressionValue && callee.property instanceof IdentifierValue
+      && callee.property.value === 'fromId' && args.value.every(isScalarValue)
+  }
+  return isScalarValue(value) || value instanceof IdentifierValue
 }
 
 /**

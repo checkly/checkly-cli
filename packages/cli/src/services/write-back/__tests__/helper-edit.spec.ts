@@ -21,8 +21,10 @@ import { ObjectProperty } from '../../../sourcegen/object.js'
 import { valueForCheckGroupFromId } from '../../../constructs/check-group-codegen.js'
 import { Context } from '../../../constructs/internal/codegen/index.js'
 import {
+  array,
   ArrayValue,
   type GeneratedFile,
+  ident,
   IdentifierValue,
   NumberValue,
   ObjectValue,
@@ -83,7 +85,29 @@ new ApiCheck('api', {
 `
 
 describe('buildHelperValue and renderExpression', () => {
-  it('renders every kind of helper the way checkly import spells it, in the file style', () => {
+  it('keeps a list element of scalars and references on one line where it fits, and one scalar member anywhere', () => {
+    const list = array(builder => builder
+      .object(b => b.ident('component', 'api').string('status', 'DEGRADED_PERFORMANCE'))
+      .object(b => b.expr('component', ident('StatusPageV3Component'), e => e.member(ident('fromId')).call(a => a.string('c-1'))))
+      .object(b => b.string('description', 'x'.repeat(60)).number('order', 1))
+      .object(b => b.ident('component', 'api').array('tags', a => a.string('t'))))
+    expect(renderExpression(list, STYLE, { ...LAYOUT, column: '  ' })).toBe(`[
+    { component: api, status: 'DEGRADED_PERFORMANCE' },
+    { component: StatusPageV3Component.fromId('c-1') },
+    {
+      description: '${'x'.repeat(60)}',
+      order: 1,
+    },
+    {
+      component: api,
+      tags: [
+        't',
+      ],
+    },
+  ]`)
+  })
+
+  it('renders every kind of helper the way the construct spells it, in the file style', () => {
     const render = (edit: HelperEdit, layout = LAYOUT, style = STYLE) => {
       const { value } = buildHelperValue(edit)
       return renderExpression(value, style, layout)
@@ -391,6 +415,26 @@ new ApiCheck('api', { retryStrategy: Retry.linearStrategy({ maxRetries: 2 }) })
     expect(result.text).toContain(`{ retryStrategy: Retry.exponentialStrategy({ baseBackoffSeconds: 5 }) }`)
   })
 
+  it('keeps the form of the objects in a replaced expression, and puts short ones in new text on one line', () => {
+    const expanded = `import { ApiCheck, RetryStrategyBuilder } from 'checkly/constructs'
+new ApiCheck('api', {
+  retryStrategy: RetryStrategyBuilder.fixedStrategy({
+    maxRetries: 2,
+    sameRegion: false,
+  }),
+})
+`
+    expect(apply('a.ts', expanded, [retry({ type: 'FIXED', maxRetries: 3 })]).text)
+      .toContain(`fixedStrategy({\n    maxRetries: 3,\n  })`)
+    const inline = expanded.replace('({\n    maxRetries: 2,\n    sameRegion: false,\n  })', '({ maxRetries: 2 })')
+    expect(apply('a.ts', inline, [retry({ type: 'FIXED', maxRetries: 3, sameRegion: false })]).text)
+      .toContain('fixedStrategy({ maxRetries: 3, sameRegion: false })')
+    // A property the code lacks has no form to copy.
+    const none = `import { ApiCheck, RetryStrategyBuilder } from 'checkly/constructs'\nnew ApiCheck('api', {\n  name: 'API',\n})\n`
+    expect(apply('a.ts', none, [retry({ type: 'FIXED', maxRetries: 3 })]).text)
+      .toContain('  retryStrategy: RetryStrategyBuilder.fixedStrategy({ maxRetries: 3 }),\n')
+  })
+
   it('keeps the trailing-comma habit of the lists inside a replaced expression, or of the options', () => {
     const withComma = `import { ApiCheck, RetryStrategyBuilder } from 'checkly/constructs'
 new ApiCheck('api', {
@@ -528,7 +572,7 @@ new ApiCheck('api', { retryStrategy: RetryStrategyBuilder.fixedStrategy({ sameRe
     expect(result.text).toBe(text)
   })
 
-  it('renders what sourcegen would print, up to the style', () => {
+  it('keeps the member order sourcegen prints, and its layout where no object is kept on one line', () => {
     // sourcegen prints with two spaces, LF, single quotes and a trailing comma on every block member.
     const edits: HelperEdit[] = [
       retry({ type: 'LINEAR', baseBackoffSeconds: 10, maxRetries: 3, sameRegion: false, onlyOn: 'NETWORK_ERROR' }),

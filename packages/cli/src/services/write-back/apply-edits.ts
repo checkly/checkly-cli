@@ -24,6 +24,7 @@ import {
   type AppliedEdit,
   detectStyle,
   type EditResult,
+  type ValueLayout,
   evaluateLiteral,
   indentationAt,
   insertionSplice,
@@ -153,10 +154,14 @@ export function applyEdits (
         // node holds; a node without one (a number, a constant, null) is laid
         // out like the object holding it, as an inserted member would be.
         const model = firstList(node) ?? resolution.parent
+        // Its objects of scalars copy the form of the first such object it
+        // holds; the containers around them do not decide it.
+        const object = firstOf(node, isPlainObjectNode)
         const rendered = render(source, options.range[0], style, edit, helper, spelledOut, {
           column: indentationAt(text, node.range[0]),
           inline: !isMultiLine(text, model),
           trailingComma: trailingCommaOf(source, model) !== undefined,
+          objects: object === undefined ? undefined : isMultiLine(text, object) ? 'expanded' : 'inline',
         }, node)
         // Nothing to do when the code already holds the value: the same
         // text, or for an expression the same structure however spelled.
@@ -361,7 +366,7 @@ function render (
   edit: SourceEdit,
   helper: HelperEdit | undefined,
   spelledOut: ReadonlySet<string>,
-  layout: { column: string, inline: boolean, trailingComma: boolean },
+  layout: ValueLayout,
   node?: Node,
 ): Rendered {
   const at = edit.path.join('.')
@@ -418,12 +423,37 @@ function render (
   return { edit, text: rendered, form: 'helper', expression: { value: built.value, locals }, needs, modules }
 }
 
-/** The first array or object literal in `node`, itself included, in source order. */
-function firstList (node: Node): TSESTree.ArrayExpression | TSESTree.ObjectExpression | undefined {
+/** The first node in `node`, itself included, in source order, that `test` holds for. */
+function firstOf<T extends Node> (node: Node, test: (inner: Node) => inner is T): T | undefined {
   for (const inner of walk(node)) {
-    if (inner.type === 'ArrayExpression' || inner.type === 'ObjectExpression') {
+    if (test(inner)) {
       return inner
     }
   }
   return undefined
+}
+
+/** The first array or object literal in `node`, itself included. */
+function firstList (node: Node): TSESTree.ArrayExpression | TSESTree.ObjectExpression | undefined {
+  return firstOf(node, (inner): inner is TSESTree.ArrayExpression | TSESTree.ObjectExpression =>
+    inner.type === 'ArrayExpression' || inner.type === 'ObjectExpression')
+}
+
+/**
+ * Whether a node is an object whose members are all scalars or references
+ * (a name, or a `fromId()` call with literal arguments): the objects the
+ * renderer may keep on one line.
+ */
+function isPlainObjectNode (node: Node): node is TSESTree.ObjectExpression {
+  const plainMember = (value: Node): boolean => {
+    if (value.type === 'CallExpression') {
+      const { callee } = value
+      return callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier'
+        && callee.property.name === 'fromId' && value.arguments.every(plainMember)
+    }
+    return value.type === 'Identifier'
+      || (isPlainLiteral(value) && value.type !== 'ArrayExpression' && value.type !== 'ObjectExpression')
+  }
+  return node.type === 'ObjectExpression'
+    && node.properties.every(property => property.type === 'Property' && plainMember(property.value))
 }
