@@ -4,6 +4,7 @@ import { StatusPageService, StatusPageServiceRef } from './status-page-service.j
 import { Ref } from './ref.js'
 import { Diagnostics } from './diagnostics.js'
 import { DeprecatedConstructDiagnostic } from './construct-diagnostics.js'
+import { validatePhysicalIdIsUuid } from './internal/common-diagnostics.js'
 import {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   type StatusPageV3, // Used for @links in comments.
@@ -58,6 +59,37 @@ export interface StatusPageProps {
   defaultTheme?: StatusPageTheme
 }
 
+const deprecationHint = 'Please update to StatusPageV3 which is simpler to use and has more, advanced features.'
+
+/**
+ * Creates a reference to an existing v2 Status Page, so a maintenance
+ * window declared in code can be shown on it.
+ *
+ * Use {@link StatusPage.fromId()} instead of instantiating this class directly.
+ *
+ * @deprecated Use {@link StatusPageV3} pages instead.
+ */
+export class StatusPageRef extends Construct {
+  constructor (logicalId: string, physicalId: string) {
+    super(StatusPage.__checklyType, logicalId, physicalId, false)
+    Session.registerConstruct(this)
+  }
+
+  describe (): string {
+    return `StatusPageRef:${this.logicalId}`
+  }
+
+  async validate (diagnostics: Diagnostics): Promise<void> {
+    await super.validate(diagnostics)
+    await validatePhysicalIdIsUuid(diagnostics, 'StatusPage', this.physicalId)
+    diagnostics.add(new DeprecatedConstructDiagnostic('StatusPage', new Error(deprecationHint)))
+  }
+
+  synthesize () {
+    return null
+  }
+}
+
 /**
  * Creates a Status Page.
  *
@@ -109,15 +141,21 @@ export class StatusPage extends Construct {
 
   // eslint-disable-next-line require-await
   protected async onBeforeValidate (diagnostics: Diagnostics): Promise<void> {
-    diagnostics.add(new DeprecatedConstructDiagnostic(
-      'StatusPage',
-      new Error('Please update to StatusPageV3 which is simpler to use and has more, advanced features.'),
-    ))
+    diagnostics.add(new DeprecatedConstructDiagnostic('StatusPage', new Error(deprecationHint)))
   }
 
   async validate (diagnostics: Diagnostics): Promise<void> {
     await super.validate(diagnostics)
     await this.onBeforeValidate(diagnostics)
+  }
+
+  /**
+   * @param id - The UUID of the existing v2 status page
+   *
+   * @deprecated Use {@link StatusPageV3.fromId()} for a v3 status page.
+   */
+  static fromId (id: string) {
+    return new StatusPageRef(`status-page-${id}`, id)
   }
 
   synthesize (): any | null {

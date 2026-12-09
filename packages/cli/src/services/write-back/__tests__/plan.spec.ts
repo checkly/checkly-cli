@@ -52,7 +52,7 @@ import { RootlyAlertChannel } from '../../../constructs/rootly-alert-channel.js'
 import { SlackAlertChannel } from '../../../constructs/slack-alert-channel.js'
 import { SlackAppAlertChannel } from '../../../constructs/slack-app-alert-channel.js'
 import { SmsAlertChannel } from '../../../constructs/sms-alert-channel.js'
-import { StatusPage } from '../../../constructs/status-page.js'
+import { StatusPage, StatusPageRef } from '../../../constructs/status-page.js'
 import { StatusPageService, StatusPageServiceRef } from '../../../constructs/status-page-service.js'
 import { StatusPageV3, StatusPageV3Ref } from '../../../constructs/status-page-v3.js'
 import { StatusPageV3AutomationRule } from '../../../constructs/status-page-v3-automation-rule.js'
@@ -633,7 +633,7 @@ new HeartbeatMonitor('beat', { name: 'Beat', period: 1, periodUnit: unit, grace:
     // reports on the check or group they belong to; and the project itself.
     const onPurpose = new Set<ConstructClass>([
       Check, RuntimeCheck, RepairableRuntimeCheck, Monitor, AlertChannel,
-      CheckGroupRef, AlertChannelRef, PrivateLocationRef, StatusPageServiceRef, StatusPageV3Ref,
+      CheckGroupRef, AlertChannelRef, PrivateLocationRef, StatusPageServiceRef, StatusPageRef, StatusPageV3Ref,
       StatusPageV3ComponentRef,
       AlertChannelSubscription, PrivateLocationCheckAssignment, PrivateLocationGroupAssignment,
       Project,
