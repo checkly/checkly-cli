@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   appendModuleImports,
+  importLines,
   loadedModules,
   type ModuleImport,
   moduleBinding,
@@ -231,6 +232,28 @@ describe('specifierFor', () => {
     // A directory whose name starts with a dot is still below this one.
     expect(specifier(at('api.check.ts'), ESM, at('.shared', 'groups.ts'))).toBe('./.shared/groups')
     expect(specifier(at('src', 'api.check.ts'), ESM, at('groups.ts'))).toBe('../groups')
+  })
+})
+
+describe('importLines', () => {
+  it('keeps the whole lines of top-level imports and requires, in order, without the code between them', () => {
+    const text = [
+      '// a comment',
+      'import { ApiCheck } from \'checkly/constructs\'; import { a } from \'./a\'',
+      'import type { B } from \'./b\'',
+      '',
+      'const x = 1',
+      'const { backendGroup } = require(\'./groups\'), y = 2',
+      'function load () { return require(\'./lazy\') }',
+      'new ApiCheck(\'api\', {})',
+      'import \'./side-effect\'',
+    ].join('\n')
+    expect(importLines(parseSource(at('api.check.ts'), text))).toBe([
+      'import { ApiCheck } from \'checkly/constructs\'; import { a } from \'./a\'',
+      'import type { B } from \'./b\'',
+      'const { backendGroup } = require(\'./groups\'), y = 2',
+      'import \'./side-effect\'',
+    ].join('\n'))
   })
 })
 

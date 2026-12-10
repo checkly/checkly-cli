@@ -53,7 +53,7 @@ function propertyLine ({ property, previous, rendered }: WriteBackLine): string 
 /**
  * The block for the code that was updated: per construct, the diff of its
  * source, then what a diff cannot say (a property that replaced an edit the
- * code had made too, a helper the file now imports).
+ * code had made too).
  */
 export function formatWriteBackUpdated ({ writeBack, project }: WriteBackOutputInput): string {
   const { applied, constructs, files, imports } = writeBack
@@ -62,35 +62,25 @@ export function formatWriteBackUpdated ({ writeBack, project }: WriteBackOutputI
     + `${counted(applied.length, 'property', 'properties')} in ${counted(files.length, 'file', 'files')}`,
     '',
   ]
-  constructs.forEach((construct, index) => {
+  constructs.forEach(construct => {
     const lines = applied.filter(line => line.file === construct.file && sameResource(line, construct))
     output.push(header(MARKER.update, construct, construct.file, project))
-    const diff = diffLines(construct.before, construct.after, { pairProperties: true })
-    if (diff === undefined || diff.length === 0) {
+    // The imports the write-back added sit at the top of the file, outside
+    // every construct's source, so each construct of the file shows them
+    // first, as a hunk of their own.
+    const imported = imports.find(entry => entry.file === construct.file)
+    const importDiff = imported === undefined ? [] : diffLines(imported.before, imported.after) ?? []
+    const diff = diffLines(construct.before, construct.after, { pairProperties: true }) ?? []
+    // A diff opens with a hunk boundary, which is shown as the gap between
+    // two hunks, so the first one is left out.
+    output.push(...[...importDiff, ...diff].slice(1).map(line => `  ${styled(line)}`.trimEnd()))
+    if (diff.length === 0) {
       // Too long to diff, which a construct's own source never is in
       // practice: the properties are listed with their values instead.
       output.push(...lines.map(propertyLine))
-    } else {
-      // A diff opens with a hunk boundary, which is shown as the gap between
-      // two hunks, so the first one is left out.
-      output.push(...diff.slice(1).map(line => `  ${styled(line)}`.trimEnd()))
     }
     for (const line of lines.filter(line => line.replacesLocalEdit)) {
       output.push(`  ${styled({ kind: 'note', text: `${line.property}: replaced a local edit` })}`)
-    }
-    // An import belongs to the file, so it is said once, under the last
-    // construct of that file: one line per module, in the order the names
-    // were added.
-    const lastOfFile = !constructs.slice(index + 1).some(other => other.file === construct.file)
-    const imported = imports.find(entry => entry.file === construct.file)
-    if (lastOfFile && imported !== undefined) {
-      const modules = new Map<string, string[]>()
-      for (const { name, from } of imported.names) {
-        modules.set(from, [...modules.get(from) ?? [], name])
-      }
-      for (const [from, names] of modules) {
-        output.push(`  ${styled({ kind: 'note', text: `imported ${names.join(', ')} from '${from}'` })}`)
-      }
     }
     output.push('')
   })

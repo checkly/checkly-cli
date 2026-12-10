@@ -86,6 +86,7 @@ import {
 } from '../deploy-diff/import-shape.js'
 import { asStoredRetryStrategy } from '../deploy-diff/double-check.js'
 import { applyEdits, readsBack, type SourceEdit } from './apply-edits.js'
+import { importLines } from './imports.js'
 import type { SkippedEdit } from './literal-edit.js'
 import { type AssertionBuilderName, LeftAtDefault, type ReferenceBuilder } from './helper-edit.js'
 import { WriteBackReferences } from './references.js'
@@ -172,11 +173,12 @@ export interface WriteBackPlan {
   constructs: WriteBackConstruct[]
   skipped: WriteBackSkip[]
   /**
-   * The names added to each edited file's imports, with the module each
-   * comes from: `checkly/constructs` for a helper class, or the relative
-   * specifier of the user's file that exports a referenced construct.
+   * The import lines of each edited file the write-back added imports to
+   * (`importLines`), before its edits and after them: a helper class from
+   * `checkly/constructs`, or a referenced construct from the user's file
+   * that exports it.
    */
-  imports: { file: string, names: { name: string, from: string }[] }[]
+  imports: { file: string, before: string, after: string }[]
 }
 
 /** The whole lines of `text` that the range `[start, end)` touches. */
@@ -1833,7 +1835,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
     const original = text
     const lines: WriteBackLine[] = []
     const edited: WriteBackConstruct[] = []
-    const added: { name: string, from: string }[] = []
+    let added = false
     // Constructs of one file are edited one after another, each against a
     // fresh parse of the text the previous one produced, so no range is stale.
     for (const { names, context, edits: planned, refused: refusedEarlier } of work) {
@@ -1914,11 +1916,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
         })
         text = result.text
         references?.setText(filePath, text)
-        for (const name of result.imports) {
-          if (!added.some(other => other.name === name.name && other.from === name.from)) {
-            added.push(name)
-          }
-        }
+        added ||= result.imports.length > 0
         for (const edit of result.applied) {
           lines.push({
             file,
@@ -1943,7 +1941,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
         references?.setText(filePath, original)
         lines.length = 0
         edited.length = 0
-        added.length = 0
+        added = false
         break
       }
     }
@@ -1951,8 +1949,12 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
       files.push({ path: filePath, text, original })
       applied.push(...lines)
       constructs.push(...edited)
-      if (added.length > 0) {
-        imports.push({ file, names: added })
+      if (added) {
+        imports.push({
+          file,
+          before: importLines(parseSource(filePath, original)),
+          after: importLines(parseSource(filePath, text)),
+        })
       }
     }
   }

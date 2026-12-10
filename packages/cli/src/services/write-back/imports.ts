@@ -280,6 +280,35 @@ export function moduleDeclarations (program: TSESTree.Program): ModuleDeclaratio
   return declarations
 }
 
+/**
+ * The lines of a file's top-level `import` statements and `require`
+ * declarations, in file order and without the code between them: the part
+ * of the file a reader compares to see which imports were added.
+ */
+export function importLines (source: ParsedSource): string {
+  const { text, program } = source
+  const spans: [number, number][] = []
+  for (const statement of program.body) {
+    const imports = statement.type === 'ImportDeclaration'
+      || (statement.type === 'VariableDeclaration'
+        && statement.declarations.some(declarator => requiredModule(declarator.init) !== undefined))
+    if (!imports) {
+      continue
+    }
+    const from = text.lastIndexOf('\n', statement.range[0] - 1) + 1
+    const end = text.indexOf('\n', statement.range[1])
+    const to = end === -1 ? text.length : end
+    // Two statements on one line share it.
+    const last = spans[spans.length - 1]
+    if (last !== undefined && from <= last[1]) {
+      last[1] = Math.max(last[1], to)
+    } else {
+      spans.push([from, to])
+    }
+  }
+  return spans.map(([from, to]) => text.slice(from, to)).join('\n')
+}
+
 const FUNCTION_TYPES: ReadonlySet<string> = new Set([
   'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'MethodDefinition',
   'TSDeclareFunction', 'TSMethodSignature',

@@ -91,7 +91,11 @@ describe('formatWriteBackUpdated', () => {
         { file: 'src/api.check.ts', type: 'check', logicalId: 'api', property: 'retryStrategy', previous: '…', rendered: '…', replacesLocalEdit: true },
       ],
       constructs: [{ file: 'src/api.check.ts', type: 'check', logicalId: 'api', before: source('API', 2), after: source('API v2', 3) }],
-      imports: [{ file: 'src/api.check.ts', names: [{ name: 'RetryStrategyBuilder', from: 'checkly/constructs' }] }],
+      imports: [{
+        file: 'src/api.check.ts',
+        before: 'import { ApiCheck } from \'checkly/constructs\'',
+        after: 'import { ApiCheck, RetryStrategyBuilder } from \'checkly/constructs\'',
+      }],
     }
     const text = uncoloured(formatWriteBackUpdated({ writeBack, project, cwd }))
     expect(text).toContain([
@@ -112,14 +116,21 @@ describe('formatWriteBackUpdated', () => {
       '    })',
       // What a diff cannot say follows it.
       '  ~ retryStrategy: replaced a local edit',
-      '  ~ imported RetryStrategyBuilder from \'checkly/constructs\'',
       '',
     ].join('\n'))
-    // The first hunk is not introduced by a gap.
-    expect(text.split('\n')[3]).toBe('    new ApiCheck(\'api\', {')
+    // The file's imports come first, without a gap before them, and a gap
+    // separates them from the construct.
+    expect(text.split('\n').slice(2, 6)).toEqual([
+      '~ ApiCheck api  src/api.check.ts',
+      '  - import { ApiCheck } from \'checkly/constructs\'',
+      '  + import { ApiCheck, RetryStrategyBuilder } from \'checkly/constructs\'',
+      '    ⋯',
+    ])
+    expect(text.split('\n')[6]).toBe('    new ApiCheck(\'api\', {')
   })
 
-  it('counts files and properties in the plural, and names a file\'s import once, under its last construct', () => {
+  it('counts files and properties in the plural, and shows a file\'s imports under each of its constructs', () => {
+    new CheckGroupV2('other', { name: 'Other Group' })
     const construct = (file: string, type: string, logicalId: string) =>
       ({ file, type, logicalId, before: 'name: \'a\',', after: 'name: \'b\',' })
     const line = (file: string, type: string, logicalId: string) =>
@@ -130,25 +141,48 @@ describe('formatWriteBackUpdated', () => {
         { path: path.join(cwd, 'src', 'groups.ts'), text: '', original: '' },
         { path: path.join(cwd, 'src', 'api.check.ts'), text: '', original: '' },
       ],
-      applied: [line('src/groups.ts', 'check-group', 'grp'), line('src/api.check.ts', 'check', 'api')],
-      constructs: [construct('src/groups.ts', 'check-group', 'grp'), construct('src/api.check.ts', 'check', 'api')],
-      imports: [{ file: 'src/groups.ts', names: [{ name: 'Frequency', from: 'checkly/constructs' }] }],
+      applied: [
+        line('src/groups.ts', 'check-group', 'grp'),
+        line('src/groups.ts', 'check-group', 'other'),
+        line('src/api.check.ts', 'check', 'api'),
+      ],
+      constructs: [
+        construct('src/groups.ts', 'check-group', 'grp'),
+        construct('src/groups.ts', 'check-group', 'other'),
+        construct('src/api.check.ts', 'check', 'api'),
+      ],
+      imports: [{
+        file: 'src/groups.ts',
+        before: 'import { CheckGroupV2 } from \'checkly/constructs\'',
+        after: 'import { CheckGroupV2, Frequency } from \'checkly/constructs\'',
+      }],
     }
     const text = uncoloured(formatWriteBackUpdated({ writeBack, project, cwd }))
-    expect(text).toContain('Updated your code · 2 properties in 2 files')
+    expect(text).toContain('Updated your code · 3 properties in 2 files')
+    const imports = [
+      '  - import { CheckGroupV2 } from \'checkly/constructs\'',
+      '  + import { CheckGroupV2, Frequency } from \'checkly/constructs\'',
+      '    ⋯',
+    ]
     expect(text).toContain([
       '~ CheckGroupV2 grp  src/groups.ts',
+      ...imports,
       '  - name: \'a\',',
       '  + name: \'b\',',
-      '  ~ imported Frequency from \'checkly/constructs\'',
       '',
+      '~ CheckGroupV2 other  src/groups.ts',
+      ...imports,
+      '  - name: \'a\',',
+      '  + name: \'b\',',
+      '',
+      // A file without new imports shows none.
       '~ ApiCheck api  src/api.check.ts',
       '  - name: \'a\',',
       '  + name: \'b\',',
       '',
     ].join('\n'))
   })
-  it('names each module the file now imports from on a line of its own', () => {
+  it('shows the import lines as they read before and after the edits', () => {
     const writeBack: WriteBackPlan = {
       ...empty,
       files: [{ path: path.join(cwd, 'src', 'api.check.ts'), text: '', original: '' }],
@@ -158,22 +192,27 @@ describe('formatWriteBackUpdated', () => {
       constructs: [{ file: 'src/api.check.ts', type: 'check', logicalId: 'api', before: 'group: null,', after: 'group: backendGroup,' }],
       imports: [{
         file: 'src/api.check.ts',
-        names: [
-          { name: 'Frequency', from: 'checkly/constructs' },
-          { name: 'backendGroup', from: '../groups' },
-          { name: 'StatusPageService', from: 'checkly/constructs' },
-          { name: 'main as main2', from: '../groups' },
-          { name: 'checkout', from: './services.check.js' },
-        ],
+        before: [
+          'import { ApiCheck } from \'checkly/constructs\'',
+          'import { main } from \'../groups\'',
+        ].join('\n'),
+        after: [
+          'import { ApiCheck, Frequency } from \'checkly/constructs\'',
+          'import { main, backendGroup } from \'../groups\'',
+          'import { checkout } from \'./services.check.js\'',
+        ].join('\n'),
       }],
     }
     expect(uncoloured(formatWriteBackUpdated({ writeBack, project, cwd }))).toContain([
       '~ ApiCheck api  src/api.check.ts',
+      '  - import { ApiCheck } from \'checkly/constructs\'',
+      '  - import { main } from \'../groups\'',
+      '  + import { ApiCheck, Frequency } from \'checkly/constructs\'',
+      '  + import { main, backendGroup } from \'../groups\'',
+      '  + import { checkout } from \'./services.check.js\'',
+      '    ⋯',
       '  - group: null,',
       '  + group: backendGroup,',
-      '  ~ imported Frequency, StatusPageService from \'checkly/constructs\'',
-      '  ~ imported backendGroup, main as main2 from \'../groups\'',
-      '  ~ imported checkout from \'./services.check.js\'',
       '',
     ].join('\n'))
   })

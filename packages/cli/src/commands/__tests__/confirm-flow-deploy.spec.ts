@@ -1450,18 +1450,21 @@ new ApiCheck('api', {
     const printed = ctx.logged.join('\n')
     // The construct's source as it was against as it is now, under the header
     // the plan gave the resource. A property the code does not set is added
-    // the way `checkly import` spells it, and the helper it needs is imported.
+    // the way `checkly import` spells it, and the helper it needs is imported,
+    // which the file's import lines show first.
     expect(printed).toContain([
       'Updated your code · 2 properties in 1 file',
       '',
       '~ ApiCheck api  api.check.ts',
+      '  - import { ApiCheck } from \'checkly/constructs\'',
+      '  + import { ApiCheck, Frequency } from \'checkly/constructs\'',
+      '    ⋯',
       '    new ApiCheck(\'api\', {',
       '  -   name: \'API\',',
       '  +   name: \'API renamed\',',
       '      request: { url: \'https://example.com\', method: \'GET\' },',
       '  +   frequency: Frequency.EVERY_5M,',
       '    })',
-      '  ~ imported Frequency from \'checkly/constructs\'',
       '',
     ].join('\n'))
     expect(printed).toContain('Nothing was deployed.')
@@ -1589,7 +1592,10 @@ new ApiCheck('api', {
     const printed = ctx.logged.join('\n')
     expect(printed).toContain('Updated your code · 1 property in 1 file')
     expect(printed).toContain('  +   group: backendGroup,')
-    expect(printed).toContain('imported backendGroup from \'./groups\'')
+    expect(printed).toContain([
+      '    import { ApiCheck } from \'checkly/constructs\'',
+      '  + import { backendGroup } from \'./groups\'',
+    ].join('\n'))
     expect(api.projects.deploy).not.toHaveBeenCalled()
   })
 

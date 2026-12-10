@@ -29,9 +29,6 @@ import {
   type WriteBackSkip, WRITTEN_BY_CLASS,
 } from '../plan.js'
 
-/** The names an edit added to the file's `checkly/constructs` import, as the result lists them. */
-const fromConstructs = (...names: string[]) => names.map(name => ({ name, from: 'checkly/constructs' }))
-
 /** A skip as one line: the resource, the property if any, and the reason. */
 const describeSkip = ({ type, logicalId, property, reason }: WriteBackSkip): string =>
   `${type} ${logicalId}${property === undefined ? '' : ` ${property}`}: ${reason}`
@@ -399,7 +396,11 @@ describe('planWriteBack', () => {
       ['description', `'${'x'.repeat(300)}'`],
       ['retryStrategy', 'RetryStrategyBuilder.fixedStrategy({})'],
     ])
-    expect(plan.imports).toEqual([{ file: 'api.check.ts', names: fromConstructs('RetryStrategyBuilder') }])
+    expect(plan.imports).toEqual([{
+      file: 'api.check.ts',
+      before: 'import { ApiCheck, Frequency } from \'checkly/constructs\'',
+      after: 'import { ApiCheck, Frequency, RetryStrategyBuilder } from \'checkly/constructs\'',
+    }])
     expect(plan.skipped.map(describeSkip)).toEqual([
       'check api /script: not a property this tool can update',
       'check api /environmentVariables: a secret changed; Checkly does not return its value',
@@ -769,13 +770,12 @@ new UrlMonitor('url', {
       ['url', 'frequency', '5'],
       ['url', 'request.assertions', '[UrlAssertionBuilder.statusCode().lessThan(500)]'],
     ])
+    // Several constructs of the file needed helpers; the file's imports read once, after all of them.
     expect(plan.imports).toEqual([{
       file: 'helpers.check.ts',
-      names: fromConstructs('Frequency', 'RetryStrategyBuilder', 'AlertEscalationBuilder', 'AssertionBuilder', 'UrlAssertionBuilder'),
+      before: 'import { ApiCheck, UrlMonitor } from \'checkly/constructs\'',
+      after: 'import { ApiCheck, UrlMonitor, Frequency, RetryStrategyBuilder, AlertEscalationBuilder, AssertionBuilder, UrlAssertionBuilder } from \'checkly/constructs\'',
     }])
-    expect(plan.files[0].text).toContain(
-      'import { ApiCheck, UrlMonitor, Frequency, RetryStrategyBuilder, AlertEscalationBuilder, AssertionBuilder, UrlAssertionBuilder } from \'checkly/constructs\'',
-    )
   })
 
   it('inserts a missing whole-minute frequency as a constant, and refuses an offset on a whole-minute schedule', async () => {
@@ -2446,7 +2446,8 @@ new MaintenanceWindow('without', {
     ])
     expect(result.imports).toEqual([{
       file: 'windows.check.ts',
-      names: [{ name: 'StatusPageV3', from: 'checkly/constructs' }, ...['page', 'service', 'api'].map(name => ({ name, from: './pages' }))],
+      before: 'import { MaintenanceWindow } from \'checkly/constructs\'',
+      after: 'import { MaintenanceWindow, StatusPageV3 } from \'checkly/constructs\'\nimport { page, service, api } from \'./pages\'',
     }])
   })
 
@@ -2860,7 +2861,11 @@ export const backendGroup = new CheckGroupV2('backend', { name: 'Backend' })
     expect(plan.skipped.map(describeSkip)).toEqual([])
     expect(plan.applied.map(line => [line.property, line.previous, line.rendered]))
       .toEqual([['group', 'CheckGroupV2.fromId(1)', 'backendGroup']])
-    expect(plan.imports).toEqual([{ file: 'api.check.ts', names: [{ name: 'backendGroup', from: './groups' }] }])
+    expect(plan.imports).toEqual([{
+      file: 'api.check.ts',
+      before: 'import { ApiCheck, CheckGroupV2 } from \'checkly/constructs\'',
+      after: 'import { ApiCheck, CheckGroupV2 } from \'checkly/constructs\'\nimport { backendGroup } from \'./groups\'',
+    }])
     expect(plan.files[0].text).toBe(`import { ApiCheck, CheckGroupV2 } from 'checkly/constructs'
 import { backendGroup } from './groups'
 
