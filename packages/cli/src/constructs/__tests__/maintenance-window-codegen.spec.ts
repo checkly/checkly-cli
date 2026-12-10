@@ -433,12 +433,17 @@ describe('MaintenanceWindowCodegen statusPageVisibility', () => {
 
   it.each([
     ['without a name', { id: V2_PAGE_ID, version: 2 }],
-    ['of an unknown version', { id: V2_PAGE_ID, name: 'Legacy', version: 4 }],
+    ['without a version', { id: V2_PAGE_ID, name: 'Legacy' }],
     ['without an ID', { name: 'Legacy', version: 2 }],
   ])('refuses an auxiliary status page %s, as it refuses an invalid private location', (_, payload) => {
     expect(() => generate([linkedV2()], [{ type: 'status-page', payload }])).toThrow(
       /Failed to process auxiliary resource 'status-page:undefined': Error: Invalid auxiliary status page/,
     )
+  })
+
+  it('refuses an auxiliary status page of a later version, naming the version', () => {
+    expect(() => generate([linkedV2()], [{ type: 'status-page', payload: { id: V2_PAGE_ID, name: 'Next', version: 4 } }]))
+      .toThrow(/Error: This version of checkly does not support v4 status pages\./)
   })
 
   it('takes no page version from an older plan\'s statusPageVersions: a page no source knows is a v3 page', () => {

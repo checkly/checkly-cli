@@ -163,7 +163,8 @@ export function auxiliaryPrivateLocation (
  * payload's `id`, or the resource's physical ID) and name must be strings,
  * and its version 2 or 3.
  *
- * @throws Error if the resource does not describe a status page.
+ * @throws Error if the resource does not describe a status page, or describes
+ * one of a version this CLI does not support.
  */
 export function auxiliaryStatusPage (
   resource: AuxiliaryResourceSync,
@@ -172,8 +173,15 @@ export function auxiliaryStatusPage (
   const physicalId = payload?.id ?? resource.physicalId
   const name = payload?.name
   const version = payload?.version
-  if (typeof physicalId !== 'string' || typeof name !== 'string' || (version !== 2 && version !== 3)) {
+  if (typeof physicalId !== 'string' || typeof name !== 'string') {
     throw new Error(`Invalid auxiliary status page`)
+  }
+  if (version !== 2 && version !== 3) {
+    // A page of a later generation is valid in Checkly, only beyond what this
+    // CLI release can generate code for.
+    throw new Error(typeof version === 'number'
+      ? `This version of checkly does not support v${version} status pages.`
+      : `Invalid auxiliary status page`)
   }
   return { physicalId, name, version }
 }
