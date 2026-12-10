@@ -59,7 +59,7 @@ export interface StatusPageProps {
   defaultTheme?: StatusPageTheme
 }
 
-const deprecationHint = 'Please update to StatusPageV3 which is simpler to use and has more, advanced features.'
+const deprecationHint = 'Please update to StatusPageV3, which is simpler to use and offers more features.'
 
 /**
  * Creates a reference to an existing v2 Status Page, so a maintenance
