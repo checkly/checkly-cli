@@ -316,6 +316,29 @@ export function valueForCheckGroupFromId (genfile: GeneratedFile, physicalId: nu
   }), name)
 }
 
+/**
+ * A check group as the generated code refers to it: the variable of one
+ * generated in the same run, else the export of one the project already
+ * declares, else a `fromId()` reference.
+ */
+export function valueForCheckGroupReference (
+  genfile: GeneratedFile,
+  physicalId: number,
+  context: Context,
+): Value {
+  try {
+    const groupVariable = context.lookupCheckGroup(physicalId)
+    return context.importVariable(groupVariable, genfile)
+  } catch {
+    try {
+      const groupVariable = context.lookupFriendCheckGroup(physicalId)
+      return context.importFriendVariable(groupVariable, genfile)
+    } catch {
+      return valueForCheckGroupFromId(genfile, physicalId, context.referencedName('check-group', physicalId))
+    }
+  }
+}
+
 export class CheckGroupCodegen extends Codegen<CheckGroupResource> {
   validateSafety (resource: CheckGroupResource) {
     if (resource.setupSnippetId) {

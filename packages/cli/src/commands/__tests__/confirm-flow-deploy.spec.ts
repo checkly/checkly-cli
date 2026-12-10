@@ -87,6 +87,7 @@ import { parseProject } from '../../services/project-parser.js'
 import { getGitRepoRoot } from '../../services/util.js'
 import { applyWriteBack } from '../../services/write-back/plan.js'
 import { ApiCheck } from '../../constructs/api-check.js'
+import { CheckGroupV2 } from '../../constructs/check-group-v2.js'
 import { Diagnostic } from '../../constructs/diagnostics.js'
 import { EmailAlertChannel } from '../../constructs/email-alert-channel.js'
 import { Project } from '../../constructs/project.js'
@@ -1449,18 +1450,21 @@ new ApiCheck('api', {
     const printed = ctx.logged.join('\n')
     // The construct's source as it was against as it is now, under the header
     // the plan gave the resource. A property the code does not set is added
-    // the way `checkly import` spells it, and the helper it needs is imported.
+    // the way `checkly import` spells it, and the helper it needs is imported,
+    // which the file's import lines show first.
     expect(printed).toContain([
       'Updated your code · 2 properties in 1 file',
       '',
       '~ ApiCheck api  api.check.ts',
+      '  - import { ApiCheck } from \'checkly/constructs\'',
+      '  + import { ApiCheck, Frequency } from \'checkly/constructs\'',
+      '    ⋯',
       '    new ApiCheck(\'api\', {',
       '  -   name: \'API\',',
       '  +   name: \'API renamed\',',
       '      request: { url: \'https://example.com\', method: \'GET\' },',
       '  +   frequency: Frequency.EVERY_5M,',
       '    })',
-      '  ~ imported Frequency from \'checkly/constructs\'',
       '',
     ].join('\n'))
     expect(printed).toContain('Nothing was deployed.')
@@ -1543,11 +1547,57 @@ new ApiCheck('api', {
     expect(api.projects.deploy).not.toHaveBeenCalled()
   })
 
-  // A check moved to another group in Checkly: a reference, which is refused.
+  // An alert channel subscribed in Checkly: a reference this tool does not write.
   const withRefusedChange: DiffEntry = {
     ...remoteEdit,
-    changes: [...remoteEdit.changes!, { path: '/groupId', origin: 'remote', before: 1, after: 2 }],
+    changes: [...remoteEdit.changes!, { path: '/alertChannels/ops', origin: 'remote', after: { $ref: 'ops' } }],
   }
+
+  it('writes a group Checkly moved the check to, importing the file that exports it', async () => {
+    const groups = path.join(dir, 'groups.ts')
+    await fs.writeFile(groups, `import { CheckGroupV2 } from 'checkly/constructs'
+
+export const backendGroup = new CheckGroupV2('backend', { name: 'Backend' })
+`, 'utf8')
+    Session.checkFileAbsolutePath = groups
+    new CheckGroupV2('backend', { name: 'Backend' })
+    Session.checkFileAbsolutePath = undefined
+    planResolves([
+      {
+        ...remoteEdit,
+        changes: [{ path: '/groupId', origin: 'remote', before: { $id: '7' }, after: { $ref: 'backend' } }],
+        before: { ...remoteEdit.before as object, groupId: 42 },
+      },
+      { type: 'check-group', logicalId: 'backend', physicalId: 42, action: 'UNCHANGED', changes: [] },
+    ])
+    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
+    const ctx = createCommandContext()
+
+    try {
+      await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
+    } finally {
+      spy.mockRestore()
+    }
+
+    expect(await fs.readFile(path.join(dir, 'api.check.ts'), 'utf8')).toBe(`import { ApiCheck } from 'checkly/constructs'
+import { backendGroup } from './groups'
+
+new ApiCheck('api', {
+  name: 'API',
+  request: { url: 'https://example.com', method: 'GET' },
+  group: backendGroup,
+})
+`)
+    const printed = ctx.logged.join('\n')
+    expect(printed).toContain('Updated your code · 1 property in 1 file')
+    expect(printed).toContain('  +   group: backendGroup,')
+    expect(printed).toContain([
+      '    import { ApiCheck } from \'checkly/constructs\'',
+      '  + import { backendGroup } from \'./groups\'',
+    ].join('\n'))
+    expect(api.projects.deploy).not.toHaveBeenCalled()
+  })
 
   it('lists what it could not update under what it updated', async () => {
     planResolves([withRefusedChange])
@@ -1561,8 +1611,7 @@ new ApiCheck('api', {
     const notUpdated = printed.indexOf('Not updated · edit these by hand')
     expect(updated).toBeGreaterThan(-1)
     expect(notUpdated).toBeGreaterThan(updated)
-    // The reference Checkly reports as groupId is shown as the construct spells it.
-    expect(printed).toContain('\n    group  references another resource\n')
+    expect(printed).toContain('\n    alertChannels.ops  references another resource\n')
     expect(printed.indexOf('Nothing was deployed.')).toBeGreaterThan(notUpdated)
   })
 

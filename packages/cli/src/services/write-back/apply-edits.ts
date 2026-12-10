@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import type { TSESTree } from '@typescript-eslint/types'
 
 import {
@@ -8,11 +10,13 @@ import {
   isGlobalHelper,
   isHelperEdit,
   isReplaceableByHelper,
+  isReplaceableReference,
+  LeftAtDefault,
   matchesValue,
   renderExpression,
   type SourceEdit,
 } from './helper-edit.js'
-import { appendImports, resolveImports } from './imports.js'
+import { appendImports, appendModuleImports, moduleBinding, resolveImports, specifierText } from './imports.js'
 import { pathsUnder } from '../../constructs/internal/codegen/index.js'
 import { isDeepStrictEqual } from 'node:util'
 
@@ -20,6 +24,7 @@ import {
   type AppliedEdit,
   detectStyle,
   type EditResult,
+  type ValueLayout,
   evaluateLiteral,
   indentationAt,
   insertionSplice,
@@ -35,6 +40,7 @@ import {
 } from './literal-edit.js'
 import {
   checklyBindings,
+  CONSTRUCTS_MODULE,
   declaresName,
   localBinding,
   memberName,
@@ -48,6 +54,15 @@ import {
 
 export type { HelperEdit, SourceEdit }
 
+export interface AppliedEdits extends EditResult {
+  /**
+   * The edits neither applied nor skipped because `checkly import` leaves
+   * their value out at its default: a member of a group the code does not
+   * need to spell.
+   */
+  leftAtDefault: SourceEdit[]
+}
+
 /**
  * Applies literal and helper edits to the text of `source` inside `options`,
  * one of its nodes. Edits are resolved against the original ranges and
@@ -59,15 +74,16 @@ export type { HelperEdit, SourceEdit }
  * neither applied nor skipped: there is nothing to do.
  *
  * A helper edit that references a class the file does not import gets it
- * added to the file's `checkly/constructs` import in the same pass; when
- * that is not possible, the edit is skipped with the reason. The result is
- * text only: to edit it again, parse it again.
+ * added to the file's `checkly/constructs` import in the same pass, and a
+ * reference to a construct another file exports gets an import of that
+ * file; when that is not possible, the edit is skipped with the reason. The
+ * result is text only: to edit it again, parse it again.
  */
 export function applyEdits (
   source: ParsedSource,
   options: TSESTree.ObjectExpression,
   edits: readonly SourceEdit[],
-): EditResult {
+): AppliedEdits {
   const { text, program } = source
   const style = detectStyle(source, options)
   // The properties the construct spells out stay spelled out, whatever
@@ -80,6 +96,7 @@ export function applyEdits (
   const skips: { index: number, skipped: SkippedEdit }[] = []
   const skip = (edit: SourceEdit, reason: string) =>
     skips.push({ index: edits.indexOf(edit), skipped: { ...edit, reason } })
+  const leftAtDefault: SourceEdit[] = []
 
   const replacements: (Rendered & { splice: Splice, previous: string })[] = []
   const insertions = new Map<TSESTree.ObjectExpression, (Rendered & { key: string })[]>()
@@ -87,11 +104,12 @@ export function applyEdits (
   for (const edit of edits) {
     try {
       const helper = isHelperEdit(edit) ? edit : undefined
+      const classed = helper?.helper === 'reference' ? undefined : helper
       // Any assertion builder spells the property; the other kinds have one class each.
-      const classes = helper === undefined ? [] : helper.helper === 'assertions' ? ASSERTION_BUILDERS : [helperClass(helper)]
+      const classes = classed === undefined ? [] : classed.helper === 'assertions' ? ASSERTION_BUILDERS : [helperClass(classed)]
       // A global such as `Date` is bound in every file under its own name,
       // unless the file binds the name to something of its own.
-      const global = helper !== undefined && isGlobalHelper(helper)
+      const global = classed !== undefined && isGlobalHelper(classed)
       if (global && classes.some(name => declaresName(program, name))) {
         skip(edit, `${classes.join(', ')} is bound to something else in this file`)
         continue
@@ -99,11 +117,19 @@ export function applyEdits (
       const locals = global ? new Set(classes) : checklyBindings(program, new Set(classes))
       const resolution = helper === undefined
         ? resolvePath(options, edit.path)
-        : resolvePath(options, edit.path, {
-            replaceable: node => isReplaceableByHelper(node, locals),
-            expected: `a literal or a ${helperClass(helper)} expression`,
-            replaceNull: true,
-          })
+        : classed === undefined
+          ? resolvePath(options, edit.path, {
+              replaceable: node =>
+                isReplaceableReference(node, source, options.range[0], helper.reference?.friends ?? []),
+              refusal: at => `${at} is spelled with an expression this tool cannot replace`,
+              replaceNull: true,
+              shorthand: true,
+            })
+          : resolvePath(options, edit.path, {
+              replaceable: node => isReplaceableByHelper(node, locals),
+              expected: `a literal or a ${helperClass(classed)} expression`,
+              replaceNull: true,
+            })
       if (resolution.kind === 'unsupported') {
         skip(edit, resolution.reason)
         continue
@@ -128,10 +154,14 @@ export function applyEdits (
         // node holds; a node without one (a number, a constant, null) is laid
         // out like the object holding it, as an inserted member would be.
         const model = firstList(node) ?? resolution.parent
-        const rendered = render(program, style, edit, helper, spelledOut, {
+        // Its objects of scalars copy the form of the first such object it
+        // holds; the containers around them do not decide it.
+        const object = firstOf(node, isPlainObjectNode)
+        const rendered = render(source, options.range[0], style, edit, helper, spelledOut, {
           column: indentationAt(text, node.range[0]),
           inline: !isMultiLine(text, model),
           trailingComma: trailingCommaOf(source, model) !== undefined,
+          objects: object === undefined ? undefined : isMultiLine(text, object) ? 'expanded' : 'inline',
         }, node)
         // Nothing to do when the code already holds the value: the same
         // text, or for an expression the same structure however spelled.
@@ -139,13 +169,15 @@ export function applyEdits (
           || (rendered.expression !== undefined
             && matchesValue(node, rendered.expression.value, rendered.expression.locals))
         if (!unchanged) {
-          const splice = { start: node.range[0], end: node.range[1], text: rendered.text }
+          // A shorthand member (`{ service }`) gets its key back.
+          const spliced = resolution.shorthand === undefined ? rendered.text : `${resolution.shorthand}: ${rendered.text}`
+          const splice = { start: node.range[0], end: node.range[1], text: spliced }
           replacements.push({ ...rendered, splice, previous })
         }
         continue
       }
       const { parent, key } = resolution
-      const rendered = render(program, style, edit, helper, spelledOut, {
+      const rendered = render(source, options.range[0], style, edit, helper, spelledOut, {
         column: memberColumn(text, parent, style),
         inline: !isMultiLine(text, parent),
         trailingComma: trailingCommaOf(source, parent) !== undefined,
@@ -158,6 +190,10 @@ export function applyEdits (
       pending.push({ ...rendered, key })
       insertions.set(parent, pending)
     } catch (err) {
+      if (err instanceof LeftAtDefault) {
+        leftAtDefault.push(edit)
+        continue
+      }
       if (err instanceof WriteBackSkipped) {
         skip(edit, err.message)
         continue
@@ -189,10 +225,20 @@ export function applyEdits (
     return !clash
   }
   const used = new Set<string>()
+  const modules: Rendered['modules'][number][] = []
+  const importing: SourceEdit[] = []
   const accept = (entry: Rendered, previous?: string) => {
     const { edit, text: rendered, form, expected, expression } = entry
     applied.push({ path: edit.path, value: edit.value, previous, rendered, form, expected, expression })
     entry.needs.forEach(name => used.add(name))
+    if (entry.modules.length > 0) {
+      importing.push(edit)
+    }
+    for (const need of entry.modules) {
+      if (!modules.some(other => other.specifier === need.specifier && specifierText(other) === specifierText(need))) {
+        modules.push(need)
+      }
+    }
   }
 
   for (const entry of replacements) {
@@ -236,6 +282,25 @@ export function applyEdits (
   if (importSplice !== undefined) {
     claim(importSplice)
   }
+  // The imports of the user's own modules go into the file's imports, or
+  // on lines of their own after them, which is outside the options object
+  // unless the options begin on the line of the last import. Then the edits
+  // that need an import are left out and the rest planned again without
+  // them.
+  const moduleSplices = appendModuleImports(source, modules, options.range[0])
+  const clashes = moduleSplices.some(splice =>
+    splices.some(other => splice.start < other.end && other.start < splice.end))
+  if (clashes) {
+    const retried = applyEdits(source, options, edits.filter(edit => !importing.includes(edit)))
+    const overlapping = importing.map(edit => ({ ...edit, reason: 'overlaps another edit' }))
+    // A skip carries its edit's path array, which tells the edits apart.
+    const order = (edit: SourceEdit) => edits.findIndex(candidate => candidate.path === edit.path)
+    return {
+      ...retried,
+      skipped: [...retried.skipped, ...overlapping].sort((a, b) => order(a) - order(b)),
+    }
+  }
+  moduleSplices.forEach(splice => claim(splice))
 
   splices.sort((a, b) => b.start - a.start)
   let result = text
@@ -243,7 +308,16 @@ export function applyEdits (
     result = result.slice(0, splice.start) + splice.text + result.slice(splice.end)
   }
   const skipped = skips.sort((a, b) => a.index - b.index).map(entry => entry.skipped)
-  return { text: result, applied, skipped, imports: names }
+  return {
+    text: result,
+    applied,
+    skipped,
+    leftAtDefault,
+    imports: [
+      ...names.map(name => ({ name, from: CONSTRUCTS_MODULE })),
+      ...modules.map(need => ({ name: specifierText(need), from: need.specifier })),
+    ],
+  }
 }
 
 /**
@@ -258,7 +332,7 @@ export function readsBack (options: TSESTree.ObjectExpression, edit: AppliedEdit
     const resolution = resolvePath(options, edit.path)
     return resolution.kind === 'found' && isDeepStrictEqual(evaluateLiteral(resolution.node), edit.expected)
   }
-  const resolution = resolvePath(options, edit.path, { replaceable: () => true, replaceNull: true })
+  const resolution = resolvePath(options, edit.path, { replaceable: () => true, replaceNull: true, shorthand: true })
   return resolution.kind === 'found' && matchesValue(resolution.node, edit.expression.value, edit.expression.locals)
 }
 
@@ -270,21 +344,29 @@ interface Rendered {
   expression?: AppliedEdit['expression']
   /** Classes the text references that the file does not bind yet. */
   needs: string[]
+  /** Constructs of other files the text references that the file does not import yet, with the specifier to import them by. */
+  modules: { name: string, alias?: string, specifier: string }[]
 }
 
 /**
  * The text for one edit: a literal for a literal edit, or for a helper edit
  * whose target is a plain literal and which offers a literal alternative;
- * otherwise the helper expression, with the classes it references under the
- * names the file binds them to, and the rest listed as needed.
+ * otherwise the helper expression, with the classes and constructs it
+ * references under the names the file binds them to, and the rest listed as
+ * needed.
+ *
+ * @throws WriteBackSkipped for a construct of another file the file cannot
+ * import (`moduleBinding`).
  */
 function render (
-  program: TSESTree.Program,
+  source: ParsedSource,
+  /** The offset of the construct's options, which every name the text references must be bound before. */
+  before: number,
   style: SourceStyle,
   edit: SourceEdit,
   helper: HelperEdit | undefined,
   spelledOut: ReadonlySet<string>,
-  layout: { column: string, inline: boolean, trailingComma: boolean },
+  layout: ValueLayout,
   node?: Node,
 ): Rendered {
   const at = edit.path.join('.')
@@ -295,12 +377,13 @@ function render (
       ? templateLiteral(edit.value)
       : undefined
     const text = template ?? renderValue(edit.value, style, { ...layout, at })
-    return { edit, text, form: 'literal', expected: edit.value, needs: [] }
+    return { edit, text, form: 'literal', expected: edit.value, needs: [], modules: [] }
   }
   if (node !== undefined && helper.literalAlternative !== undefined && isPlainLiteral(node)) {
     const expected = helper.literalAlternative
-    return { edit, text: renderValue(expected, style, { ...layout, at }), form: 'literal', expected, needs: [] }
+    return { edit, text: renderValue(expected, style, { ...layout, at }), form: 'literal', expected, needs: [], modules: [] }
   }
+  const { program } = source
   // The options the replaced expression spells out, by name: of the helpers,
   // only the retry strategy's codegen leaves an option out for holding the
   // builder's default, so only it reads the list.
@@ -314,16 +397,65 @@ function render (
       needs.push(name)
     }
   }
+  const modules: Rendered['modules'] = []
+  for (const request of built.modules) {
+    const identifier = request.alias ?? request.name
+    // A construct of the edited file itself goes by its variable there.
+    if (path.resolve(request.from) === path.resolve(source.path)) {
+      locals.set(identifier, request.name)
+      continue
+    }
+    const friend = helper.reference?.friends.find(candidate =>
+      candidate.filePath === request.from && candidate.exportName === request.name)
+    const label = friend === undefined ? request.name : `${friend.className} '${friend.logicalId}'`
+    const binding = moduleBinding(source, { ...request, label }, before)
+    if (binding.kind === 'refused') {
+      throw new WriteBackSkipped(binding.reason)
+    }
+    if (binding.kind === 'bound') {
+      locals.set(identifier, binding.local)
+    } else {
+      locals.set(identifier, identifier)
+      modules.push({ name: request.name, alias: request.alias, specifier: binding.specifier })
+    }
+  }
   const rendered = renderExpression(built.value, style, { ...layout, locals })
-  return { edit, text: rendered, form: 'helper', expression: { value: built.value, locals }, needs }
+  return { edit, text: rendered, form: 'helper', expression: { value: built.value, locals }, needs, modules }
 }
 
-/** The first array or object literal in `node`, itself included, in source order. */
-function firstList (node: Node): TSESTree.ArrayExpression | TSESTree.ObjectExpression | undefined {
+/** The first node in `node`, itself included, in source order, that `test` holds for. */
+function firstOf<T extends Node> (node: Node, test: (inner: Node) => inner is T): T | undefined {
   for (const inner of walk(node)) {
-    if (inner.type === 'ArrayExpression' || inner.type === 'ObjectExpression') {
+    if (test(inner)) {
       return inner
     }
   }
   return undefined
+}
+
+/** The first array or object literal in `node`, itself included. */
+function firstList (node: Node): TSESTree.ArrayExpression | TSESTree.ObjectExpression | undefined {
+  return firstOf(node, (inner): inner is TSESTree.ArrayExpression | TSESTree.ObjectExpression =>
+    inner.type === 'ArrayExpression' || inner.type === 'ObjectExpression')
+}
+
+/**
+ * Whether a node is an object whose members are all scalars or references
+ * (a name, or a `fromId()` call with literal arguments): the objects the
+ * renderer may keep on one line.
+ */
+function isPlainObjectNode (node: Node): node is TSESTree.ObjectExpression {
+  const scalar = (value: Node): boolean => (value.type === 'Literal' && value.value === null)
+    || (isPlainLiteral(value) && value.type !== 'ArrayExpression' && value.type !== 'ObjectExpression')
+  const plainMember = (value: Node): boolean => {
+    if (value.type === 'CallExpression') {
+      const { callee } = value
+      return callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier'
+        && callee.property.name === 'fromId' && value.arguments.every(scalar)
+    }
+    return value.type === 'Identifier' || scalar(value)
+  }
+  // An empty object has no form to copy.
+  return node.type === 'ObjectExpression' && node.properties.length > 0
+    && node.properties.every(property => property.type === 'Property' && plainMember(property.value))
 }
