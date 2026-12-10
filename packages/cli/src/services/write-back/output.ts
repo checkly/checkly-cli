@@ -70,7 +70,9 @@ export function formatWriteBackUpdated ({ writeBack, project }: WriteBackOutputI
     // first, as a hunk of their own.
     const imported = imports.find(entry => entry.file === construct.file)
     const importDiff = imported === undefined ? [] : diffLines(imported.before, imported.after) ?? []
-    const diff = diffLines(construct.before, construct.after, { pairProperties: true }) ?? []
+    // The construct's first line (`new MaintenanceWindow('weekly', {`) says
+    // which call the changes are in, so it is shown even far from them.
+    const diff = diffLines(construct.before, construct.after, { pairProperties: true, keepFirstLine: true }) ?? []
     // A diff opens with a hunk boundary, which is shown as the gap between
     // two hunks, so the first one is left out.
     output.push(...[...importDiff, ...diff].slice(1).map(line => `  ${styled(line)}`.trimEnd()))

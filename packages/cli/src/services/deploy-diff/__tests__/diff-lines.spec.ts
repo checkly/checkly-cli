@@ -137,6 +137,54 @@ describe('diffLines()', () => {
     expect(result).not.toContain(' line12')
   })
 
+  describe('with keepFirstLine', () => {
+    it('shows the first line in a hunk of its own when the change is far from it', () => {
+      const before = lines(11)
+      const after = before.replace('line9\n', 'nine\n')
+
+      expect(unifiedDiff(before, after, { context: 1, keepFirstLine: true })).toEqual([
+        '--- deployed',
+        '+++ local',
+        '@@',
+        ' line1',
+        '@@',
+        ' line8',
+        '-line9',
+        '+nine',
+        ' line10',
+      ])
+    })
+
+    it('joins the first line to a hunk that reaches it or ends right below it', () => {
+      const before = lines(11)
+
+      expect(unifiedDiff(before, before.replace('line3\n', 'three\n'), { context: 1, keepFirstLine: true })).toEqual([
+        '--- deployed',
+        '+++ local',
+        '@@',
+        ' line1',
+        ' line2',
+        '-line3',
+        '+three',
+        ' line4',
+      ])
+      expect(unifiedDiff(before, before.replace('line2\n', 'two\n'), { context: 1, keepFirstLine: true })).toEqual([
+        '--- deployed',
+        '+++ local',
+        '@@',
+        ' line1',
+        '-line2',
+        '+two',
+        ' line3',
+      ])
+    })
+
+    it('still reports nothing for texts that do not differ', () => {
+      expect(unifiedDiff(lines(5), lines(5), { keepFirstLine: true })).toEqual([])
+      expect(diffLines('a\nb\n', 'a\nb', { keepFirstLine: true })).toEqual([])
+    })
+  })
+
   it('honours the context option', () => {
     const before = lines(11)
     const after = before.replace('line6\n', 'six\n')

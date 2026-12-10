@@ -129,6 +129,38 @@ describe('formatWriteBackUpdated', () => {
     expect(text.split('\n')[6]).toBe('    new ApiCheck(\'api\', {')
   })
 
+  it('opens each construct with its first line, even when the change is far below it', () => {
+    const source = (frequency: string) => [
+      'new ApiCheck(\'api\', {',
+      ...Array.from({ length: 8 }, (_, index) => `  tag${index}: true,`),
+      `  frequency: ${frequency},`,
+      '})',
+    ].join('\n')
+    const writeBack: WriteBackPlan = {
+      ...empty,
+      files: [{ path: path.join(cwd, 'src', 'api.check.ts'), text: '', original: '' }],
+      applied: [
+        { file: 'src/api.check.ts', type: 'check', logicalId: 'api', property: 'frequency', previous: 'Frequency.EVERY_5M', rendered: 'Frequency.EVERY_2M', replacesLocalEdit: false },
+      ],
+      constructs: [{
+        file: 'src/api.check.ts', type: 'check', logicalId: 'api',
+        before: source('Frequency.EVERY_5M'), after: source('Frequency.EVERY_2M'),
+      }],
+    }
+    expect(uncoloured(formatWriteBackUpdated({ writeBack, project, cwd }))).toContain([
+      '~ ApiCheck api  src/api.check.ts',
+      '    new ApiCheck(\'api\', {',
+      '    ⋯',
+      '      tag5: true,',
+      '      tag6: true,',
+      '      tag7: true,',
+      '  -   frequency: Frequency.EVERY_5M,',
+      '  +   frequency: Frequency.EVERY_2M,',
+      '    })',
+      '',
+    ].join('\n'))
+  })
+
   it('counts files and properties in the plural, and shows a file\'s imports under each of its constructs', () => {
     new CheckGroupV2('other', { name: 'Other Group' })
     const construct = (file: string, type: string, logicalId: string) =>
