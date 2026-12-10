@@ -1,8 +1,9 @@
-import { expr, ident, object, GeneratedFile, Value } from '../sourcegen/index.js'
+import { expr, ident, GeneratedFile, Value } from '../sourcegen/index.js'
 import {
   unsupportedAssertionSource,
   valueForGeneralAssertion,
   valueForNumericAssertion,
+  valueForRawAssertion,
   withWireDefaults,
 } from './internal/assertion-codegen.js'
 import { GrpcAssertion, GrpcHealthStatus, grpcHealthStatusTargetByLabel } from './grpc-assertion.js'
@@ -36,17 +37,7 @@ function valueForGrpcHealthCheckStatusAssertion (assertion: GrpcAssertion): Valu
   assertion = withWireDefaults(assertion)
   const label = grpcHealthStatusLabelForTarget(assertion.target)
   if (label === undefined) {
-    return object(builder => {
-      builder.string('source', assertion.source)
-      builder.string('comparison', assertion.comparison)
-      builder.string('target', assertion.target)
-      builder.string('property', assertion.property)
-      if (assertion.regex === null) {
-        builder.null('regex')
-      } else {
-        builder.string('regex', assertion.regex)
-      }
-    })
+    return valueForRawAssertion(assertion)
   }
 
   return expr(ident('GrpcAssertionBuilder'), builder => {

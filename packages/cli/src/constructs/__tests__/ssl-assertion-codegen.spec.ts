@@ -82,7 +82,7 @@ describe('SSL Assertion Codegen', () => {
         expected: 'SslAssertionBuilder.certificate(\'daysUntilExpiry\').greaterThan(\'abc\')\n',
       },
       {
-        // parseInt would take the leading prefix and silently assert against 5.
+        // Not a number: a lenient parse would take the leading prefix and silently assert against 5.
         input: { source: 'CERTIFICATE', property: 'keySizeBits', comparison: 'EQUALS', target: '5%', regex: null },
         expected: 'SslAssertionBuilder.certificate(\'keySizeBits\').equals(\'5%\')\n',
       },
@@ -92,22 +92,33 @@ describe('SSL Assertion Codegen', () => {
     }
   })
 
-  // Codegen must render every target validateSslAssertion accepts as a numeric literal:
-  // the property's operators take a number, so a quoted target would not compile. parseInt
-  // would truncate the fractional and exponent forms.
-  it('renders every numeric target validation accepts as a number literal', () => {
-    const cases: { target: string, expected: string }[] = [
+  // Codegen must render every target validateSslAssertion accepts as code that compiles:
+  // a number literal when the number reproduces the stored target, otherwise the raw
+  // `Assertion` object literal, which keeps the stored string.
+  it('renders every numeric target validation accepts as compiling code', () => {
+    const builderCases: { target: string, expected: string }[] = [
       { target: '30', expected: '30' },
       { target: '30.5', expected: '30.5' },
       { target: '0.5', expected: '0.5' },
-      { target: '1e3', expected: '1000' },
       { target: '-5', expected: '-5' },
-      { target: ' 30 ', expected: '30' },
     ]
-    for (const { target, expected } of cases) {
+    for (const { target, expected } of builderCases) {
       expect(render(
         { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'GREATER_THAN', target, regex: null },
       )).toEqual(`SslAssertionBuilder.certificate('daysUntilExpiry').greaterThan(${expected})\n`)
+    }
+    for (const target of ['1e3', ' 30 ']) {
+      expect(render(
+        { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'GREATER_THAN', target, regex: null },
+      )).toEqual(
+        '{\n'
+        + '  source: \'CERTIFICATE\',\n'
+        + '  comparison: \'GREATER_THAN\',\n'
+        + `  target: '${target}',\n`
+        + '  property: \'daysUntilExpiry\',\n'
+        + '  regex: null,\n'
+        + '}\n',
+      )
     }
   })
 

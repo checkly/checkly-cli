@@ -184,9 +184,26 @@ describe('buildHelperValue and renderExpression', () => {
     expect(() => buildHelperValue(retry({}))).toThrow('Checkly has no value for retryStrategy; edit the property by hand')
     expect(() => buildHelperValue(date(null))).toThrow('Checkly has no value for startsAt; edit the property by hand')
     expect(() => buildHelperValue(date('yesterday'))).toThrow('Checkly has no value for startsAt; edit the property by hand')
-    // A number the codegen cannot compute is refused before it reaches the file.
-    const nan = assertions([{ source: 'STATUS_CODE', comparison: 'EQUALS', target: 'abc', property: '', regex: null }])
-    expect(() => renderExpression(buildHelperValue(nan).value, STYLE, LAYOUT)).toThrow('NaN cannot be written as a literal')
+  })
+
+  it('writes a stored assertion its builder cannot express as the raw object literal', () => {
+    const cases: [Record<string, unknown>, string][] = [
+      // A target that is not a number.
+      [
+        { source: 'STATUS_CODE', comparison: 'EQUALS', target: 'abc' },
+        '[{ source: \'STATUS_CODE\', comparison: \'EQUALS\', target: \'abc\', property: \'\', regex: null }]',
+      ],
+      // A comparison the numeric builder does not offer.
+      [
+        { source: 'STATUS_CODE', comparison: 'IS_EMPTY', target: '' },
+        '[{ source: \'STATUS_CODE\', comparison: \'IS_EMPTY\', target: \'\', property: \'\', regex: null }]',
+      ],
+    ]
+    for (const [assertion, expected] of cases) {
+      const { value, imports } = buildHelperValue(assertions([{ property: '', regex: null, ...assertion }]))
+      expect(imports).toEqual([])
+      expect(renderExpression(value, STYLE, { ...LAYOUT, inline: true })).toBe(expected)
+    }
   })
 
   it('builds the assertions of every monitor class with that class\'s own builder', () => {

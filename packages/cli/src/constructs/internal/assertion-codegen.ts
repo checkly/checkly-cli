@@ -1,4 +1,4 @@
-import { expr, ident, Value } from '../../sourcegen/index.js'
+import { expr, ident, object, Value } from '../../sourcegen/index.js'
 import { Assertion } from './assertion.js'
 
 /**
@@ -15,26 +15,71 @@ export function unsupportedAssertionSource (source: never, kind?: string): never
 }
 
 /**
- * An assertion as stored, with a missing `property` read as `''` and a missing
- * `regex` as `null`, the defaults the wire format writes for them. A stored
- * row may leave either key out (an assertion created before the field
- * existed, or by a client that omits empty fields).
+ * An assertion as stored, with a missing `target` or `property` read as `''`
+ * and a missing `regex` as `null`, the defaults the wire format writes for
+ * them. A stored row may leave any of these keys out (an assertion created
+ * before the field existed, or by a client that omits empty fields).
  */
 export function withWireDefaults<Source extends string> (assertion: Assertion<Source>): Assertion<Source> {
-  return { ...assertion, property: assertion.property ?? '', regex: assertion.regex ?? null }
+  return {
+    ...assertion,
+    target: assertion.target ?? '',
+    property: assertion.property ?? '',
+    regex: assertion.regex ?? null,
+  }
+}
+
+/**
+ * Emits the assertion as the raw `Assertion` object literal
+ * (`{ source, comparison, target, property, regex }`). Used when a stored
+ * assertion holds a value its builder cannot express; the `Assertion` type
+ * accepts every field as a plain string, so the literal type-checks and keeps
+ * the stored value unchanged.
+ */
+export function valueForRawAssertion<Source extends string> (assertion: Assertion<Source>): Value {
+  assertion = withWireDefaults(assertion)
+  return object(builder => {
+    builder.string('source', assertion.source)
+    builder.string('comparison', assertion.comparison)
+    builder.string('target', assertion.target)
+    builder.string('property', assertion.property)
+    if (assertion.regex === null) {
+      builder.null('regex')
+    } else {
+      builder.string('regex', assertion.regex)
+    }
+  })
 }
 
 export interface ValueForNumericAssertionOptions {
   hasProperty?: boolean
-  /**
-   * How to read the target as a number. Defaults to `parseInt`, which takes the leading
-   * numeric prefix — lenient by design, since wire targets may carry units ('5%').
-   * Callers that have already established the target is a full number can pass `Number`
-   * to keep fractions and avoid truncating '30.5' to 30.
-   */
-  parse?: (target: string) => number
 }
 
+// A Map rather than an object so that inherited keys such as `constructor`
+// never match a stored comparison.
+const numericBuilderMethods = new Map([
+  ['EQUALS', 'equals'],
+  ['NOT_EQUALS', 'notEquals'],
+  ['LESS_THAN', 'lessThan'],
+  ['GREATER_THAN', 'greaterThan'],
+])
+
+/**
+ * Emits a numeric assertion as `Builder.method([property]).<comparison>(<number>)`.
+ *
+ * The numeric builders only offer `equals`, `notEquals`, `lessThan` and
+ * `greaterThan`, and only take a number. The API accepts any comparison and
+ * any string target for some numeric sources (e.g. a status code with
+ * `IS_EMPTY`, or a response time with an empty or templated target), so a
+ * stored assertion the builder cannot express exactly is emitted as the raw
+ * `Assertion` object literal instead. The codegen must not fail, write `NaN`,
+ * or change the stored value for an assertion the API accepted.
+ *
+ * The builder writes its number back with `toString()`, so it is used only
+ * when that reproduces the stored target exactly ('200', '12.5', '-1'). A
+ * target it would rewrite (' 200 ', '1e3', '30.50', '5%', '{{CODE}}', '')
+ * keeps its stored string in the raw literal.
+ */
 export function valueForNumericAssertion<Source extends string> (
   klass: string,
   method: string,
@@ -42,7 +87,18 @@ export function valueForNumericAssertion<Source extends string> (
   options?: ValueForNumericAssertionOptions,
 ): Value {
   assertion = withWireDefaults(assertion)
-  const parse = options?.parse ?? ((target: string) => parseInt(target, 10))
+  const comparisonMethod = numericBuilderMethods.get(assertion.comparison)
+  // The type check comes first, since stored data is not bound by the
+  // `Assertion` type. 'NaN' and 'Infinity' reproduce themselves but cannot be
+  // written as number literals, hence the finiteness check.
+  const target = assertion.target as unknown
+  const value = Number(target)
+  if (comparisonMethod === undefined
+    || typeof target !== 'string'
+    || !Number.isFinite(value)
+    || String(value) !== target) {
+    return valueForRawAssertion(assertion)
+  }
   return expr(ident(klass), builder => {
     builder.member(ident(method))
     builder.call(builder => {
@@ -51,34 +107,10 @@ export function valueForNumericAssertion<Source extends string> (
         builder.string(assertion.property)
       }
     })
-    switch (assertion.comparison) {
-      case 'EQUALS':
-        builder.member(ident('equals'))
-        builder.call(builder => {
-          builder.number(parse(assertion.target))
-        })
-        break
-      case 'NOT_EQUALS':
-        builder.member(ident('notEquals'))
-        builder.call(builder => {
-          builder.number(parse(assertion.target))
-        })
-        break
-      case 'LESS_THAN':
-        builder.member(ident('lessThan'))
-        builder.call(builder => {
-          builder.number(parse(assertion.target))
-        })
-        break
-      case 'GREATER_THAN':
-        builder.member(ident('greaterThan'))
-        builder.call(builder => {
-          builder.number(parse(assertion.target))
-        })
-        break
-      default:
-        throw new Error(`Unsupported comparison ${assertion.comparison} for assertion source ${assertion.source}`)
-    }
+    builder.member(ident(comparisonMethod))
+    builder.call(builder => {
+      builder.number(value)
+    })
   })
 }
 

@@ -45,20 +45,16 @@ function valueForPropertyScopedAssertion (method: string, assertion: SslAssertio
   assertion = withWireDefaults(assertion)
   const valueType = sslPropertyValueType(assertion.source, assertion.property)
 
-  // Rendered with Number, not the helper's default parseInt: isSslNumericTarget has
-  // already established the whole target is a number, and parseInt would truncate '30.5'
-  // to 30 — a silently different assertion on the next deploy. Sharing the predicate with
-  // validateSslAssertion is what keeps the two honest: every target validation accepts is
-  // rendered as a numeric literal the property's operators take, so no assertion the CLI
-  // calls valid is emitted as code that does not compile.
+  // Sharing the predicate with validateSslAssertion is what keeps the two honest: every
+  // target validation accepts reaches the numeric helper, which writes it as a number
+  // literal the property's operators take, or as the raw `Assertion` object literal when
+  // the number would not reproduce the stored string (' 30 ', '1e3'). Either form
+  // compiles, so no assertion the CLI calls valid is emitted as code that does not.
   const isRenderableNumber = valueType === 'number'
     && Object.hasOwn(numericComparisons, assertion.comparison)
     && isSslNumericTarget(assertion.target)
   if (isRenderableNumber) {
-    return valueForNumericAssertion('SslAssertionBuilder', method, assertion, {
-      hasProperty: true,
-      parse: Number,
-    })
+    return valueForNumericAssertion('SslAssertionBuilder', method, assertion, { hasProperty: true })
   }
 
   const isRenderableBoolean = valueType === 'boolean'
