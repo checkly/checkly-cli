@@ -10,7 +10,9 @@ import { FixtureSandbox } from '../../testing/fixture-sandbox.js'
 // fail: HOME cannot be written to, and no CHECKLY_ variable is set.
 const SCRIPT = `\
 'use strict'
-const { generateConstructDiff, generateConstructFiles } = require('checkly/codegen')
+const {
+  generateConstructDiff, generateConstructFiles, patchConstructSource, readConstructStringProp,
+} = require('checkly/codegen')
 const { files, failures } = generateConstructFiles({
   resources: [{
     type: 'check',
@@ -54,7 +56,15 @@ const diff = generateConstructDiff({
     { type: 'check-group', logicalId: 'backend', physicalId: 42, name: 'Backend' },
   ],
 })
-process.stdout.write(JSON.stringify({ files, failures: failures.length, diff }))
+const source = "const { UrlMonitor } = require('checkly/constructs')\\n"
+  + "new UrlMonitor('homepage', { name: 'Old homepage', request: { url: 'https://www.example.com' } })\\n"
+const patched = patchConstructSource('homepage.check.js', source, { resourceType: 'check', logicalId: 'homepage' }, {
+  before: { checkType: 'URL', name: 'Homepage', request: { url: 'https://www.example.com' } },
+  redactions: [],
+  changes: [{ path: '/name', origin: 'remote', before: 'Old homepage', after: 'Homepage' }],
+})
+const url = readConstructStringProp('homepage.check.js', patched.text, 'homepage', ['request', 'url'])
+process.stdout.write(JSON.stringify({ files, failures: failures.length, diff, patched, url }))
 `
 
 describe('checkly/codegen from CommonJS', () => {
@@ -85,7 +95,7 @@ describe('checkly/codegen from CommonJS', () => {
       timeout: 60_000,
     })
 
-    const { files, failures, diff } = JSON.parse(result.stdout)
+    const { files, failures, diff, patched, url } = JSON.parse(result.stdout)
     expect(failures).toEqual(0)
     expect(files).toEqual([{
       path: 'resources/url-monitors/homepage.check.ts',
@@ -96,6 +106,9 @@ describe('checkly/codegen from CommonJS', () => {
       { kind: 'remove', text: '  group: CheckGroupV2.fromId(41), // Old backend' },
       { kind: 'add', text: '  group: CheckGroupV2.fromId(42), // Backend' },
     ])
+    expect(patched.skipped).toEqual([])
+    expect(patched.text).toContain('name: \'Homepage\'')
+    expect(url).toEqual({ ok: true, value: 'https://www.example.com' })
     expect(await fs.readdir(home)).toEqual([])
   }, 60_000)
 })

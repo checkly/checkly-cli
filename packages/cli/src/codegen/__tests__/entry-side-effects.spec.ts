@@ -45,7 +45,9 @@ describe('the checkly/codegen entry', () => {
       },
     })
 
-    const { generateConstructDiff, generateConstructFiles } = await import('../index.js')
+    const {
+      generateConstructDiff, generateConstructFiles, patchConstructSource, readConstructStringProp,
+    } = await import('../index.js')
     const { files, failures } = generateConstructFiles({
       resources: [{
         type: 'check',
@@ -80,6 +82,19 @@ describe('the checkly/codegen entry', () => {
       redactions: [],
     })
     expect(lines).toContainEqual({ kind: 'add', text: '  name: \'Homepage\',' })
+
+    const source = `import { UrlMonitor } from 'checkly/constructs'
+
+new UrlMonitor('homepage', { name: 'Old homepage', request: { url: 'https://www.example.com' } })
+`
+    const patched = patchConstructSource('homepage.check.ts', source, { resourceType: 'check', logicalId: 'homepage' }, {
+      before: { checkType: 'URL', name: 'Homepage', request: { url: 'https://www.example.com' } },
+      redactions: [],
+      changes: [{ path: '/name', origin: 'remote', before: 'Old homepage', after: 'Homepage' }],
+    })
+    expect(patched.text).toContain('name: \'Homepage\'')
+    expect(readConstructStringProp('homepage.check.ts', patched.text, 'homepage', ['request', 'url']))
+      .toEqual({ ok: true, value: 'https://www.example.com' })
     expect(createClient).not.toHaveBeenCalled()
     expect(openStore).not.toHaveBeenCalled()
     expect(reads).toEqual([])

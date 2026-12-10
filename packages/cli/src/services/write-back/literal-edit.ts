@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import type { TSESTree } from '@typescript-eslint/types'
 import type { Value } from '../../sourcegen/index.js'
 import {
@@ -97,6 +99,90 @@ export type Resolution =
   }
   | { kind: 'missing', parent: ObjectNode, key: string }
   | { kind: 'unsupported', reason: string }
+
+/**
+ * A part of a value written as the code already spells it: the source text
+ * of a node, reused verbatim wherever the value holds it. A credential the
+ * account blanks is written this way, as the literal or expression the code
+ * holds for it (`process.env.TOKEN ?? ''`, `secret('TOKEN')`), so writing
+ * the rest of the value never puts the blank in its place. `range` is where
+ * the node sits in the text it was read from.
+ */
+export class SourceText {
+  constructor (readonly text: string, readonly range: readonly [number, number]) {}
+}
+
+/** The ranges of every `SourceText` a value holds. */
+function verbatimRanges (value: unknown, into: (readonly [number, number])[] = []): (readonly [number, number])[] {
+  if (value instanceof SourceText) {
+    into.push(value.range)
+  } else if (Array.isArray(value)) {
+    value.forEach(element => verbatimRanges(element, into))
+  } else if (value !== null && typeof value === 'object') {
+    Object.values(value).forEach(member => verbatimRanges(member, into))
+  }
+  return into
+}
+
+/** Whether a value holds a part written verbatim. */
+export const holdsSourceText = (value: unknown): boolean => verbatimRanges(value).length > 0
+
+/**
+ * Whether a node may be replaced by a value holding parts written verbatim:
+ * a plain literal but for the nodes those parts are the text of, so the
+ * replacement loses nothing of the code but comments.
+ */
+export function isPlainExceptVerbatim (node: Node, value: unknown): boolean {
+  const ranges = verbatimRanges(value)
+  const kept = (inner: Node) => ranges.some(([start, end]) => inner.range[0] === start && inner.range[1] === end)
+  const plain = (inner: Node): boolean => {
+    if (kept(inner)) {
+      return true
+    }
+    switch (inner.type) {
+      case 'ArrayExpression':
+        return inner.elements.every(element => element !== null && element.type !== 'SpreadElement' && plain(element))
+      case 'ObjectExpression':
+        // A shorthand (`{ url }`) is the variable it names, which only a
+        // part kept verbatim may be.
+        return inner.properties.every(property =>
+          memberName(property) !== undefined
+          && (!(property as PropertyNode).shorthand || kept((property as PropertyNode).value))
+          && plain((property as PropertyNode).value))
+      default:
+        return isPlainLiteral(inner)
+    }
+  }
+  return plain(node)
+}
+
+/**
+ * Whether a node of `text` holds `value`: a part written verbatim as the
+ * same source text, everything else as the value a plain literal evaluates
+ * to.
+ */
+export function holdsValue (node: Node, value: unknown, text: string): boolean {
+  if (value instanceof SourceText) {
+    return text.slice(node.range[0], node.range[1]) === value.text
+  }
+  if (!holdsSourceText(value)) {
+    return isPlainLiteral(node) && isDeepStrictEqual(evaluateLiteral(node), value)
+  }
+  if (Array.isArray(value)) {
+    return node.type === 'ArrayExpression' && node.elements.length === value.length
+      && node.elements.every((element, index) =>
+        element !== null && element.type !== 'SpreadElement' && holdsValue(element, value[index], text))
+  }
+  if (node.type !== 'ObjectExpression' || value === null || typeof value !== 'object') {
+    return false
+  }
+  const record = value as Record<string, unknown>
+  const members = node.properties.map(property => [memberName(property), property] as const)
+  return members.length === Object.keys(record).length
+    && members.every(([name, property]) => name !== undefined && Object.hasOwn(record, name)
+      && (!(property as PropertyNode).shorthand || record[name] instanceof SourceText)
+      && holdsValue((property as PropertyNode).value, record[name], text))
+}
 
 /**
  * Whether a node is a value this module could have written itself: a
@@ -421,6 +507,9 @@ export function renderValue (
   style: SourceStyle,
   layout: ValueLayout & { at?: string },
 ): string {
+  if (value instanceof SourceText) {
+    return value.text
+  }
   if (value === null || value === undefined) {
     throw new WriteBackSkipped(layout.at === undefined
       ? 'Checkly has no value for it; edit the property by hand'
