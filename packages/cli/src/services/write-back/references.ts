@@ -7,11 +7,16 @@ import type { TSESTree } from '@typescript-eslint/types'
 import type { Construct } from '../../constructs/construct.js'
 import { Context, type ContextOptions, formatVariable, VARIABLE_BASES } from '../../constructs/internal/codegen/index.js'
 import type { FriendVariableLocator } from '../../constructs/internal/codegen/context.js'
-import { type FriendRegistration, type FriendType, registerFriend } from '../../codegen/generate.js'
+import {
+  type FriendRegistration, type FriendType, registerFriend, registerValidAuxiliaryStatusPages,
+} from '../../codegen/generate.js'
 import type { Project, ProjectData } from '../../constructs/project.js'
 import { type ConstructExport, Session } from '../../constructs/session.js'
-import type { DiffEntry, FriendResourceSync } from '../../rest/projects.js'
-import { idKey, NUMERIC_ID_TYPES, physicalIdsFromPlan, REFERENCEABLE_TYPES } from '../deploy-diff/import-shape.js'
+import type { AuxiliaryResourceSync, DiffEntry, FriendResourceSync } from '../../rest/projects.js'
+import {
+  idKey, NUMERIC_ID_TYPES, type PhysicalIds, physicalIdsFromPlan, REFERENCEABLE_TYPES,
+} from '../deploy-diff/import-shape.js'
+import { registerProjectStatusPageVersions } from '../deploy-diff/render.js'
 import { SourceIndex } from '../deploy-diff/source-index.js'
 import { ownExportName } from '../deploy-diff/variable-names.js'
 import { isRelative, loadedModules, moduleCandidates, resolvesTo } from './imports.js'
@@ -262,6 +267,12 @@ export interface WriteBackReferencesOptions {
   /** The exports of the project's check files; `Session.constructExports` by default. */
   exports?: readonly ConstructExport[]
   sources?: SourceIndex
+  /**
+   * The preview's auxiliary resources: the status pages the deployed
+   * maintenance windows link, whose version picks `StatusPage.fromId()` or
+   * `StatusPageV3.fromId()` for a page the project does not declare.
+   */
+  auxiliary?: readonly AuxiliaryResourceSync[]
 }
 
 /**
@@ -278,16 +289,22 @@ export interface WriteBackReferencesOptions {
  */
 export class WriteBackReferences {
   readonly #members: readonly Member[]
+  readonly #project: Project
+  readonly #ids: PhysicalIds
+  readonly #auxiliary: readonly AuxiliaryResourceSync[] | undefined
   readonly #cwd: string
   readonly #sources: SourceIndex
   readonly #edited = new Map<string, { text: string, source?: ParsedSource }>()
 
   constructor ({
-    diff, project, cwd, exports = Session.constructExports, sources = new SourceIndex(),
+    diff, project, cwd, exports = Session.constructExports, sources = new SourceIndex(), auxiliary,
   }: WriteBackReferencesOptions) {
     this.#cwd = cwd
     this.#sources = sources
+    this.#project = project
+    this.#auxiliary = auxiliary
     const ids = physicalIdsFromPlan(diff, [])
+    this.#ids = ids
     const members: Member[] = []
     for (const type of REFERENCEABLE_TYPES as (keyof typeof VARIABLE_BASES)[]) {
       const constructs = project.data[type as keyof ProjectData] as Record<string, Construct>
@@ -361,6 +378,11 @@ export class WriteBackReferences {
     const classify = (type: string, physicalId: string | number) =>
       this.classify(type, physicalId, source, options.range[0])
     const context = new WriteBackContext({ spelledOut: spelledOutPaths(options) }, classify)
+    // A status page's generation picks the class of a `fromId()` written for
+    // it, as in the deploy preview: the project's own pages by their class
+    // first, then the pages the preview reported.
+    registerProjectStatusPageVersions(context, this.#project, this.#ids)
+    registerValidAuxiliaryStatusPages(context, this.#auxiliary)
     const friends: ReferenceFriend[] = []
     for (const member of this.#members) {
       const classification = classify(member.type, member.physicalId)

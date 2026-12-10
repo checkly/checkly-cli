@@ -316,11 +316,43 @@ describe('MaintenanceWindow', () => {
       ])
     })
 
-    it('rejects a v2 status page', async () => {
+    it('accepts deprecated v2 pages affected through their services, next to v3 pages', async () => {
+      const { page, api } = fixtures()
+      const v2Service = new StatusPageService('v2-service', { name: 'V2 service' })
+      const v2Page = new StatusPage('v2-page', { name: 'V2', url: 'v2', cards: [{ name: 'Card', services: [v2Service] }] })
+      const v2Referenced = StatusPage.fromId(PAGE_ID)
+      expect(await visibilityErrors({
+        statusPages: [page, v2Page, v2Referenced],
+        services: [v2Service],
+        componentConfigs: [{ statusPage: page, components: [{ component: api }] }],
+      })).toEqual([])
+      expect(await visibilityErrors({ statusPages: [v2Page, v2Referenced], affectAllServices: true })).toEqual([])
+
+      const window = new MaintenanceWindow('maintenance-window', {
+        ...baseProps,
+        statusPageVisibility: { statusPages: [v2Page, v2Referenced], services: [v2Service] },
+      })
+      expect(JSON.parse(JSON.stringify(window.synthesize().statusPageVisibility))).toEqual(expect.objectContaining({
+        statusPageIds: [{ ref: 'v2-page' }, { ref: `status-page-${PAGE_ID}` }],
+        serviceIds: [{ ref: 'v2-service' }],
+        componentConfigs: [],
+      }))
+    })
+
+    it('rejects a v2 page in componentConfigs', async () => {
       const v2Page = new StatusPage('v2-page', { name: 'V2', url: 'v2', cards: [] })
-      expect(await visibilityErrors({ statusPages: [v2Page as any], affectAllServices: true })).toEqual([
-        '"statusPages": "v2-page" is a v2 status page, which maintenance window visibility does not support. '
-        + 'Migrate it to a StatusPageV3.',
+      const v2Referenced = StatusPage.fromId(PAGE_ID)
+      expect(await visibilityErrors({
+        statusPages: [v2Page, v2Referenced],
+        componentConfigs: [
+          { statusPage: v2Page as any, affectAllComponents: true },
+          { statusPage: v2Referenced as any, affectAllComponents: true },
+        ],
+      })).toEqual([
+        '"componentConfigs": "v2-page" is a v2 status page, which shows services, not components. '
+        + 'Affect it through "services" or "affectAllServices".',
+        `"componentConfigs": "status-page-${PAGE_ID}" is a v2 status page, which shows services, not components. `
+        + 'Affect it through "services" or "affectAllServices".',
       ])
     })
 
@@ -365,7 +397,8 @@ describe('MaintenanceWindow', () => {
         services: [page as any],
         componentConfigs: [{ statusPage: api as any, affectAllComponents: true }],
       })).toEqual([
-        '"statusPages" values must be StatusPageV3 constructs or StatusPageV3.fromId().',
+        '"statusPages" values must be StatusPageV3 constructs or StatusPageV3.fromId() '
+        + '(or the deprecated StatusPage constructs or StatusPage.fromId()).',
         '"services" values must be StatusPageService constructs or StatusPageService.fromId().',
         '"componentConfigs" status pages must be StatusPageV3 constructs or StatusPageV3.fromId().',
       ])

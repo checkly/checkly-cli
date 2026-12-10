@@ -14,8 +14,9 @@ import { TracerouteMonitor } from '../../../constructs/traceroute-monitor.js'
 import { Project } from '../../../constructs/project.js'
 import { Session } from '../../../constructs/session.js'
 import { StatusPage } from '../../../constructs/status-page.js'
+import { StatusPageService } from '../../../constructs/status-page-service.js'
 import { StatusPageV3 } from '../../../constructs/status-page-v3.js'
-import type { DiffEntry, ResourceSync } from '../../../rest/projects.js'
+import type { AuxiliaryResourceSync, DiffEntry, ResourceSync } from '../../../rest/projects.js'
 import { idKey, physicalIdsFromPlan } from '../import-shape.js'
 import { renderResourceDiff, type RenderedLine } from '../render.js'
 import { isShapeChangePath } from '../shape-changes.js'
@@ -116,7 +117,13 @@ function plain (lines: RenderedLine[]): string[] {
   })
 }
 
-function render (entry: DiffEntry, local: ResourceSync[], extra: DiffEntry[] = [], pruneRelations = false) {
+function render (
+  entry: DiffEntry,
+  local: ResourceSync[],
+  extra: DiffEntry[] = [],
+  pruneRelations = false,
+  auxiliary?: AuxiliaryResourceSync[],
+) {
   const diff = plan(entry, ...extra)
   return plain(renderResourceDiff({
     entry,
@@ -126,6 +133,7 @@ function render (entry: DiffEntry, local: ResourceSync[], extra: DiffEntry[] = [
     project,
     ids: physicalIdsFromPlan(diff, local),
     pruneRelations,
+    auxiliary,
   }))
 }
 
@@ -335,8 +343,9 @@ describe('renderResourceDiff', () => {
         physicalId: 'mw-uuid',
         action: 'UPDATE',
         changes: [{ path: '/name', origin: 'code', before: 'MW', after: 'MW v2' }],
-        // Versions only an import plan should carry; a v2 page among them
-        // would make the codegen refuse the window.
+        // Versions a window's row carries when the request did not ask for
+        // auxiliary status pages: no property of the construct, so neither
+        // side prints them.
         before: {
           ...window.synthesize(),
           id: 'mw-uuid',
@@ -1678,8 +1687,9 @@ describe('properties the upgraded CLI started sending', () => {
 })
 
 describe('renderResourceDiff for a v2 status page', () => {
-  // The project registers every status page it declares before rendering,
-  // so a v2 page renders here although its own codegen registers no variable.
+  // A v2 page exports a variable for a maintenance window to refer to. It
+  // is registered under its logical id on both sides, as a v3 page is, so
+  // renaming it changes the name line only, not the variable's name too.
   it('renders the construct diff of an updated v2 status page', () => {
     const page = new StatusPage('page', { name: 'Renamed', url: 'acme-status', cards: [{ name: 'Card', services: [] }] })
     const local: ResourceSync[] = [{ type: 'status-page', logicalId: 'page', member: true, payload: page.synthesize() }]
@@ -1703,6 +1713,142 @@ describe('renderResourceDiff for a v2 status page', () => {
       '-  name: \'ACME\',',
       '+  name: \'Renamed\',',
     ])
+  })
+})
+
+describe('renderResourceDiff for a maintenance window linked to a v2 status page', () => {
+  const V2_PAGE_ID = '55555555-5555-4555-8555-555555555555'
+  const SERVICE_ID = '44444444-4444-4444-8444-444444444444'
+  const dates = { startsAt: new Date('2026-01-01T00:00:00.000Z'), endsAt: new Date('2026-01-02T00:00:00.000Z') }
+  const visibility = {
+    enabled: true,
+    severity: null,
+    affectAllServices: false,
+    notifyOnStart: false,
+    notifyOnEnd: false,
+    suppressAutoIncidents: false,
+    reminderMinutesBefore: [],
+    autoStart: true,
+    autoEnd: true,
+    showAffectedServices: true,
+    statusPageIds: [V2_PAGE_ID],
+    serviceIds: [SERVICE_ID],
+    componentConfigs: [],
+  }
+  const deployedWindow = (overrides: Record<string, unknown> = {}) => ({
+    id: 'mw-uuid',
+    name: 'MW',
+    tags: ['prod'],
+    startsAt: '2026-01-01T00:00:00.000Z',
+    endsAt: '2026-01-02T00:00:00.000Z',
+    statusPageVisibility: visibility,
+    ...overrides,
+  })
+  /** The window's payload and the references it makes, as the deploy sends them. */
+  const sent = (window: MaintenanceWindow, references: Array<{ logicalId: string, physicalId: string | number }>) => [
+    { type: 'maintenance-window', logicalId: 'mw', member: true, payload: window.synthesize() },
+    ...references.map(({ logicalId, physicalId }) => ({
+      type: logicalId.startsWith('status-page-service') ? 'status-page-service' : 'status-page',
+      logicalId,
+      physicalId,
+      member: false,
+      payload: null,
+    })),
+  ] as ResourceSync[]
+
+  it('renders a page the code references by StatusPage.fromId() as that, on both sides', () => {
+    const page = StatusPage.fromId(V2_PAGE_ID)
+    const service = StatusPageService.fromId(SERVICE_ID)
+    const window = new MaintenanceWindow('mw', {
+      name: 'MW',
+      tags: ['prod'],
+      ...dates,
+      statusPageVisibility: { enabled: true, severity: 'MAJOR', statusPages: [page], services: [service] },
+    })
+    const lines = render(
+      {
+        type: 'maintenance-window',
+        logicalId: 'mw',
+        physicalId: 'mw-uuid',
+        action: 'UPDATE',
+        changes: [{ path: '/statusPageVisibility/severity', origin: 'code', before: 'MINOR', after: 'MAJOR' }],
+        before: deployedWindow({ statusPageVisibility: { ...visibility, severity: 'MINOR' } }),
+        redactions: [],
+      },
+      sent(window, [page, service]),
+    )
+    const text = lines.join('\n')
+    expect(text).not.toContain('could not render')
+    expect(text).not.toContain('StatusPageV3')
+    expect(lines.filter(line => /^[-+]/.test(line))).toEqual([
+      '-    severity: \'MINOR\',',
+      '+    severity: \'MAJOR\',',
+    ])
+    expect(lines).toContain(`       StatusPage.fromId('${V2_PAGE_ID}'),`)
+  })
+
+  // A page linked in Checkly only, which the code does not reference: the
+  // preview's auxiliary entry for it gives its class and name. Known by its
+  // ID alone it renders as a v3 page, whatever it is.
+  const auxiliaryPage = (version: number): AuxiliaryResourceSync =>
+    ({ type: 'status-page', physicalId: V2_PAGE_ID, payload: { id: V2_PAGE_ID, name: 'Legacy', version } })
+  it.each<[string, AuxiliaryResourceSync[] | undefined, string]>([
+    ['by the preview\'s auxiliary v2 page', [auxiliaryPage(2)], 'StatusPage.fromId(\'%s\'), // Legacy'],
+    ['by the preview\'s auxiliary v3 page', [auxiliaryPage(3)], 'StatusPageV3.fromId(\'%s\'), // Legacy'],
+    ['skipping an auxiliary page of an unknown version', [auxiliaryPage(4)], 'StatusPageV3.fromId(\'%s\'),'],
+    ['as a v3 page when known by its ID alone', undefined, 'StatusPageV3.fromId(\'%s\'),'],
+  ])('renders a page linked only in Checkly %s', (_, auxiliary, reference) => {
+    const service = StatusPageService.fromId(SERVICE_ID)
+    const window = new MaintenanceWindow('mw', {
+      name: 'MW',
+      tags: ['prod'],
+      ...dates,
+      statusPageVisibility: { enabled: true, services: [service] },
+    })
+    const lines = render(
+      {
+        type: 'maintenance-window',
+        logicalId: 'mw',
+        physicalId: 'mw-uuid',
+        action: 'UPDATE',
+        changes: [{ path: '/statusPageVisibility/statusPageIds/k1', origin: 'remote', after: { $id: V2_PAGE_ID } }],
+        before: deployedWindow(),
+        redactions: [],
+      },
+      sent(window, [service]),
+      [],
+      false,
+      auxiliary,
+    )
+    expect(lines.join('\n')).not.toContain('could not render')
+    expect(lines).toContain(`-      ${reference.replace('%s', V2_PAGE_ID)}`)
+  })
+
+  it('keeps the class of a page the code declares over a preview\'s auxiliary entry', () => {
+    const page = StatusPage.fromId(V2_PAGE_ID)
+    const service = StatusPageService.fromId(SERVICE_ID)
+    const window = new MaintenanceWindow('mw', {
+      name: 'MW',
+      tags: ['prod'],
+      ...dates,
+      statusPageVisibility: { enabled: true, severity: 'MAJOR', statusPages: [page], services: [service] },
+    })
+    const lines = render(
+      {
+        type: 'maintenance-window',
+        logicalId: 'mw',
+        physicalId: 'mw-uuid',
+        action: 'UPDATE',
+        changes: [{ path: '/statusPageVisibility/severity', origin: 'code', before: 'MINOR', after: 'MAJOR' }],
+        before: deployedWindow({ statusPageVisibility: { ...visibility, severity: 'MINOR' } }),
+        redactions: [],
+      },
+      sent(window, [page, service]),
+      [],
+      false,
+      [auxiliaryPage(3)],
+    )
+    expect(lines).toContain(`       StatusPage.fromId('${V2_PAGE_ID}'), // Legacy`)
   })
 })
 

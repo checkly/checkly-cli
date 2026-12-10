@@ -8,6 +8,7 @@ import { CheckGroupV1 } from '../../constructs/check-group-v1.js'
 import { Construct } from '../../constructs/construct.js'
 import type { Context } from '../../constructs/internal/codegen/index.js'
 import { PrivateLocation } from '../../constructs/private-location.js'
+import { StatusPage } from '../../constructs/status-page.js'
 import { StatusPageService } from '../../constructs/status-page-service.js'
 import { StatusPageV3 } from '../../constructs/status-page-v3.js'
 import { StatusPageV3Component } from '../../constructs/status-page-v3-component.js'
@@ -406,14 +407,14 @@ export function isReplaceableByHelper (node: Node, locals: ReadonlySet<string>):
 
 /** The classes of `checkly/constructs` whose `fromId` a reference may be spelled with. */
 const REFERENCE_BASES: readonly (abstract new (...args: any[]) => unknown)[] = [
-  AlertChannel, CheckGroupV1, PrivateLocation, StatusPageService, StatusPageV3, StatusPageV3Component,
+  AlertChannel, CheckGroupV1, PrivateLocation, StatusPage, StatusPageService, StatusPageV3, StatusPageV3Component,
 ]
 
 /**
  * The names `checkly/constructs` exports a referenceable class by: every
  * alert channel class and `AlertChannel` itself, both check group versions,
- * `PrivateLocation`, `StatusPageService`, `StatusPageV3` and
- * `StatusPageV3Component`.
+ * `PrivateLocation`, `StatusPage` (a v2 page), `StatusPageService`,
+ * `StatusPageV3` and `StatusPageV3Component`.
  */
 export const REFERENCE_RECEIVERS: readonly string[] = Object.entries(constructs)
   .filter(([, value]) => typeof value === 'function'

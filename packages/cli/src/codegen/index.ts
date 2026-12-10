@@ -17,14 +17,17 @@
  * The exception is a private location the changes list as auxiliary data
  * (type `private-location`, payload `{ id, slugName }`): it renders
  * as its slug name, unless `GenerateOptions.declaredPrivateLocationSlugs`
- * holds that slug.
+ * holds that slug. A status page listed as auxiliary data (type
+ * `status-page`, payload `{ id, name, version }`) is still referred to by
+ * `fromId()`, on the class its version names (`StatusPage` for 2,
+ * `StatusPageV3` for 3), with its name in a comment.
  *
  * `generateConstructDiff` renders a resource's drift (what changed in
  * Checkly since its last deploy) as a diff of the same generated code, from
  * the resource as it is now, the resource as its last deploy left it (in
  * the deploy payload's vocabulary) and the changes a deploy plan reports.
- * Given the same auxiliary private locations and
- * `declaredPrivateLocationSlugs`, it refers to private locations as
+ * Given the same auxiliary private locations, status pages and
+ * `declaredPrivateLocationSlugs`, it refers to them as
  * `generateConstructFiles` does; an entry `generateConstructFiles` would
  * refuse is skipped instead, and its references stay `fromId()`.
  *

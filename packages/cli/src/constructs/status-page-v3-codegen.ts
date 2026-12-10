@@ -50,14 +50,22 @@ function themeColorEntries (themeColors: StatusPageV3ThemeColors): Array<[string
   return themes
 }
 
+/** The class a `fromId()` reference to a status page names: `StatusPage` for a v2 page, `StatusPageV3` for a v3 one. */
+export type StatusPageFromIdConstruct = 'StatusPage' | 'StatusPageV3'
+
 /**
  * A `fromId()` reference, with the resource's name as a trailing comment
  * when it is known (see `namedReference`).
  */
-export function valueForStatusPageV3FromId (genfile: GeneratedFile, physicalId: string, name?: string): Value {
-  genfile.namedImport(construct, 'checkly/constructs')
+export function valueForStatusPageV3FromId (
+  genfile: GeneratedFile,
+  physicalId: string,
+  name?: string,
+  fromIdConstruct: StatusPageFromIdConstruct = construct,
+): Value {
+  genfile.namedImport(fromIdConstruct, 'checkly/constructs')
 
-  return namedReference(expr(ident(construct), builder => {
+  return namedReference(expr(ident(fromIdConstruct), builder => {
     builder.member(ident('fromId'))
     builder.call(builder => {
       builder.string(physicalId)
@@ -66,13 +74,15 @@ export function valueForStatusPageV3FromId (genfile: GeneratedFile, physicalId: 
 }
 
 /**
- * Resolves a reference to a v3 status page: an imported page, a page already
- * declared in the project (friend), or a `fromId()` reference as fallback.
+ * Resolves a reference to a status page: an imported page, a page already
+ * declared in the project (friend), or a `fromId()` reference as fallback,
+ * on `fromIdConstruct` (`StatusPageV3` unless the page is known to be v2).
  */
 export function valueForStatusPageV3Ref (
   genfile: GeneratedFile,
   physicalId: string,
   context: Context,
+  fromIdConstruct: StatusPageFromIdConstruct = construct,
 ): Value {
   try {
     const variable = context.lookupStatusPage(physicalId)
@@ -82,30 +92,19 @@ export function valueForStatusPageV3Ref (
       const variable = context.lookupFriendStatusPage(physicalId)
       return context.importFriendVariable(variable, genfile)
     } catch {
-      return valueForStatusPageV3FromId(genfile, physicalId, context.referencedName('status-page', physicalId))
+      const name = context.referencedName('status-page', physicalId)
+      return valueForStatusPageV3FromId(genfile, physicalId, name, fromIdConstruct)
     }
   }
 }
 
 /**
  * v2 and v3 pages share the `status-page` resource type. `StatusPageCodegen`
- * dispatches here when the payload carries `version: 3`.
+ * prepares both and dispatches here when the payload carries `version: 3`.
  */
 export class StatusPageV3Codegen extends Codegen<StatusPageV3Resource> {
   describe (resource: StatusPageV3Resource): string {
     return `Status Page (v3): ${resource.name}`
-  }
-
-  prepare (logicalId: string, resource: StatusPageV3Resource, context: Context): void {
-    const filePath = context.filePath('resources/status-pages', resource.name, {
-      unique: true,
-    })
-
-    context.registerStatusPage(
-      resource.id,
-      resource.name,
-      this.program.generatedConstructFile(filePath.fullPath),
-    )
   }
 
   gencode (logicalId: string, resource: StatusPageV3Resource, context: Context): void {

@@ -27,7 +27,7 @@ import {
 import { reminderFromMinutes } from '../../constructs/internal/maintenance-window-reminders.js'
 import {
   affectsNothing, buildStatusPageVisibility, isDefaultVisibility, linkMeaning,
-  type MaintenanceWindowStatusPageVisibilityResource, v2StatusPageOf,
+  type MaintenanceWindowStatusPageVisibilityResource,
 } from '../../constructs/maintenance-window-codegen.js'
 import { object, ObjectValue, type Value } from '../../sourcegen/index.js'
 import { MSTeamsAlertChannel, type MSTeamsAlertChannelProps } from '../../constructs/msteams-alert-channel.js'
@@ -77,7 +77,7 @@ import { TracerouteMonitor, type TracerouteMonitorProps } from '../../constructs
 import type { TracerouteRequest } from '../../constructs/traceroute-request.js'
 import { UrlMonitor, type UrlMonitorProps } from '../../constructs/url-monitor.js'
 import type { UrlRequest } from '../../constructs/url-request.js'
-import type { DiffChange, DiffEntry, ResourceSync } from '../../rest/projects.js'
+import type { AuxiliaryResourceSync, DiffChange, DiffEntry, ResourceSync } from '../../rest/projects.js'
 import { hasEscalationPolicy } from '../../constructs/alert-escalation-policy-codegen.js'
 import { PLAYWRIGHT_CHECK_OMITTED_PROPS } from '../../constructs/playwright-check-codegen.js'
 import {
@@ -125,6 +125,8 @@ export interface WriteBackOptions {
   project: Project
   /** The directory file names are shown relative to. */
   cwd: string
+  /** The preview's auxiliary resources (`ProjectPreviewResponse.auxiliary`); see `WriteBackReferencesOptions`. */
+  auxiliary?: readonly AuxiliaryResourceSync[]
 }
 
 export interface WriteBackLine {
@@ -647,6 +649,17 @@ function visibilityValue (
   genfile: Parameters<ReferenceBuilder['build']>[0], context: Parameters<ReferenceBuilder['build']>[1], before: unknown,
 ): Value | undefined {
   const visibility = (nodeAt(before, [VISIBILITY]) ?? {}) as MaintenanceWindowStatusPageVisibilityResource
+  // A linked page the project does not declare is written as `fromId()` on
+  // the class of its generation, which the preview reports for each page it
+  // links (`registerValidAuxiliaryStatusPages`). Without it the class is a
+  // guess, and a guess is not written into the code.
+  const unknown = (visibility.statusPageIds ?? []).find(id => context.statusPageVersion(String(id)) === undefined)
+  if (unknown !== undefined) {
+    throw new WriteBackSkipped(
+      `Checkly did not report whether the linked status page ${unknown} is a v2 or a v3 page; `
+      + `edit ${VISIBILITY} by hand`,
+    )
+  }
   const built = object(builder => buildStatusPageVisibility(builder, visibility, genfile, context))
   return built.value.find(property => property.name === VISIBILITY)?.value
 }
@@ -1544,13 +1557,6 @@ function sharedRefusals (skipped: readonly SkippedEdit[], edits: readonly FileWo
  * edit to existing code.
  */
 function linksRefusal (before: unknown): string | undefined {
-  const versions = nodeAt(before, ['statusPageVersions'])
-  const v2 = versions !== null && typeof versions === 'object'
-    ? v2StatusPageOf(versions as Record<string, number>)
-    : undefined
-  if (v2 !== undefined) {
-    return `the window is linked to the v2 status page ${v2}, which the code cannot reference yet`
-  }
   const visibility = nodeAt(before, [VISIBILITY])
   if (visibility !== null && typeof visibility === 'object'
     && affectsNothing(visibility as MaintenanceWindowStatusPageVisibilityResource)) {
@@ -1728,7 +1734,7 @@ export function hasWritableChanges (diff: readonly DiffEntry[], project: Project
   })
 }
 
-export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): Promise<WriteBackPlan> {
+export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBackOptions): Promise<WriteBackPlan> {
   const skipped: WriteBackSkip[] = []
   const byFile = new Map<string, FileWork[]>()
   const ids = referenceIds(diff, project)
@@ -1815,7 +1821,7 @@ export async function planWriteBack ({ diff, project, cwd }: WriteBackOptions): 
   // Read only when a reference is to be written: it reads the files of the
   // constructs a reference could name.
   const references = [...byFile.values()].some(work => work.some(({ edits }) => edits.some(edit => 'build' in edit)))
-    ? new WriteBackReferences({ diff, project, cwd })
+    ? new WriteBackReferences({ diff, project, cwd, auxiliary })
     : undefined
   const files: WriteBackPlan['files'] = []
   const applied: WriteBackLine[] = []

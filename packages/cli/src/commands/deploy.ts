@@ -18,6 +18,7 @@ import {
 } from '../services/deploy-diff/preview-output.js'
 import {
   DEPLOY_PLAN_DISABLED,
+  AuxiliaryResourceSync,
   DiffEntry,
   ProjectDeployResponse,
   ProjectDeployCancelledError,
@@ -95,7 +96,12 @@ class DriftDetectedError extends Error {
  * resource, written as its exported variable or with `fromId`) can be
  * written; everything else is listed with its reason.
  */
-function writeBackAlternatives (diff: DiffEntry[], project: Project, command: Deploy): CommandAlternative[] {
+function writeBackAlternatives (
+  diff: DiffEntry[],
+  project: Project,
+  command: Deploy,
+  auxiliary: AuxiliaryResourceSync[] | undefined,
+): CommandAlternative[] {
   if (!hasWritableChanges(diff, project)) {
     return []
   }
@@ -103,7 +109,7 @@ function writeBackAlternatives (diff: DiffEntry[], project: Project, command: De
     title: 'Update my code with the changes made in Checkly (deploys nothing)',
     run: async () => {
       const cwd = process.cwd()
-      const writeBack = await planWriteBack({ diff, project, cwd })
+      const writeBack = await planWriteBack({ diff, project, cwd, auxiliary })
       const skipped = writeBack.skipped.length > 0 ? formatWriteBackSkipped({ writeBack, project, cwd }) : undefined
       // Sets the outcome apart from the question above it, on stderr.
       command.logToStderr()
@@ -687,7 +693,9 @@ export default class Deploy extends AuthCommand {
       project,
       verbose,
       pruneRelations,
-      rendering: plan !== undefined ? { plan: plan.diff, local: projectPayload.resources } : undefined,
+      rendering: plan !== undefined
+        ? { plan: plan.diff, local: projectPayload.resources, auxiliary: plan.auxiliary }
+        : undefined,
       planToken,
     })
 
@@ -789,7 +797,7 @@ export default class Deploy extends AuthCommand {
               terminal: {
                 plan: renderPlan,
                 changes: optionLines,
-                alternatives: writeBackAlternatives(plan.diff, project, this),
+                alternatives: writeBackAlternatives(plan.diff, project, this, plan.auxiliary),
               },
               question: 'Apply these changes?',
             }
@@ -872,7 +880,9 @@ export default class Deploy extends AuthCommand {
           project,
           verbose,
           pruneRelations,
-          rendering: plan !== undefined ? { plan: plan.diff, local: projectPayload.resources } : undefined,
+          rendering: plan !== undefined
+            ? { plan: plan.diff, local: projectPayload.resources, auxiliary: plan.auxiliary }
+            : undefined,
         }))
       }
       await setTimeout(500)

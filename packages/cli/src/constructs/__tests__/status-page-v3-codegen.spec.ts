@@ -229,7 +229,8 @@ describe('StatusPageV3 codegen', () => {
     ])
 
     const source = sources['resources/status-pages/legacy.check.ts']
-    expect(source).toContain('new StatusPage(\'legacy\', {')
+    // Exported, so that a maintenance window linking the page can import it.
+    expect(source).toContain('export const legacyPage = new StatusPage(\'legacy\', {')
     expect(source).toContain('cards: []')
   })
 

@@ -158,6 +158,12 @@ export interface ProjectPreviewResponse {
    */
   planToken: string
   diff: DiffEntry[]
+  /**
+   * Under `detail: 'full'`: the status pages the maintenance windows' `before`
+   * payloads link (`status-page`, with the payload `{ id, name, version }`),
+   * so a rendering refers to each with the class of its version.
+   */
+  auxiliary?: AuxiliaryResourceSync[]
 }
 
 export interface ResourceSync {
@@ -369,11 +375,13 @@ export interface ImportPlanOptions {
   friends?: ImportPlanFriend[]
   /**
    * The auxiliary resource types the client can generate code for besides
-   * snippets, which the plan then lists in `changes.auxiliary`. Only
-   * `private-location` exists: the private locations the plan's checks and
-   * groups are assigned to that are neither in the plan nor friends.
+   * snippets, which the plan then lists in `changes.auxiliary`:
+   * `private-location`, the private locations the plan's checks and groups
+   * are assigned to that are neither in the plan nor friends, and
+   * `status-page`, the status pages the plan's maintenance windows link that
+   * are neither in the plan nor friends, with their name and version.
    */
-  auxiliaryTypes?: Array<'private-location'>
+  auxiliaryTypes?: Array<'private-location' | 'status-page'>
 }
 
 export interface ImportPlanChanges {
@@ -688,6 +696,11 @@ class Projects extends RestResource {
     }
     if (pruneRelations) {
       query.set('pruneRelations', 'true')
+    }
+    // The deployed side a full preview renders refers to the status pages its
+    // maintenance windows link; their versions pick the construct to name them by.
+    if (detail === 'full') {
+      query.set('auxiliaryTypes', 'status-page')
     }
 
     for (let attempt = 1; ; attempt++) {

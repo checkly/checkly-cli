@@ -836,10 +836,9 @@ const later = new CheckGroupV2('l', {})
     expect(replaceable('inner', 'function f () { const inner = 1 }')).toBe(false)
     expect(REFERENCE_RECEIVERS).toEqual(expect.arrayContaining([
       'AlertChannel', 'EmailAlertChannel', 'WebhookAlertChannel', 'CheckGroupV1', 'CheckGroupV2', 'PrivateLocation',
-      'StatusPageService', 'StatusPageV3', 'StatusPageV3Component',
+      'StatusPage', 'StatusPageService', 'StatusPageV3', 'StatusPageV3Component',
     ]))
     expect(REFERENCE_RECEIVERS).not.toContain('Frequency')
-    expect(REFERENCE_RECEIVERS).not.toContain('StatusPage')
 
     const result = applyTo(SOURCE.replace('group: null', 'group: groups.backend'), [group(42)])
     expect(result.skipped.map(edit => edit.reason)).toEqual(['group is spelled with an expression this tool cannot replace'])

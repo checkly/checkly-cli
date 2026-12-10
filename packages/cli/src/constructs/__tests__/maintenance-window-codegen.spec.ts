@@ -187,14 +187,14 @@ describe('MaintenanceWindowCodegen statusPageVisibility', () => {
     payload: { id: SERVICE_ID, name: 'Website' },
   }
 
-  function generate (resources: any[]): { files: Record<string, string>, failures: string[] } {
+  function generate (resources: any[], auxiliary?: any[]): { files: Record<string, string>, failures: string[] } {
     const program = new Program({
       rootDirectory: '.',
       constructFileSuffix: '.check',
       specFileSuffix: '.spec',
       language: 'typescript',
     })
-    const failures = generateIntoProgram({ resources }, program, new ConstructCodegen(program))
+    const failures = generateIntoProgram({ resources, auxiliary }, program, new ConstructCodegen(program))
     const files = Object.fromEntries(program.render().map(file => [file.path.replace(/\\/g, '/'), file.content.toString()]))
     return { files, failures: failures.map(failure => `${failure.resource.logicalId}: ${failure.cause.message}`) }
   }
@@ -390,35 +390,139 @@ describe('MaintenanceWindowCodegen statusPageVisibility', () => {
     expect(source).toContain('status: \'MAJOR_OUTAGE\',')
   })
 
-  it('fails a window linked to a v2 status page, in the import or not, and generates the rest', () => {
-    const v2Page = {
-      type: 'status-page' as const,
-      logicalId: 'legacy',
-      payload: { id: V2_PAGE_ID, name: 'Legacy', url: 'legacy', cards: [] },
-    }
-    const linked = window({ enabled: true, statusPageIds: [PAGE_ID, V2_PAGE_ID], affectAllServices: true })
-    const statusPageVersions = { [PAGE_ID]: 3, [V2_PAGE_ID]: 2 }
-    const versions = { ...linked, payload: { ...linked.payload, statusPageVersions } }
-    const message = `database-upgrade: The maintenance window is linked to the v2 status page ${V2_PAGE_ID}, which a `
-      + 'maintenance window cannot reference yet. Migrate the page to a v3 status page, or unlink it from the window, '
-      + 'and import again.'
-    for (const resources of [[v2Page, versions], [versions]]) {
-      const { files, failures } = generate(resources)
-      expect(failures).toEqual([message])
-      expect(files[WINDOW_FILE]).toBeUndefined()
-    }
-    expect(generate([v2Page, versions]).files['resources/status-pages/legacy.check.ts']).toBeDefined()
+  const v2Page = {
+    type: 'status-page' as const,
+    logicalId: 'legacy',
+    payload: { id: V2_PAGE_ID, version: 2, name: 'Legacy', url: 'legacy', cards: [] },
+  }
+  /** A linked page the import does not generate, as an import plan lists it among `auxiliary`. */
+  const auxiliaryPage = (id: string, name: string, version: number) =>
+    ({ type: 'status-page', physicalId: id, payload: { id, name, version } })
+  const linkedV2 = () => window({ enabled: true, statusPageIds: [V2_PAGE_ID], affectAllServices: true })
+
+  it('refers to an auxiliary v2 page by StatusPage.fromId(), with its name', () => {
+    const { files, failures } = generate([linkedV2()], [auxiliaryPage(V2_PAGE_ID, 'Legacy', 2)])
+    expect(failures).toEqual([])
+    const source = files[WINDOW_FILE]
+    expect(source).toContain('import { MaintenanceWindow, StatusPage } from \'checkly/constructs\'')
+    expect(source).toContain([
+      '    statusPages: [',
+      `      StatusPage.fromId('${V2_PAGE_ID}'), // Legacy`,
+      '    ],',
+    ].join('\n'))
+    expect(source).not.toContain('StatusPageV3')
   })
 
-  it('generates a window whose linked pages are all v3', () => {
-    const linked = window({
-      statusPageIds: [PAGE_ID],
-      componentConfigs: [{ statusPageId: PAGE_ID, affectAllComponents: true }],
+  it('keeps a name referencedNames gives over an auxiliary page\'s', () => {
+    const program = new Program({
+      rootDirectory: '.',
+      constructFileSuffix: '.check',
+      specFileSuffix: '.spec',
+      language: 'typescript',
     })
-    const statusPageVersions = { [PAGE_ID]: 3 }
-    const { files, failures } = generate([{ ...linked, payload: { ...linked.payload, statusPageVersions } }])
+    const failures = generateIntoProgram(
+      { resources: [linkedV2()], auxiliary: [auxiliaryPage(V2_PAGE_ID, 'Legacy', 2)] },
+      program,
+      new ConstructCodegen(program),
+      { referencedNames: { 'status-page': { [V2_PAGE_ID]: 'Given' } } },
+    )
     expect(failures).toEqual([])
-    expect(files[WINDOW_FILE]).toContain(`StatusPageV3.fromId('${PAGE_ID}')`)
+    const source = program.render().find(file => file.path.replace(/\\/g, '/') === WINDOW_FILE)!.content.toString()
+    expect(source).toContain(`      StatusPage.fromId('${V2_PAGE_ID}'), // Given`)
+  })
+
+  it.each([
+    ['without a name', { id: V2_PAGE_ID, version: 2 }],
+    ['without a version', { id: V2_PAGE_ID, name: 'Legacy' }],
+    ['without an ID', { name: 'Legacy', version: 2 }],
+  ])('refuses an auxiliary status page %s, as it refuses an invalid private location', (_, payload) => {
+    expect(() => generate([linkedV2()], [{ type: 'status-page', payload }])).toThrow(
+      /Failed to process auxiliary resource 'status-page:undefined': Error: Invalid auxiliary status page/,
+    )
+  })
+
+  it('refuses an auxiliary status page of a later version, naming the version', () => {
+    expect(() => generate([linkedV2()], [{ type: 'status-page', payload: { id: V2_PAGE_ID, name: 'Next', version: 4 } }]))
+      .toThrow(/Error: This version of checkly does not support v4 status pages\./)
+  })
+
+  it('takes no page version from an older plan\'s statusPageVersions: a page no source knows is a v3 page', () => {
+    const linked = linkedV2()
+    const { files, failures } = generate([
+      { ...linked, payload: { ...linked.payload, statusPageVersions: { [V2_PAGE_ID]: 2 } } },
+    ])
+    expect(failures).toEqual([])
+    expect(files[WINDOW_FILE]).toContain(`      StatusPageV3.fromId('${V2_PAGE_ID}'),`)
     expect(files[WINDOW_FILE]).not.toContain('statusPageVersions')
+  })
+
+  it('refers to a v2 page imported in the same run by its variable', () => {
+    const { files, failures } = generate([v2Page, linkedV2()])
+    expect(failures).toEqual([])
+    const source = files[WINDOW_FILE]
+    expect(source).toContain('import { legacyPage } from \'../status-pages/legacy.check\'')
+    expect(source).toContain([
+      '    statusPages: [',
+      '      legacyPage,',
+      '    ],',
+    ].join('\n'))
+    expect(source).not.toContain('fromId')
+  })
+
+  it('refers to a v2 page the project already exports by its export', () => {
+    const program = new Program({
+      rootDirectory: '.',
+      constructFileSuffix: '.check',
+      specFileSuffix: '.spec',
+      language: 'typescript',
+    })
+    const failures = generateIntoProgram(
+      { resources: [linkedV2()], friends: [{ type: 'status-page', logicalId: 'legacy', physicalId: V2_PAGE_ID }] },
+      program,
+      new ConstructCodegen(program),
+      {
+        friendExport: (type, logicalId) => ({
+          type,
+          logicalId,
+          filePath: 'pages/legacy.check.ts',
+          exportName: 'legacyPage',
+        }),
+      },
+    )
+    expect(failures).toEqual([])
+    const source = program.render().find(file => file.path.replace(/\\/g, '/') === WINDOW_FILE)!.content.toString()
+    expect(source).toContain('import { legacyPage } from \'../../pages/legacy.check\'')
+    expect(source).toContain([
+      '    statusPages: [',
+      '      legacyPage,',
+      '    ],',
+    ].join('\n'))
+    expect(source).not.toContain('fromId')
+  })
+
+  it('links v2 and v3 pages side by side, each by its own class', () => {
+    const { files, failures } = generate([window({
+      enabled: true,
+      statusPageIds: [PAGE_ID, V2_PAGE_ID],
+      serviceIds: [SERVICE_ID],
+      componentConfigs: [{ statusPageId: PAGE_ID, affectAllComponents: true }],
+    })], [auxiliaryPage(PAGE_ID, 'ACME Status', 3), auxiliaryPage(V2_PAGE_ID, 'Legacy', 2)])
+    expect(failures).toEqual([])
+    const source = files[WINDOW_FILE]
+    expect(source).toContain([
+      '    statusPages: [',
+      `      StatusPageV3.fromId('${PAGE_ID}'), // ACME Status`,
+      `      StatusPage.fromId('${V2_PAGE_ID}'), // Legacy`,
+      '    ],',
+      '    services: [',
+      `      StatusPageService.fromId('${SERVICE_ID}'),`,
+      '    ],',
+      '    componentConfigs: [',
+      '      {',
+      `        statusPage: StatusPageV3.fromId('${PAGE_ID}'), // ACME Status`,
+      '        affectAllComponents: true,',
+      '      },',
+      '    ],',
+    ].join('\n'))
   })
 })

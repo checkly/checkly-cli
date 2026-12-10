@@ -57,8 +57,6 @@ export interface MaintenanceWindowResource {
   silenceAlertsTags?: Array<string>
   silenceAllAlerts?: boolean
   statusPageVisibility?: MaintenanceWindowStatusPageVisibilityResource | null
-  /** The version (2 or 3) of every status page the window links, by page ID. Only an import plan carries it. */
-  statusPageVersions?: Record<string, number> | null
 }
 
 const VISIBILITY = 'statusPageVisibility'
@@ -95,6 +93,16 @@ function normalizedVisibility (visibility: MaintenanceWindowStatusPageVisibility
 }
 
 /**
+ * A page linked in `statusPages`, of either generation: through `StatusPage`
+ * when the context knows it as a v2 page (see `registerStatusPageVersion`),
+ * through `StatusPageV3` otherwise.
+ */
+function valueForLinkedStatusPage (file: GeneratedFile, statusPageId: string, context: Context): Value {
+  const fromIdConstruct = context.statusPageVersion(statusPageId) === 2 ? 'StatusPage' : 'StatusPageV3'
+  return valueForStatusPageV3Ref(file, statusPageId, context, fromIdConstruct)
+}
+
+/**
  * Whether every setting of a visibility is at its default and it links
  * nothing: the construct without `statusPageVisibility` means the same.
  */
@@ -123,31 +131,6 @@ export function linkMeaning (visibility: MaintenanceWindowStatusPageVisibilityRe
       (config.components ?? [])
         .map(component => `${String(component.componentId)} ${component.status ?? DEFAULT_COMPONENT_STATUS}`).sort(),
     ])).sort(),
-  }
-}
-
-/**
- * The first v2 status page a window is linked to, given the version of each
- * linked page: the construct has no `fromId()` for one, and
- * `StatusPageV3.fromId()` would name the wrong kind of page.
- */
-export function v2StatusPageOf (statusPageVersions: Record<string, number>): string | undefined {
-  return Object.entries(statusPageVersions).find(([, version]) => version === 2)?.[0]
-}
-
-/**
- * Refuses a window linked to a v2 status page (`v2StatusPageOf`). The
- * import plan reports the version of each linked page.
- *
- * @throws Error naming the page.
- */
-function refuseV2StatusPages (statusPageVersions: Record<string, number>): void {
-  const statusPageId = v2StatusPageOf(statusPageVersions)
-  if (statusPageId !== undefined) {
-    throw new Error(
-      `The maintenance window is linked to the v2 status page ${statusPageId}, which a maintenance window `
-      + `cannot reference yet. Migrate the page to a v3 status page, or unlink it from the window, and import again.`,
-    )
   }
 }
 
@@ -240,7 +223,7 @@ export function buildStatusPageVisibility (
     if (pages) {
       builder.array('statusPages', builder => {
         for (const statusPageId of normalized.statusPageIds) {
-          builder.value(valueForStatusPageV3Ref(file, statusPageId, context))
+          builder.value(valueForLinkedStatusPage(file, statusPageId, context))
         }
       })
     }
@@ -256,6 +239,14 @@ export function buildStatusPageVisibility (
     if (configs) {
       builder.array('componentConfigs', builder => {
         for (const config of normalized.componentConfigs) {
+          // A v2 page shows services, not components, and the construct
+          // rejects one in a component config.
+          if (context.statusPageVersion(config.statusPageId) === 2) {
+            throw new Error(
+              `The maintenance window has a component config for the v2 status page ${config.statusPageId}, `
+              + 'which shows services, not components.',
+            )
+          }
           builder.object(builder => {
             builder.value('statusPage', valueForStatusPageV3Ref(file, config.statusPageId, context))
             if (config.affectAllComponents) {
@@ -289,9 +280,6 @@ export class MaintenanceWindowCodegen extends Codegen<MaintenanceWindowResource>
   }
 
   gencode (logicalId: string, resource: MaintenanceWindowResource, context: Context): void {
-    if (resource.statusPageVersions) {
-      refuseV2StatusPages(resource.statusPageVersions)
-    }
     if (resource.statusPageVisibility) {
       refuseUnaffectedStatusPages(resource.statusPageVisibility)
     }

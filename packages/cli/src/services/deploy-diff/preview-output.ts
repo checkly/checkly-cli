@@ -7,7 +7,7 @@ import {
   StatusPageV3AutomationRule, StatusPageV3Component,
 } from '../../constructs/index.js'
 import { padColumn, visWidth } from '../../formatters/render.js'
-import type { DeployResourceSync, DiffEntry } from '../../rest/projects.js'
+import type { AuxiliaryResourceSync, DeployResourceSync, DiffEntry } from '../../rest/projects.js'
 import { physicalIdsFromPlan } from './import-shape.js'
 import { isPrunedRelation, onlyUnmanagedChanges, planHasNoChanges, writtenForBaseline } from './plan-summary.js'
 import { changedByCauseAlone, renderResourceDiff, type RenderedLine } from './render.js'
@@ -74,9 +74,10 @@ export interface PreviewOutputInput {
   /**
    * The preview plan with each changed resource's deployed state, and the
    * local payload it was computed for: with these, every updated resource
-   * prints the diff of its construct as deployed against as in code.
+   * prints the diff of its construct as deployed against as in code. The
+   * plan's auxiliary status pages name the pages the deployed side links.
    */
-  rendering?: { plan: DiffEntry[], local: DeployResourceSync[] }
+  rendering?: { plan: DiffEntry[], local: DeployResourceSync[], auxiliary?: AuxiliaryResourceSync[] }
   /** Printed with the command that deploys exactly this plan. */
   planToken?: string
 }
@@ -367,6 +368,7 @@ export function formatPreview (input: PreviewOutputInput): string {
         pruneRelations,
         variableNames,
         spelledOut: sources.spelledOut(listed.construct),
+        auxiliary: rendering.auxiliary,
       })
       if (lines.length === 0) {
         continue

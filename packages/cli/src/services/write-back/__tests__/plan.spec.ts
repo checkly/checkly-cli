@@ -17,7 +17,7 @@ import { Project } from '../../../constructs/project.js'
 import { Session } from '../../../constructs/session.js'
 import { TcpMonitor } from '../../../constructs/tcp-monitor.js'
 import { UrlMonitor } from '../../../constructs/url-monitor.js'
-import type { DiffChange, DiffEntry, DiffRedaction } from '../../../rest/projects.js'
+import type { AuxiliaryResourceSync, DiffChange, DiffEntry, DiffRedaction } from '../../../rest/projects.js'
 import * as constructs from '../../../constructs/index.js'
 import { Check, RuntimeCheck, RepairableRuntimeCheck } from '../../../constructs/check.js'
 import { CheckGroupV1 } from '../../../constructs/check-group-v1.js'
@@ -52,7 +52,7 @@ import { RootlyAlertChannel } from '../../../constructs/rootly-alert-channel.js'
 import { SlackAlertChannel } from '../../../constructs/slack-alert-channel.js'
 import { SlackAppAlertChannel } from '../../../constructs/slack-app-alert-channel.js'
 import { SmsAlertChannel } from '../../../constructs/sms-alert-channel.js'
-import { StatusPage } from '../../../constructs/status-page.js'
+import { StatusPage, StatusPageRef } from '../../../constructs/status-page.js'
 import { StatusPageService, StatusPageServiceRef } from '../../../constructs/status-page-service.js'
 import { StatusPageV3, StatusPageV3Ref } from '../../../constructs/status-page-v3.js'
 import { StatusPageV3AutomationRule } from '../../../constructs/status-page-v3-automation-rule.js'
@@ -634,7 +634,7 @@ new HeartbeatMonitor('beat', { name: 'Beat', period: 1, periodUnit: unit, grace:
     // reports on the check or group they belong to; and the project itself.
     const onPurpose = new Set<ConstructClass>([
       Check, RuntimeCheck, RepairableRuntimeCheck, Monitor, AlertChannel,
-      CheckGroupRef, AlertChannelRef, PrivateLocationRef, StatusPageServiceRef, StatusPageV3Ref,
+      CheckGroupRef, AlertChannelRef, PrivateLocationRef, StatusPageServiceRef, StatusPageRef, StatusPageV3Ref,
       StatusPageV3ComponentRef,
       AlertChannelSubscription, PrivateLocationCheckAssignment, PrivateLocationGroupAssignment,
       Project,
@@ -2381,7 +2381,12 @@ new MaintenanceWindow('without', {
     remote('/statusPageVisibility/autoEnd', true, false),
     { path: '/statusPageVisibility/reminderMinutesBefore/k1', origin: 'remote', after: 1440 },
   ]
-  const plan = (...entries: DiffEntry[]) => planWriteBack({ diff: [...KNOWN, ...entries], project, cwd: dir })
+  /** The preview's auxiliary entry for the linked page the project does not declare. */
+  const otherPage = (version: number) =>
+    ({ type: 'status-page', physicalId: 'p-other', payload: { id: 'p-other', name: 'Other', version } })
+  const planWith = (auxiliary: AuxiliaryResourceSync[] | undefined, ...entries: DiffEntry[]) =>
+    planWriteBack({ diff: [...KNOWN, ...entries], project, cwd: dir, auxiliary })
+  const plan = (...entries: DiffEntry[]) => planWith([otherPage(3)], ...entries)
 
   it('writes the whole block into a window whose code has none', async () => {
     const result = await plan(window('without', [
@@ -2469,24 +2474,28 @@ new MaintenanceWindow('without', {
     ])
   })
 
-  it('refuses the links to a v2 page once, and writes the settings', async () => {
+  it('writes a link to a v2 page the preview reports as StatusPage.fromId()', async () => {
+    const result = await planWith([otherPage(2)], window('with', [...settings(), ...linked()]))
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(result.applied.find(line => line.property === 'statusPageVisibility.statusPages')?.rendered
+      .replace(/\s+/g, ' ')).toBe('[ page, StatusPage.fromId(\'p-other\'), ]')
+    expect(result.imports[0].after).toContain('import { MaintenanceWindow, StatusPage } from \'checkly/constructs\'')
+  })
+
+  it('refuses the links once, and writes the settings, when no source tells a linked page\'s generation', async () => {
+    // An older preview, without auxiliary status pages: the window's own
+    // `statusPageVersions` is not read, and `StatusPageV3.fromId()` would be
+    // a guess.
     const entry = window('with', [...settings(), ...linked()])
-    const result = await plan({ ...entry, before: { ...entry.before as object, statusPageVersions: { 'p1': 3, 'p-other': 2 } } })
+    const result = await planWith(undefined, { ...entry, before: { ...entry.before as object, statusPageVersions: { 'p1': 3, 'p-other': 2 } } })
     expect(result.skipped.map(describeSkip)).toEqual([
-      'maintenance-window with statusPageVisibility: the window is linked to the v2 status page p-other, which the code '
-      + 'cannot reference yet; edit statusPageVisibility by hand',
+      'maintenance-window with statusPageVisibility: Checkly did not report whether the linked status page p-other is '
+      + 'a v2 or a v3 page; edit statusPageVisibility by hand',
     ])
     expect(result.applied.map(line => line.property)).toEqual([
       'statusPageVisibility.enabled', 'statusPageVisibility.notifyBefore', 'statusPageVisibility.severity',
       'statusPageVisibility.notifyOnStart', 'statusPageVisibility.autoEnd',
     ])
-    const missing = window('without', [...settings(), ...linked()])
-    const whole = await plan({ ...missing, before: { ...missing.before as object, statusPageVersions: { 'p1': 3, 'p-other': 2 } } })
-    expect(whole.skipped.map(describeSkip)).toEqual([
-      'maintenance-window without statusPageVisibility: the window is linked to the v2 status page p-other, which the code '
-      + 'cannot reference yet; edit statusPageVisibility by hand',
-    ])
-    expect(whole.files).toEqual([])
   })
 
   it('refuses the whole block when Checkly\'s links affect nothing on their pages', async () => {
@@ -3263,5 +3272,205 @@ new StatusPageV3AutomationRule('rule', {
     expect(computed.skipped.map(describeSkip)).toEqual([
       'status-page-automation-rule rule components: components is spelled with an expression this tool cannot replace',
     ])
+  })
+})
+
+describe('a maintenance window linked to a v2 status page', () => {
+  const V2_PAGE_ID = '55555555-5555-4555-8555-555555555555'
+  const SERVICE_ID = '44444444-4444-4444-8444-444444444444'
+  const dates = { startsAt: new Date('2026-01-01T00:00:00.000Z'), endsAt: new Date('2026-01-02T00:00:00.000Z') }
+  const HEAD = `import { MaintenanceWindow, StatusPage, StatusPageService, StatusPageV3 } from 'checkly/constructs'`
+  const windowSource = (links: string) => `
+new MaintenanceWindow('mw', {
+  name: 'MW',
+  tags: ['a'],
+  startsAt: new Date('2026-01-01T00:00:00.000Z'),
+  endsAt: new Date('2026-01-02T00:00:00.000Z'),
+  statusPageVisibility: {
+    enabled: true,
+    severity: 'MINOR',
+    ${links}
+  },
+})
+`
+  /** Declares the window `mw` in `window.check.ts`, linked as `links` builds it and `spelled` spells it. */
+  const declareWindow = (preamble: string, spelled: string, links: () => object) =>
+    declare('window.check.ts', `${HEAD}\n${preamble}\n${windowSource(spelled)}`, () => {
+      new MaintenanceWindow('mw', {
+        name: 'MW', tags: ['a'], ...dates,
+        statusPageVisibility: { enabled: true, severity: 'MINOR', ...links() },
+      })
+    })
+  const known = (type: string, logicalId: string, physicalId: string): DiffEntry =>
+    ({ ...entry(type, logicalId, {}, []), physicalId })
+  const v2Auxiliary = [{ type: 'status-page', physicalId: V2_PAGE_ID, payload: { id: V2_PAGE_ID, name: 'Legacy', version: 2 } }]
+  /** The window as Checkly has it, linked to `statusPageIds`. */
+  const window = (changes: DiffChange[], statusPageIds: string[], held: Record<string, unknown> = {}) =>
+    entry('maintenance-window', 'mw', {
+      id: 'mw-uuid',
+      name: 'MW',
+      tags: ['a'],
+      startsAt: '2026-01-01T00:00:00.000Z',
+      endsAt: '2026-01-02T00:00:00.000Z',
+      statusPageVisibility: {
+        enabled: true,
+        severity: 'MAJOR',
+        affectAllServices: false,
+        statusPageIds,
+        serviceIds: [SERVICE_ID],
+        componentConfigs: [],
+        ...held,
+      },
+    }, changes)
+  const severity = () => remote('/statusPageVisibility/severity', 'MINOR', 'MAJOR')
+  const key = (identity: { $ref: string } | { $id: string }) => setIdentityDigest(identity).slice(0, 6)
+  const V2_KEY = key({ $id: V2_PAGE_ID })
+  const linkedV2 = (): DiffChange =>
+    ({ path: `/statusPageVisibility/statusPageIds/${V2_KEY}`, origin: 'remote', after: { $id: V2_PAGE_ID } })
+  const unlinkedV2 = (): DiffChange =>
+    ({ path: `/statusPageVisibility/statusPageIds/${V2_KEY}`, origin: 'remote', before: { $id: V2_PAGE_ID } })
+  /** The `statusPages` written, without layout: `[a,b]`. */
+  const statusPagesLine = (result: Awaited<ReturnType<typeof planWriteBack>>) =>
+    result.applied.find(line => line.property === 'statusPageVisibility.statusPages')?.rendered
+      .replace(/\s+/g, '').replace(/,]$/, ']')
+
+  describe('held in the code as StatusPage.fromId()', () => {
+    beforeEach(() => declareWindow(
+      'const page = new StatusPageV3(\'acme\', { name: \'ACME\', url: \'acme\' })\nconst legacy = StatusPage.fromId(\''
+      + V2_PAGE_ID + '\')',
+      `statusPages: [page, legacy],\n    services: [StatusPageService.fromId('${SERVICE_ID}')],`,
+      () => {
+        const page = new StatusPageV3('acme', { name: 'ACME', url: 'acme' })
+        return { statusPages: [page, StatusPage.fromId(V2_PAGE_ID)], services: [StatusPageService.fromId(SERVICE_ID)] }
+      },
+    ))
+    const ACME = known('status-page', 'acme', 'acme-uuid')
+
+    it('writes a setting changed in Checkly and leaves the links the code holds alone', async () => {
+      const result = await planWriteBack({
+        diff: [ACME, window([severity()], ['acme-uuid', V2_PAGE_ID])], project, cwd: dir, auxiliary: v2Auxiliary,
+      })
+      expect(result.skipped).toEqual([])
+      expect(result.applied.map(line => [line.property, line.previous, line.rendered])).toEqual([
+        ['statusPageVisibility.severity', '\'MINOR\'', '\'MAJOR\''],
+      ])
+      expect(result.files[0].text).toContain('    severity: \'MAJOR\',\n    statusPages: [page, legacy],')
+    })
+
+    it('offers nothing for a link to the page Checkly reports that the code already holds', () => {
+      expect(hasWritableChanges([ACME, window([linkedV2()], ['acme-uuid', V2_PAGE_ID])], project)).toBe(false)
+    })
+
+    it('replaces the links when Checkly unlinked the page, dropping the StatusPage.fromId() variable', async () => {
+      const result = await planWriteBack({
+        diff: [ACME, window([unlinkedV2()], ['acme-uuid'])], project, cwd: dir, auxiliary: v2Auxiliary,
+      })
+      expect(result.skipped).toEqual([])
+      expect(statusPagesLine(result)).toBe('[page]')
+    })
+
+    it('writes a page the project references by StatusPage.fromId() by that class, without an auxiliary entry', async () => {
+      const unlinkedAcme: DiffChange = {
+        path: `/statusPageVisibility/statusPageIds/${key({ $ref: 'acme' })}`, origin: 'remote', before: { $ref: 'acme' },
+      }
+      const result = await planWriteBack({ diff: [ACME, window([unlinkedAcme], [V2_PAGE_ID])], project, cwd: dir })
+      expect(result.skipped).toEqual([])
+      expect(statusPagesLine(result)).toBe(`[StatusPage.fromId('${V2_PAGE_ID}')]`)
+    })
+  })
+
+  describe('not referenced by the project', () => {
+    beforeEach(() => declareWindow(
+      'const page = new StatusPageV3(\'acme\', { name: \'ACME\', url: \'acme\' })',
+      `statusPages: [page],\n    services: [StatusPageService.fromId('${SERVICE_ID}')],`,
+      () => {
+        const page = new StatusPageV3('acme', { name: 'ACME', url: 'acme' })
+        return { statusPages: [page], services: [StatusPageService.fromId(SERVICE_ID)] }
+      },
+    ))
+    const ACME = known('status-page', 'acme', 'acme-uuid')
+
+    it('writes a page Checkly linked as StatusPage.fromId(), as the preview\'s auxiliary entry says', async () => {
+      const result = await planWriteBack({
+        diff: [ACME, window([linkedV2()], ['acme-uuid', V2_PAGE_ID])], project, cwd: dir, auxiliary: v2Auxiliary,
+      })
+      expect(result.skipped).toEqual([])
+      expect(statusPagesLine(result)).toBe(`[page,StatusPage.fromId('${V2_PAGE_ID}')]`)
+    })
+
+    it('refuses the links when nothing tells the linked page\'s generation, whatever statusPageVersions says', async () => {
+      const held = window([linkedV2()], ['acme-uuid', V2_PAGE_ID])
+      const result = await planWriteBack({
+        diff: [ACME, { ...held, before: { ...held.before as object, statusPageVersions: { [V2_PAGE_ID]: 2 } } }],
+        project,
+        cwd: dir,
+      })
+      expect(result.skipped.map(describeSkip)).toEqual([
+        `maintenance-window mw statusPageVisibility.statusPages: Checkly did not report whether the linked status page ${V2_PAGE_ID} `
+        + 'is a v2 or a v3 page; edit statusPageVisibility by hand',
+      ])
+      expect(result.files).toEqual([])
+    })
+
+    it('refuses a component config Checkly holds for a v2 page, which the construct rejects', async () => {
+      const result = await planWriteBack({
+        diff: [ACME, window([{
+          path: `/statusPageVisibility/componentConfigs/${V2_KEY}`, origin: 'remote',
+          after: { statusPageId: { $id: V2_PAGE_ID }, affectAllComponents: true },
+        }], ['acme-uuid', V2_PAGE_ID], {
+          componentConfigs: [{ statusPageId: V2_PAGE_ID, affectAllComponents: true, components: [] }],
+        })],
+        project,
+        cwd: dir,
+        auxiliary: v2Auxiliary,
+      })
+      expect(result.skipped.map(describeSkip)).toContainEqual(
+        expect.stringContaining(`component config for the v2 status page ${V2_PAGE_ID}, which shows services, not components`),
+      )
+      expect(result.files).toEqual([])
+    })
+  })
+
+  describe('declared in the project as a StatusPage', () => {
+    const PAGE = 'new StatusPage(\'legacy\', { name: \'Legacy\', url: \'legacy\', cards: [] })'
+    const LEGACY = known('status-page', 'legacy', V2_PAGE_ID)
+    const declarePage = (exported: boolean) =>
+      declare('pages.ts', `import { StatusPage } from 'checkly/constructs'\n\n${exported ? 'export ' : ''}const legacy = ${PAGE}\n`,
+        () => new StatusPage('legacy', { name: 'Legacy', url: 'legacy', cards: [] }))
+    const withoutLinks = () => declareWindow('', `services: [StatusPageService.fromId('${SERVICE_ID}')],`,
+      () => ({ services: [StatusPageService.fromId(SERVICE_ID)] }))
+
+    it('writes it by the variable declared above the window in the same file', async () => {
+      await declare('window.check.ts', `${HEAD}\n\nconst legacy = ${PAGE}\n${windowSource(
+        `services: [StatusPageService.fromId('${SERVICE_ID}')],`)}`, () => {
+        new StatusPage('legacy', { name: 'Legacy', url: 'legacy', cards: [] })
+        new MaintenanceWindow('mw', {
+          name: 'MW', tags: ['a'], ...dates,
+          statusPageVisibility: { enabled: true, severity: 'MINOR', services: [StatusPageService.fromId(SERVICE_ID)] },
+        })
+      })
+      const result = await planWriteBack({ diff: [LEGACY, window([linkedV2()], [V2_PAGE_ID])], project, cwd: dir })
+      expect(result.skipped).toEqual([])
+      expect(statusPagesLine(result)).toBe('[legacy]')
+    })
+
+    it('imports it from the file that exports it', async () => {
+      await declarePage(true)
+      await withoutLinks()
+      const result = await planWriteBack({ diff: [LEGACY, window([linkedV2()], [V2_PAGE_ID])], project, cwd: dir })
+      expect(result.skipped).toEqual([])
+      expect(statusPagesLine(result)).toBe('[legacy]')
+      expect(result.imports[0].after).toContain('import { legacy } from \'./pages\'')
+    })
+
+    it('refuses it when its file does not export it, rather than writing StatusPage.fromId()', async () => {
+      await declarePage(false)
+      await withoutLinks()
+      const result = await planWriteBack({ diff: [LEGACY, window([linkedV2()], [V2_PAGE_ID])], project, cwd: dir })
+      expect(result.skipped.map(describeSkip)).toEqual([
+        expect.stringContaining('the StatusPage \'legacy\' in pages.ts is not exported'),
+      ])
+      expect(result.files).toEqual([])
+    })
   })
 })

@@ -310,6 +310,9 @@ function requiredSnippetCandidates (content: string, sameFolder: boolean): strin
   })
 }
 
+/** The generation of a status page: v2 (`StatusPage`) or v3 (`StatusPageV3`). */
+export type StatusPageVersion = 2 | 3
+
 export class Context {
   readonly maskedValues: ReadonlySet<string> | undefined
   readonly #spelledOut: ReadonlySet<string>
@@ -329,11 +332,29 @@ export class Context {
     this.#declaredPrivateLocationSlugs = options.declaredPrivateLocationSlugs ?? new Set()
   }
 
-  /** The name of a resource referenced by ID, if known (see `ContextOptions.referencedNames`). */
+  /**
+   * The name of a resource referenced by ID, if known: from
+   * `ContextOptions.referencedNames`, or else as registered with
+   * `registerReferencedName`.
+   */
   referencedName (type: ReferencedResourceType, physicalId: string | number): string | undefined {
     const names = this.#referencedNames[type]
     const key = String(physicalId)
-    return names !== undefined && Object.hasOwn(names, key) ? names[key] : undefined
+    return names !== undefined && Object.hasOwn(names, key)
+      ? names[key]
+      : this.#registeredNames.get(`${type}\0${key}`)
+  }
+
+  /**
+   * Records the name of a resource the code may refer to by ID, such as an
+   * auxiliary status page. A name `ContextOptions.referencedNames` gives
+   * takes precedence, and the first registration of a resource wins.
+   */
+  registerReferencedName (type: ReferencedResourceType, physicalId: string | number, name: string): void {
+    const key = `${type}\0${String(physicalId)}`
+    if (!this.#registeredNames.has(key)) {
+      this.#registeredNames.set(key, name)
+    }
   }
 
   /** Whether the code being rendered spells out the property at `path` (see `ContextOptions.spelledOut`). */
@@ -379,6 +400,8 @@ export class Context {
 
   #statusPageVariablesByPhysicalId = new Map<string, GeneratedVariableLocator>()
   #statusPageFriendVariablesByPhysicalId = new Map<string, FriendVariableLocator>()
+  #statusPageVersionsByPhysicalId = new Map<string, StatusPageVersion>()
+  #registeredNames = new Map<string, string>()
 
   #statusPageComponentVariablesByPhysicalId = new Map<string, GeneratedVariableLocator>()
   #statusPageComponentFriendVariablesByPhysicalId = new Map<string, FriendVariableLocator>()
@@ -789,6 +812,24 @@ export class Context {
       throw new MissingContextVariableMappingError()
     }
     return locator
+  }
+
+  /**
+   * Records the generation of a status page, for a `fromId()` reference to
+   * it: v2 and v3 pages share one resource type, and the reference must name
+   * the right class. The first registration of a page wins, so a source that
+   * knows the page's class (its own codegen, a construct of the project) is
+   * registered first and cannot be overridden by a later, weaker one.
+   */
+  registerStatusPageVersion (physicalId: string, version: StatusPageVersion): void {
+    if (!this.#statusPageVersionsByPhysicalId.has(physicalId)) {
+      this.#statusPageVersionsByPhysicalId.set(physicalId, version)
+    }
+  }
+
+  /** The generation registered for a status page, if any (see `registerStatusPageVersion`). */
+  statusPageVersion (physicalId: string): StatusPageVersion | undefined {
+    return this.#statusPageVersionsByPhysicalId.get(physicalId)
   }
 
   registerStatusPageComponent (physicalId: string, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {

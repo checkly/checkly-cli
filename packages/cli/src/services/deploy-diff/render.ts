@@ -1,10 +1,14 @@
+import type { Context } from '../../constructs/internal/codegen/index.js'
 import type { Project } from '../../constructs/project.js'
 import { Session } from '../../constructs/session.js'
-import type { DiffChange, DiffEntry, ResourceSync } from '../../rest/projects.js'
+import { StatusPage, StatusPageRef } from '../../constructs/status-page.js'
+import { registerValidAuxiliaryStatusPages } from '../../codegen/generate.js'
+import type { AuxiliaryResourceSync, DiffChange, DiffEntry, ResourceSync } from '../../rest/projects.js'
 import {
   blankRedacted,
   carriesMarker,
   fillUnchangedFromBefore,
+  idKey,
   type PhysicalIds,
   UNRENDERED_KEYS,
   registerProject,
@@ -50,6 +54,30 @@ export interface RenderResourceInput {
   spelledOut?: ReadonlySet<string>
   /** The most lines a diff may take before the listing is printed instead. */
   maxLines?: number
+  /**
+   * The preview's auxiliary resources: the status pages the deployed
+   * maintenance windows link, whose versions and names the rendering refers
+   * to them by.
+   */
+  auxiliary?: readonly AuxiliaryResourceSync[]
+}
+
+/**
+ * Register the generation of every status page the project declares or
+ * references, by its class, so a `fromId(...)` rendered for the page names
+ * that class: the deploy preview and the write-back refer to a page alike.
+ * Kept out of `import-shape.ts`, which the `checkly/codegen` entry loads
+ * without the construct classes.
+ */
+export function registerProjectStatusPageVersions (context: Context, project: Project, ids: PhysicalIds): void {
+  const pages: Record<string, { physicalId?: string | number }> = project.data['status-page']
+  for (const logicalId of Object.keys(pages).sort()) {
+    const page = pages[logicalId]
+    const id = ids.get(idKey('status-page', logicalId)) ?? page.physicalId
+    if (typeof id === 'string') {
+      context.registerStatusPageVersion(id, page instanceof StatusPage || page instanceof StatusPageRef ? 2 : 3)
+    }
+  }
 }
 
 function originNote (change: DiffChange): string {
@@ -67,7 +95,7 @@ function originNote (change: DiffChange): string {
 
 export function renderResourceDiff (input: RenderResourceInput): RenderedLine[] {
   const { entry, local, localResources, diff, project, ids, ...options } = input
-  const { pruneRelations, variableNames, spelledOut, maxLines } = options
+  const { pruneRelations, variableNames, spelledOut, maxLines, auxiliary } = options
   const lines: RenderedLine[] = []
   const changes = entry.changes ?? []
   // A secret is shown inline, masked, with `(changed)` on the element the
@@ -83,7 +111,7 @@ export function renderResourceDiff (input: RenderResourceInput): RenderedLine[] 
     lines.push(
       ...renderShown(
         shown, marked, entry, local, localResources, diff, project, ids,
-        { pruneRelations, variableNames, spelledOut, maxLines },
+        { pruneRelations, variableNames, spelledOut, maxLines, auxiliary },
       ),
     )
   } catch (cause) {
@@ -129,9 +157,9 @@ function renderShown (
   diff: readonly DiffEntry[],
   project: Project,
   ids: PhysicalIds,
-  options: Pick<RenderResourceInput, 'pruneRelations' | 'variableNames' | 'spelledOut' | 'maxLines'>,
+  options: Pick<RenderResourceInput, 'pruneRelations' | 'variableNames' | 'spelledOut' | 'maxLines' | 'auxiliary'>,
 ): RenderedLine[] {
-  const { pruneRelations, variableNames, spelledOut, maxLines } = options
+  const { pruneRelations, variableNames, spelledOut, maxLines, auxiliary } = options
   // A secret change withholds the list it is in whole, plain siblings' edits
   // included, so the construct diff — both sides blanked — is the only place
   // such an edit shows: an entry with a secret change is rendered even when
@@ -208,7 +236,13 @@ function renderShown (
       // The code is compared as it would read in the deployed project, so
       // a property its defaults supply reads as left out.
       projectDefaults: Session.projectDefaults(),
-      register: (context, program) => registerProject(context, program, project, ids, variableNames),
+      register: (context, program) => {
+        // The project's own pages first: their classes are certain, and the
+        // first version registered for a page is the one kept.
+        registerProjectStatusPageVersions(context, project, ids)
+        registerValidAuxiliaryStatusPages(context, auxiliary)
+        registerProject(context, program, project, ids, variableNames)
+      },
     },
     originNote,
     maxLines,

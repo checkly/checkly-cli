@@ -7,8 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiCheck } from '../../../constructs/api-check.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
 import { EmailAlertChannel } from '../../../constructs/email-alert-channel.js'
+import { MaintenanceWindow } from '../../../constructs/maintenance-window.js'
 import { Project } from '../../../constructs/project.js'
 import { Session } from '../../../constructs/session.js'
+import { StatusPageService } from '../../../constructs/status-page-service.js'
 import type { DeployResourceSync, DiffEntry } from '../../../rest/projects.js'
 import { formatPreview } from '../preview-output.js'
 import { renderResourceDiff, type RenderedLine } from '../render.js'
@@ -609,5 +611,45 @@ new ApiCheck('api-health', {
     const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
     expect(text).toContain('~ ApiCheck api-health  src/api-health.check.ts\n  ~ /codeBundle: changed (code bundle)\n')
     expect(text).not.toContain('live in Checkly')
+  })
+
+  it('names a status page the deployed side links by the plan\'s auxiliary entry', async () => {
+    const actual = await vi.importActual<typeof import('../render.js')>('../render.js')
+    vi.mocked(renderResourceDiff).mockImplementation(actual.renderResourceDiff)
+    const V2_PAGE_ID = '55555555-5555-4555-8555-555555555555'
+    const SERVICE_ID = '44444444-4444-4444-8444-444444444444'
+    const service = StatusPageService.fromId(SERVICE_ID)
+    const window = new MaintenanceWindow('mw', {
+      name: 'MW',
+      tags: ['prod'],
+      startsAt: new Date('2026-01-01T00:00:00.000Z'),
+      endsAt: new Date('2026-01-02T00:00:00.000Z'),
+      statusPageVisibility: { enabled: true, services: [service] },
+    })
+    const local: DeployResourceSync[] = [
+      { type: 'maintenance-window', logicalId: 'mw', member: true, payload: window.synthesize() },
+      { type: 'status-page-service', logicalId: service.logicalId, physicalId: SERVICE_ID, member: false, payload: null },
+    ]
+    const entry: DiffEntry = {
+      type: 'maintenance-window',
+      logicalId: 'mw',
+      physicalId: 'mw-uuid',
+      action: 'UPDATE',
+      // Linked in Checkly only: the code does not reference the page.
+      changes: [{ path: '/statusPageVisibility/statusPageIds/k1', origin: 'remote', after: { $id: V2_PAGE_ID } }],
+      before: {
+        id: 'mw-uuid',
+        name: 'MW',
+        tags: ['prod'],
+        startsAt: '2026-01-01T00:00:00.000Z',
+        endsAt: '2026-01-02T00:00:00.000Z',
+        statusPageVisibility: { enabled: true, statusPageIds: [V2_PAGE_ID], serviceIds: [SERVICE_ID] },
+      },
+      redactions: [],
+    }
+    const diff = [entry]
+    const auxiliary = [{ type: 'status-page', physicalId: V2_PAGE_ID, payload: { id: V2_PAGE_ID, name: 'Legacy', version: 2 } }]
+    const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local, auxiliary } }))
+    expect(text).toContain(`StatusPage.fromId('${V2_PAGE_ID}'), // Legacy`)
   })
 })

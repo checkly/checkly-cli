@@ -71,13 +71,13 @@ describe('Projects.preview', () => {
     )
   })
 
-  it('sends the detail level and both flags the caller asked for', async () => {
+  it('sends the detail level and both flags the caller asked for, and asks a full preview for status pages', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: plan })
 
     await projects.preview(sync, { detail: 'full', preserveResources: true, pruneRelations: true })
 
     expect(api.post).toHaveBeenCalledWith(
-      '/v1/projects/preview?detail=full&preserveResources=true&pruneRelations=true',
+      '/v1/projects/preview?detail=full&preserveResources=true&pruneRelations=true&auxiliaryTypes=status-page',
       sync,
       expect.anything(),
     )

@@ -137,9 +137,20 @@ export const DEPLOY_ONLY_KEYS = ['sourceFile', 'codeBundleSha256', 'privateLocat
  * snippet reference, and the versions of the status pages a maintenance
  * window links. The codegen resolves a snippet through snippet files an
  * import registers and a preview has not, a deploy clears it either way, and
- * it is a bookkeeping column the plan never reports; the page versions only
- * tell `checkly import` which windows it cannot generate. Left in `before`,
- * `fillUnchangedFromBefore` would copy either onto the local side.
+ * it is a bookkeeping column the plan never reports. The page versions are
+ * no property of the construct, and the rendering does not read them: a
+ * window's payload still carries them where the request did not ask for
+ * `status-page` auxiliary resources, which give each linked page's version
+ * and name instead. Left in `before`, `fillUnchangedFromBefore` would copy
+ * either onto the local side.
+ *
+ * A status page referenced by ID renders as `fromId()` on the class of its
+ * version, with its name in a comment, when a source knows the page: a
+ * construct of the project in a preview (`registerProjectStatusPageVersions`
+ * in `render.ts`), the page's own resource in an import, or an auxiliary
+ * `status-page` entry of an import plan, a preview or a drift input. A page
+ * no source knows (an import plan stored before plans listed linked pages,
+ * a drift input without them) renders as `StatusPageV3.fromId()`.
  */
 export const UNRENDERED_KEYS = ['setupSnippetId', 'tearDownSnippetId', 'statusPageVersions'] as const
 
@@ -778,11 +789,6 @@ export function registerUnderCodeName (
 export function preparedVariable (context: Context, resource: Resource): GeneratedVariableLocator | undefined {
   const lookup = LOOKUPS[resource.type]
   if (lookup === undefined) {
-    return undefined
-  }
-  // Only a v3 status page is a construct other code refers to; the codegen
-  // of an older one registers no variable.
-  if (resource.type === 'status-page' && (resource.payload as { version?: unknown }).version !== 3) {
     return undefined
   }
   return lookup(context, (resource.payload as { id: string | number }).id)
