@@ -18,17 +18,18 @@ import {
 } from './helper-edit.js'
 import { appendImports, appendModuleImports, moduleBinding, resolveImports, specifierText } from './imports.js'
 import { pathsUnder } from '../../constructs/internal/codegen/index.js'
-import { isDeepStrictEqual } from 'node:util'
 
 import {
   type AppliedEdit,
   detectStyle,
   type EditResult,
   type ValueLayout,
-  evaluateLiteral,
+  holdsSourceText,
+  holdsValue,
   indentationAt,
   insertionSplice,
   isMultiLine,
+  isPlainExceptVerbatim,
   isPlainLiteral,
   memberColumn,
   renderValue,
@@ -115,8 +116,12 @@ export function applyEdits (
         continue
       }
       const locals = global ? new Set(classes) : checklyBindings(program, new Set(classes))
+      // A value holding parts the code spells (`SourceText`) may replace the
+      // nodes it reuses; the rest of what it replaces must be plain.
       const resolution = helper === undefined
-        ? resolvePath(options, edit.path)
+        ? resolvePath(options, edit.path, holdsSourceText(edit.value)
+            ? { replaceable: node => isPlainExceptVerbatim(node, edit.value) }
+            : {})
         : classed === undefined
           ? resolvePath(options, edit.path, {
               replaceable: node =>
@@ -322,15 +327,16 @@ export function applyEdits (
 
 /**
  * Whether a re-parse of the edited text holds, at the edit's path, what the
- * edit meant: the value a literal evaluates to, or the expression a helper
- * edit was rendered from (its classes under the names it was rendered with).
- * A splice that produced anything else is a bug, and the user's source is
+ * edit meant: the value a literal evaluates to (a part written verbatim as
+ * the same source text, which `text`, the edited text, is read for), or the
+ * expression a helper edit was rendered from (its classes under the names it
+ * was rendered with). A splice that produced anything else is a bug, and the user's source is
  * not the place to find out.
  */
-export function readsBack (options: TSESTree.ObjectExpression, edit: AppliedEdit): boolean {
+export function readsBack (options: TSESTree.ObjectExpression, edit: AppliedEdit, text: string): boolean {
   if (edit.expression === undefined) {
-    const resolution = resolvePath(options, edit.path)
-    return resolution.kind === 'found' && isDeepStrictEqual(evaluateLiteral(resolution.node), edit.expected)
+    const resolution = resolvePath(options, edit.path, { replaceable: () => true })
+    return resolution.kind === 'found' && holdsValue(resolution.node, edit.expected, text)
   }
   const resolution = resolvePath(options, edit.path, { replaceable: () => true, replaceNull: true, shorthand: true })
   return resolution.kind === 'found' && matchesValue(resolution.node, edit.expression.value, edit.expression.locals)
