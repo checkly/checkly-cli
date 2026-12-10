@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { applyEdits } from '../apply-edits.js'
-import { detectStyle, evaluateLiteral, isPlainLiteral, resolvePath, templateLiteral } from '../literal-edit.js'
+import { detectStyle, evaluateLiteral, fitsLine, isPlainLiteral, resolvePath, templateLiteral } from '../literal-edit.js'
 import { oxcLoadError } from '../../oxc-parser.js'
 import { findConstructOptions, parseSource, spelledOutPaths, gapTokens, walk, WriteBackSkipped } from '../source-file.js'
 
@@ -250,19 +250,77 @@ describe('applyLiteralEdits', () => {
       .replace('5000', '8000'))
   })
 
+  it('expands the objects of a replaced list whose objects the code expands', () => {
+    const expanded = TS.replace(`{ key: 'x-a', value: '1' },`, `{\n        key: 'x-a',\n        value: '1',\n      },`)
+    const { text } = edit('a.ts', expanded, [{ path: ['request', 'headers'], value: [{ key: 'x-b', value: '2' }] }])
+    expect(text).toContain(`    headers: [
+      {
+        key: 'x-b',
+        value: '2',
+      },
+    ],`)
+  })
+
+  it('copies the form of the objects of scalars, not of the object holding them', () => {
+    const source = `import { ApiCheck } from 'checkly'
+new ApiCheck('api', {
+  intent: {
+    goal: 'Old',
+    constraints: [
+      { type: 'REQUIRED_OUTCOME', statement: 'Stays' },
+    ],
+  },
+})
+`
+    const { text } = edit('a.ts', source, [{
+      path: ['intent'],
+      value: {
+        goal: 'New',
+        constraints: [{ type: 'REQUIRED_OUTCOME', statement: 'Stays' }, { type: 'MUST_PRESERVE', statement: 'Login' }],
+      },
+    }])
+    expect(text).toContain(`  intent: {
+    goal: 'New',
+    constraints: [
+      { type: 'REQUIRED_OUTCOME', statement: 'Stays' },
+      { type: 'MUST_PRESERVE', statement: 'Login' },
+    ],
+  },`)
+  })
+
+  it('takes the form to copy from a non-empty object', () => {
+    const source = (request: string) => `import { ApiCheck } from 'checkly'
+new ApiCheck('api', {
+  request: {
+${request}  },
+})
+`
+    const value = { url: 'v', basicAuth: { username: 'a', password: 'b' } }
+    // An empty object has no form; the expanded one after it decides.
+    const empty = edit('a.ts', source(`    extra: {},
+    basicAuth: {
+      username: 'u',
+      password: 'p',
+    },
+`), [{ path: ['request'], value }])
+    expect(empty.text).toContain(`    basicAuth: {
+      username: 'a',
+      password: 'b',
+    },`)
+  })
+
+  it('counts a tab in the indentation as four columns when an object must fit its line', () => {
+    expect(fitsLine('\t'.repeat(10), 'x'.repeat(39))).toBe(true)
+    expect(fitsLine('\t'.repeat(10), 'x'.repeat(40))).toBe(false)
+  })
+
   it('keeps a multi-line list multi-line, with the trailing comma the code used', () => {
     const { text } = edit('a.ts', TS, [
       { path: ['request', 'headers'], value: [{ key: 'x-a', value: '2' }, { key: 'x-b', value: '3' }] },
     ])
     expect(text).toContain(`    headers: [
-      {
-        key: 'x-a',
-        value: '2',
-      },
-      {
-        key: 'x-b',
-        value: '3',
-      },
+      { key: 'x-a', value: '2' },
+      { key: 'x-b', value: '3' },
     ],
   },`)
   })
@@ -282,10 +340,7 @@ describe('applyLiteralEdits', () => {
     ],
     body: '{"a":1}',
     queryParameters: [
-      {
-        key: 'q',
-        value: 'v',
-      },
+      { key: 'q', value: 'v' },
     ],
   },`)
   })
@@ -340,7 +395,7 @@ new ApiCheck('api', {
       { path: ['name'], value: 'it\'s "quoted"' },
       { path: ['tags'], value: [{ deep: 1 }] },
     ])
-    expect(text).toBe(`import { ApiCheck } from "checkly"\r\nnew ApiCheck("api", {\r\n\tname: "it's \\"quoted\\"",\r\n\trequest: {\r\n\t\turl: "u",\r\n\t},\r\n\ttags: [\r\n\t\t{\r\n\t\t\tdeep: 1,\r\n\t\t},\r\n\t],\r\n})\r\n`)
+    expect(text).toBe(`import { ApiCheck } from "checkly"\r\nnew ApiCheck("api", {\r\n\tname: "it's \\"quoted\\"",\r\n\trequest: {\r\n\t\turl: "u",\r\n\t},\r\n\ttags: [\r\n\t\t{ deep: 1 },\r\n\t],\r\n})\r\n`)
   })
 
   it('encodes control characters and line separators so the file still parses', () => {

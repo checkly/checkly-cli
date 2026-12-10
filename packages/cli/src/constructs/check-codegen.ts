@@ -3,7 +3,7 @@ import { Program, ObjectValueBuilder, GeneratedFile } from '../sourcegen/index.j
 import { AlertEscalationResource, hasEscalationPolicy, valueForAlertEscalation } from './alert-escalation-policy-codegen.js'
 import { ApiCheckCodegen, ApiCheckResource } from './api-check-codegen.js'
 import { BrowserCheckCodegen, BrowserCheckResource } from './browser-check-codegen.js'
-import { CheckGroupCodegen, valueForCheckGroupFromId } from './check-group-codegen.js'
+import { CheckGroupCodegen, valueForCheckGroupReference } from './check-group-codegen.js'
 import { EnvironmentVariable } from './environment-variable.js'
 import { FrequencyResource, valueForFrequency } from './frequency-codegen.js'
 import { HeartbeatMonitorCodegen, HeartbeatMonitorResource } from './heartbeat-monitor-codegen.js'
@@ -313,23 +313,7 @@ export function buildCheckProps (
   }
 
   if (resource.groupId) {
-    try {
-      const groupVariable = context.lookupCheckGroup(resource.groupId)
-      const id = context.importVariable(groupVariable, genfile)
-      builder.value('group', id)
-    } catch {
-      try {
-        const groupVariable = context.lookupFriendCheckGroup(resource.groupId)
-        const id = context.importFriendVariable(groupVariable, genfile)
-        builder.value('group', id)
-      } catch {
-        builder.value('group', valueForCheckGroupFromId(
-          genfile,
-          resource.groupId,
-          context.referencedName('check-group', resource.groupId),
-        ))
-      }
-    }
+    builder.value('group', valueForCheckGroupReference(genfile, resource.groupId, context))
   }
 
   const alertChannelIds = (() => {

@@ -69,8 +69,13 @@ export interface EditResult {
   text: string
   applied: AppliedEdit[]
   skipped: SkippedEdit[]
-  /** Helper classes added to the file's `checkly/constructs` import. */
-  imports: string[]
+  /**
+   * The names added to the file's imports, each with the module: a helper
+   * class from `checkly/constructs`, or a construct from the relative
+   * specifier of the user's file that exports it (`name` as the braces
+   * list it, `group as group2` when renamed).
+   */
+  imports: { name: string, from: string }[]
 }
 
 export interface SourceStyle {
@@ -83,7 +88,13 @@ type ObjectNode = TSESTree.ObjectExpression
 type PropertyNode = TSESTree.ObjectExpressionProperty
 
 export type Resolution =
-  | { kind: 'found', node: Node, parent: ObjectNode | TSESTree.ArrayExpression }
+  | {
+    kind: 'found'
+    node: Node
+    parent: ObjectNode | TSESTree.ArrayExpression
+    /** The key of the shorthand member (`{ service }`) the node is the value of, which a replacement has to spell out. */
+    shorthand?: string
+  }
   | { kind: 'missing', parent: ObjectNode, key: string }
   | { kind: 'unsupported', reason: string }
 
@@ -168,12 +179,19 @@ export interface ResolveOptions {
   replaceable?: (node: Node) => boolean
   /** What a refused node should have been, for the reason. */
   expected?: string
+  /** The whole reason for a refused node at the dotted path `at`, instead of naming what it should have been. */
+  refusal?: (at: string) => string
   /**
    * Whether a `null` in the code may be replaced. A literal edit never
    * writes null (`renderValue`), so by default a null is left for the user;
    * a helper edit writes an expression and may replace it like any literal.
    */
   replaceNull?: boolean
+  /**
+   * Whether the path may end at a shorthand member (`{ service }`), whose
+   * value is the variable of the same name: a reference may name one.
+   */
+  shorthand?: boolean
 }
 
 /**
@@ -182,12 +200,15 @@ export interface ResolveOptions {
  * must not touch.
  */
 export function resolvePath (options: ObjectNode, path: readonly string[], resolve: ResolveOptions = {}): Resolution {
-  const { replaceable = isPlainLiteral, expected = 'a plain literal', replaceNull = false } = resolve
+  const {
+    replaceable = isPlainLiteral, expected = 'a plain literal', refusal, replaceNull = false, shorthand = false,
+  } = resolve
   if (path.length === 0) {
     return { kind: 'unsupported', reason: 'no property named' }
   }
   let node: Node = options
   let parent: ObjectNode | TSESTree.ArrayExpression = options
+  let shorthandKey: string | undefined
   for (let i = 0; i < path.length; i++) {
     const segment = path[i]
     const last = i === path.length - 1
@@ -209,7 +230,9 @@ export function resolvePath (options: ObjectNode, path: readonly string[], resol
         }
         return { kind: 'missing', parent: node, key: segment }
       }
-      if (members[0].shorthand) {
+      if (members[0].shorthand && last && shorthand) {
+        shorthandKey = segment
+      } else if (members[0].shorthand) {
         return { kind: 'unsupported', reason: `${segment} is the variable ${segment}, not a literal` }
       }
       // A spread or an unreadable member after it could override the value
@@ -236,9 +259,10 @@ export function resolvePath (options: ObjectNode, path: readonly string[], resol
     return { kind: 'unsupported', reason: `${path.join('.')} is null in the code; set a value by hand` }
   }
   if (!replaceable(node)) {
-    return { kind: 'unsupported', reason: `${path.join('.')} is ${describe(node)}, not ${expected}` }
+    const at = path.join('.')
+    return { kind: 'unsupported', reason: refusal?.(at) ?? `${at} is ${describe(node)}, not ${expected}` }
   }
-  return { kind: 'found', node, parent }
+  return shorthandKey === undefined ? { kind: 'found', node, parent } : { kind: 'found', node, parent, shorthand: shorthandKey }
 }
 
 /**
@@ -359,12 +383,33 @@ function isPlainObject (value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * How a rendered value is laid out: from the indentation of the line it
+ * starts on, the one-line form of an existing node (`inline`), the comma
+ * the edited code ends a multi-line list with, and the form of the objects
+ * of scalars in the node it replaces (`objects`, none for new text).
+ */
+export interface ValueLayout {
+  column: string
+  inline: boolean
+  trailingComma: boolean
+  /**
+   * Whether the objects of scalars (or references) in the replaced node are
+   * on one line or expanded; the new ones copy that. Undefined where there
+   * is no such node to copy: a new property, or a replaced node without one.
+   */
+  objects?: 'inline' | 'expanded'
+}
+
+/**
  * The source text for a value. Arrays of scalars stay on one line; arrays
  * holding objects, and objects, put one member per line indented one unit
  * past `column` (the indentation of the line the value starts on), unless
- * `inline` asks for the one-line form an existing node used. `trailingComma`
- * ends the last member of a multi-line list with a comma, as the edited
- * object does.
+ * `inline` asks for the one-line form an existing node used. An object of
+ * scalars follows `objects`; with none to copy, it stays on one line when
+ * it has a single member (`{ hours: 1 }`), or when it is a list element
+ * that fits its line (`fitsLine`), the only place the whole line is known.
+ * `trailingComma` ends the last member of a multi-line list with a comma,
+ * as the edited object does.
  *
  * @throws WriteBackSkipped for a value the construct cannot hold as a
  * literal: null or undefined (Checkly has cleared the property, and removing
@@ -374,7 +419,7 @@ function isPlainObject (value: unknown): value is Record<string, unknown> {
 export function renderValue (
   value: unknown,
   style: SourceStyle,
-  layout: { column: string, inline: boolean, trailingComma: boolean, at?: string },
+  layout: ValueLayout & { at?: string },
 ): string {
   if (value === null || value === undefined) {
     throw new WriteBackSkipped(layout.at === undefined
@@ -394,18 +439,53 @@ export function renderValue (
     return String(value)
   }
   const inner = layout.column + style.indentUnit
-  const nested = (member: unknown, key: string) =>
-    renderValue(member, style, { ...layout, column: inner, at: layout.at === undefined ? key : `${layout.at}.${key}` })
+  const nested = (member: unknown, key: string, inline = layout.inline) => renderValue(member, style, {
+    ...layout, column: inner, inline, at: layout.at === undefined ? key : `${layout.at}.${key}`,
+  })
   if (Array.isArray(value)) {
-    const members = value.map((member, index) => nested(member, String(index)))
+    const members = value.map((member, index) => {
+      if (layout.objects === undefined && isPlainObject(member) && Object.values(member).every(isScalar)) {
+        const inline = nested(member, String(index), true)
+        if (fitsLine(inner, inline)) {
+          return inline
+        }
+      }
+      return nested(member, String(index))
+    })
     return layoutList('[', members, ']', style, { ...layout, inline: layout.inline || value.every(isScalar) })
   }
   if (isPlainObject(value)) {
     const members = Object.entries(value).map(([key, member]) => `${renderKey(key, style.quote)}: ${nested(member, key)}`)
-    return layoutList('{', members, '}', style, layout)
+    const entries = Object.values(value)
+    const plain = entries.every(isScalar)
+    const inline = objectInline(layout, plain, plain && entries.length === 1)
+    return layoutList('{', members, '}', style, { ...layout, inline })
   }
   const kind = typeof value === 'object' ? (value.constructor?.name ?? 'object') : typeof value
   throw new WriteBackSkipped(`a ${kind} cannot be written as a literal`)
+}
+
+/**
+ * Whether an object is written on one line (`renderValue`): everything is
+ * where an existing node was; an object of scalars or references (`plain`)
+ * copies the form of the replaced node's (`objects`), or with none to copy
+ * is when it has a single scalar member (`single`).
+ */
+export function objectInline (layout: ValueLayout, plain: boolean, single: boolean): boolean {
+  return layout.inline || (plain && (layout.objects === undefined ? single : layout.objects === 'inline'))
+}
+
+/** The line length an object kept on one line must fit in. */
+const LINE_WIDTH = 80
+/** The width a tab in the indentation is counted as. */
+const TAB_WIDTH = 4
+
+/**
+ * Whether a list element rendered as `text` fits on its own line at
+ * `column`, with the comma after it.
+ */
+export function fitsLine (column: string, text: string): boolean {
+  return column.replaceAll('\t', ' '.repeat(TAB_WIDTH)).length + text.length + 1 <= LINE_WIDTH
 }
 
 /**

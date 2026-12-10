@@ -65,10 +65,11 @@ export interface RenderResourceInput {
 /**
  * Register the generation of every status page the project declares or
  * references, by its class, so a `fromId(...)` rendered for the page names
- * that class. Kept out of `import-shape.ts`, which the `checkly/codegen`
- * entry loads without the construct classes.
+ * that class: the deploy preview and the write-back refer to a page alike.
+ * Kept out of `import-shape.ts`, which the `checkly/codegen` entry loads
+ * without the construct classes.
  */
-function registerProjectStatusPageVersions (context: Context, project: Project, ids: PhysicalIds): void {
+export function registerProjectStatusPageVersions (context: Context, project: Project, ids: PhysicalIds): void {
   const pages: Record<string, { physicalId?: string | number }> = project.data['status-page']
   for (const logicalId of Object.keys(pages).sort()) {
     const page = pages[logicalId]

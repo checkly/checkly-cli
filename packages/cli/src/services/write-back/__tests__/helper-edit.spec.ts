@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { applyEdits, readsBack } from '../apply-edits.js'
@@ -7,13 +8,29 @@ import {
   type HelperEdit,
   isHelperExpression,
   isReplaceableByHelper,
+  isReplaceableReference,
   matchesValue,
+  REFERENCE_RECEIVERS,
   renderExpression,
 } from '../helper-edit.js'
 import { appendImports, resolveImports } from '../imports.js'
 import { resolvePath } from '../literal-edit.js'
 import { checklyBindings, findConstructOptions, parseSource, usesIdentifier } from '../source-file.js'
-import { Output } from '../../../sourcegen/index.js'
+import type { ReferenceFriend } from '../references.js'
+import { ObjectProperty } from '../../../sourcegen/object.js'
+import { valueForCheckGroupFromId } from '../../../constructs/check-group-codegen.js'
+import { Context } from '../../../constructs/internal/codegen/index.js'
+import {
+  array,
+  ArrayValue,
+  type GeneratedFile,
+  ident,
+  IdentifierValue,
+  NumberValue,
+  ObjectValue,
+  Output,
+  type Value,
+} from '../../../sourcegen/index.js'
 
 /**
  * Helper edits (`helper-edit.ts`, `apply-edits.ts`, the import handling in
@@ -23,6 +40,9 @@ import { Output } from '../../../sourcegen/index.js'
  */
 
 const NAMES = new Set(['ApiCheck'])
+
+/** The names an edit added to the file's `checkly/constructs` import, as the result lists them. */
+const fromConstructs = (...names: string[]) => names.map(name => ({ name, from: 'checkly/constructs' }))
 
 function apply (file: string, text: string, edits: HelperEdit[], logicalId = 'api') {
   const source = parseSource(file, text)
@@ -65,7 +85,29 @@ new ApiCheck('api', {
 `
 
 describe('buildHelperValue and renderExpression', () => {
-  it('renders every kind of helper the way checkly import spells it, in the file style', () => {
+  it('keeps a list element of scalars and references on one line where it fits, and one scalar member anywhere', () => {
+    const list = array(builder => builder
+      .object(b => b.ident('component', 'api').string('status', 'DEGRADED_PERFORMANCE'))
+      .object(b => b.expr('component', ident('StatusPageV3Component'), e => e.member(ident('fromId')).call(a => a.string('c-1'))))
+      .object(b => b.string('description', 'x'.repeat(60)).number('order', 1))
+      .object(b => b.ident('component', 'api').array('tags', a => a.string('t'))))
+    expect(renderExpression(list, STYLE, { ...LAYOUT, column: '  ' })).toBe(`[
+    { component: api, status: 'DEGRADED_PERFORMANCE' },
+    { component: StatusPageV3Component.fromId('c-1') },
+    {
+      description: '${'x'.repeat(60)}',
+      order: 1,
+    },
+    {
+      component: api,
+      tags: [
+        't',
+      ],
+    },
+  ]`)
+  })
+
+  it('renders every kind of helper the way the construct spells it, in the file style', () => {
     const render = (edit: HelperEdit, layout = LAYOUT, style = STYLE) => {
       const { value } = buildHelperValue(edit)
       return renderExpression(value, style, layout)
@@ -309,7 +351,7 @@ describe('applyEdits with helper edits', () => {
   it('replaces a literal with the helper form, adds the import, and reads back', () => {
     const result = apply('a.ts', TS, [frequency({ frequency: 0, frequencyOffset: 30 })])
     expect(result.skipped).toEqual([])
-    expect(result.imports).toEqual(['Frequency'])
+    expect(result.imports).toEqual(fromConstructs('Frequency'))
     expect(result.applied).toMatchObject([
       { path: ['frequency'], value: { frequency: 0, frequencyOffset: 30 }, previous: '10', rendered: 'Frequency.EVERY_30S', form: 'helper' },
     ])
@@ -341,7 +383,7 @@ describe('applyEdits with helper edits', () => {
       assertions([{ source: 'STATUS_CODE', property: '', comparison: 'EQUALS', target: '200', regex: null }]),
     ])
     expect(result.skipped).toEqual([])
-    expect(result.imports).toEqual(['RetryStrategyBuilder', 'AssertionBuilder'])
+    expect(result.imports).toEqual(fromConstructs('RetryStrategyBuilder', 'AssertionBuilder'))
     expect(result.text).toBe(`import { ApiCheck, RetryStrategyBuilder, AssertionBuilder } from 'checkly/constructs'
 
 new ApiCheck('api', {
@@ -371,6 +413,26 @@ new ApiCheck('api', { retryStrategy: Retry.linearStrategy({ maxRetries: 2 }) })
     expect(result.applied[0].expression?.locals).toEqual(new Map([['RetryStrategyBuilder', 'Retry']]))
     expect(result.imports).toEqual([])
     expect(result.text).toContain(`{ retryStrategy: Retry.exponentialStrategy({ baseBackoffSeconds: 5 }) }`)
+  })
+
+  it('keeps the form of the objects in a replaced expression, and puts short ones in new text on one line', () => {
+    const expanded = `import { ApiCheck, RetryStrategyBuilder } from 'checkly/constructs'
+new ApiCheck('api', {
+  retryStrategy: RetryStrategyBuilder.fixedStrategy({
+    maxRetries: 2,
+    sameRegion: false,
+  }),
+})
+`
+    expect(apply('a.ts', expanded, [retry({ type: 'FIXED', maxRetries: 3 })]).text)
+      .toContain(`fixedStrategy({\n    maxRetries: 3,\n  })`)
+    const inline = expanded.replace('({\n    maxRetries: 2,\n    sameRegion: false,\n  })', '({ maxRetries: 2 })')
+    expect(apply('a.ts', inline, [retry({ type: 'FIXED', maxRetries: 3, sameRegion: false })]).text)
+      .toContain('fixedStrategy({ maxRetries: 3, sameRegion: false })')
+    // A property the code lacks has no form to copy.
+    const none = `import { ApiCheck, RetryStrategyBuilder } from 'checkly/constructs'\nnew ApiCheck('api', {\n  name: 'API',\n})\n`
+    expect(apply('a.ts', none, [retry({ type: 'FIXED', maxRetries: 3 })]).text)
+      .toContain('  retryStrategy: RetryStrategyBuilder.fixedStrategy({ maxRetries: 3 }),\n')
   })
 
   it('keeps the trailing-comma habit of the lists inside a replaced expression, or of the options', () => {
@@ -438,7 +500,7 @@ new ApiCheck('api', {
       ['retryStrategy', 'doubleCheck is set in the code; replace it with retryStrategy by hand'],
       ['request.assertions', 'request.assertions is the variable custom, not a literal or a AssertionBuilder expression'],
     ])
-    expect(result.imports).toEqual(['AlertEscalationBuilder'])
+    expect(result.imports).toEqual(fromConstructs('AlertEscalationBuilder'))
     // A helper whose class the file binds to something else is refused, and its import is not added.
     const clash = apply('a.ts', text.replace('doubleCheck: true,\n', ''), [retry({ type: 'FIXED', maxRetries: 2 })])
     expect(clash.applied).toEqual([])
@@ -459,7 +521,7 @@ new ApiCheck('api', {
     const result = apply('a.ts', text, [frequency({ frequency: 5 }), retry(null)])
     expect(result.applied.map(edit => edit.rendered)).toEqual(['RetryStrategyBuilder.noRetries()'])
     expect(result.skipped.map(edit => edit.reason)).toEqual(['Frequency is already used for something else in this file'])
-    expect(result.imports).toEqual(['RetryStrategyBuilder'])
+    expect(result.imports).toEqual(fromConstructs('RetryStrategyBuilder'))
     expect(result.text).toBe(`import { ApiCheck, RetryStrategyBuilder } from 'checkly/constructs'\nimport { Frequency } from './mine.js'\nnew ApiCheck('api', { name: 'x', retryStrategy: RetryStrategyBuilder.noRetries() })\n`)
   })
 
@@ -497,7 +559,7 @@ new ApiCheck('api', { request: { assertions: [UrlAssertionBuilder.statusCode().e
 `
     const result = apply('a.ts', other, [assertions([{ source: 'STATUS_CODE', comparison: 'EQUALS', target: '201', property: '', regex: null }])])
     expect(result.applied[0]?.rendered).toBe('[AssertionBuilder.statusCode().equals(201)]')
-    expect(result.imports).toEqual(['AssertionBuilder'])
+    expect(result.imports).toEqual(fromConstructs('AssertionBuilder'))
   })
 
   it('treats an expression the code already holds in another spelling as nothing to do', () => {
@@ -510,7 +572,7 @@ new ApiCheck('api', { retryStrategy: RetryStrategyBuilder.fixedStrategy({ sameRe
     expect(result.text).toBe(text)
   })
 
-  it('renders what sourcegen would print, up to the style', () => {
+  it('keeps the member order sourcegen prints, and its layout where no object is kept on one line', () => {
     // sourcegen prints with two spaces, LF, single quotes and a trailing comma on every block member.
     const edits: HelperEdit[] = [
       retry({ type: 'LINEAR', baseBackoffSeconds: 10, maxRetries: 3, sameRegion: false, onlyOn: 'NETWORK_ERROR' }),
@@ -566,5 +628,224 @@ new ApiCheck('api', {
     const text = `const { ApiCheck } = require('checkly/constructs')\nnew ApiCheck('api', { frequency: 10 })\n`
     const result = apply('a.js', text, [frequency({ frequency: 0, frequencyOffset: 20 })])
     expect(result.text).toBe(`const { ApiCheck, Frequency } = require('checkly/constructs')\nnew ApiCheck('api', { frequency: Frequency.EVERY_20S })\n`)
+  })
+})
+
+describe('reference edits', () => {
+  const ROOT = path.resolve('/project')
+  const FILE = path.join(ROOT, 'src', 'api.check.ts')
+  const GROUPS = path.join(ROOT, 'src', 'groups.ts')
+  const SOURCE = `import { ApiCheck } from 'checkly/constructs'
+
+new ApiCheck('api', {
+  name: 'API',
+  group: null,
+})
+`
+
+  const friend = (exportName: string, filePath = GROUPS, logicalId = 'backend'): ReferenceFriend =>
+    ({ type: 'check-group', logicalId, filePath, exportName, className: 'CheckGroupV2' })
+
+  /**
+   * A `group` reference edit built the way the check codegen spells a group:
+   * the friend registered under the id, or else `CheckGroupV2.fromId(…)`
+   * with the name Checkly knows the group by as a trailing comment.
+   */
+  function group (id: number, friends: Record<number, ReferenceFriend> = {}): HelperEdit {
+    const context = new Context({ referencedNames: { 'check-group': { [id]: 'Backend' } } })
+    for (const [physicalId, registered] of Object.entries(friends)) {
+      context.registerFriendCheckGroup(Number(physicalId), registered)
+    }
+    const build = (genfile: GeneratedFile, context: Context, value: unknown) => {
+      try {
+        return context.importFriendVariable(context.lookupFriendCheckGroup(value as number), genfile)
+      } catch {
+        return valueForCheckGroupFromId(genfile, value as number, context.referencedName('check-group', value as number))
+      }
+    }
+    return { path: ['group'], value: id, helper: 'reference', reference: { context, friends: Object.values(friends), build } }
+  }
+
+  const applyTo = (text: string, edits: HelperEdit[], file = FILE) => {
+    const source = parseSource(file, text)
+    return applyEdits(source, findConstructOptions(source, 'api', NAMES), edits)
+  }
+
+  it('imports a construct another file exports, on a line of its own, and reads back', () => {
+    const result = applyTo(SOURCE, [group(42, { 42: friend('backendGroup') })])
+    expect(result.skipped).toEqual([])
+    expect(result.imports).toEqual([{ name: 'backendGroup', from: './groups' }])
+    expect(result.text).toBe(SOURCE
+      .replace('\'checkly/constructs\'\n', '\'checkly/constructs\'\nimport { backendGroup } from \'./groups\'\n')
+      .replace('group: null', 'group: backendGroup'))
+    const reparsed = findConstructOptions(parseSource(FILE, result.text), 'api', NAMES)
+    expect(result.applied.every(edit => readsBack(reparsed, edit))).toBe(true)
+  })
+
+  it('uses the name the file imports the construct by, and imports nothing', () => {
+    const text = SOURCE.replace('\'checkly/constructs\'\n', '\'checkly/constructs\'\nimport { backendGroup as backend } from \'./groups.js\'\n')
+    const result = applyTo(text, [group(42, { 42: friend('backendGroup') })])
+    expect(result.imports).toEqual([])
+    expect(result.applied).toMatchObject([{ previous: 'null', rendered: 'backend', form: 'helper' }])
+    // Already holding the construct, the code needs no edit at all.
+    expect(applyTo(result.text, [group(42, { 42: friend('backendGroup') })]).applied).toEqual([])
+  })
+
+  it('refers to a construct of the edited file by its variable there', () => {
+    const text = SOURCE.replace('\nnew ApiCheck', '\nconst backend = makeGroup()\n\nnew ApiCheck')
+    const result = applyTo(text, [group(42, { 42: friend('backend', FILE) })])
+    expect(result.imports).toEqual([])
+    expect(result.text).toContain('group: backend,')
+  })
+
+  it('writes a resource the project does not declare as fromId, without the comment naming it', () => {
+    const result = applyTo(SOURCE, [group(7)])
+    expect(result.imports).toEqual(fromConstructs('CheckGroupV2'))
+    expect(result.text).toContain('import { ApiCheck, CheckGroupV2 } from \'checkly/constructs\'')
+    expect(result.text).toContain('  group: CheckGroupV2.fromId(7),\n')
+    const reparsed = findConstructOptions(parseSource(FILE, result.text), 'api', NAMES)
+    expect(readsBack(reparsed, result.applied[0])).toBe(true)
+  })
+
+  it('names two constructs of one export name apart, importing the second under the codegen\'s alias', () => {
+    const SERVICES = path.join(ROOT, 'src', 'services.ts')
+    const context = new Context()
+    const backend = friend('main')
+    const frontend = { ...friend('main', SERVICES, 'frontend') }
+    context.registerFriendCheckGroup(1, backend)
+    context.registerFriendCheckGroup(2, frontend)
+    const build = (genfile: GeneratedFile, context: Context, value: unknown) => new ArrayValue((value as number[])
+      .map(id => context.importFriendVariable(context.lookupFriendCheckGroup(id), genfile)))
+    const result = applyTo(SOURCE, [{
+      path: ['group'], value: [1, 2], helper: 'reference', reference: { context, friends: [backend, frontend], build },
+    }])
+    expect(result.skipped).toEqual([])
+    expect(result.imports).toEqual([{ name: 'main', from: './groups' }, { name: 'main as main2', from: './services' }])
+    expect(result.text).toBe(`import { ApiCheck } from 'checkly/constructs'
+import { main } from './groups'
+import { main as main2 } from './services'
+
+new ApiCheck('api', {
+  name: 'API',
+  group: [
+    main,
+    main2,
+  ],
+})
+`)
+  })
+
+  it('takes a shorthand member for its identifier, and for nothing else', () => {
+    const text = SOURCE.replace('{ ApiCheck }', '{ ApiCheck, CheckGroupV2 }')
+      .replace('\nnew ApiCheck', '\nconst backend = new CheckGroupV2(\'backend\', {})\n\nnew ApiCheck')
+      .replace('group: null', 'group: { backend }')
+    const objectOf = (value: Value) => {
+      const context = new Context()
+      const build = () => new ObjectValue([new ObjectProperty('backend', value)])
+      return { path: ['group'], value: null, helper: 'reference' as const, reference: { context, friends: [], build } }
+    }
+    // The code already holds `{ backend: backend }`, spelled short.
+    const same = applyTo(text, [objectOf(new IdentifierValue('backend'))])
+    expect(same.skipped).toEqual([])
+    expect(same.applied).toEqual([])
+    // A shorthand never holds a literal.
+    const other = applyTo(text, [objectOf(new NumberValue(1))])
+    expect(other.applied).toMatchObject([{ previous: '{ backend }', rendered: '{ backend: 1 }' }])
+  })
+
+  it('leaves out an edit needing an import that would land inside the options, and plans the rest without it', () => {
+    const text = [
+      'import { ApiCheck } from \'checkly/constructs\'; new ApiCheck(\'api\', { group: [',
+      '  null,',
+      '], name: \'API\' })',
+      '',
+    ].join('\n')
+    const result = applyTo(text, [
+      group(42, { 42: friend('backendGroup') }),
+      { path: ['name'], value: 'API v2' },
+    ] as HelperEdit[])
+    expect(result.skipped.map(edit => [edit.path.join('.'), edit.reason])).toEqual([['group', 'overlaps another edit']])
+    expect(result.imports).toEqual([])
+    expect(result.text).toBe(text.replace('\'API\'', '\'API v2\''))
+  })
+
+  it('skips the edit with the reason when the import cannot be added', () => {
+    const barrel = SOURCE.replace('\'checkly/constructs\'\n', '\'checkly/constructs\'\nimport { backendGroup } from \'./index\'\n')
+    expect(applyTo(barrel, [group(42, { 42: friend('backendGroup') })]).skipped.map(edit => edit.reason)).toEqual([
+      'backendGroup is imported from \'./index\' in this file; import CheckGroupV2 \'backend\' from \'./groups\' by hand',
+    ])
+    const clash = SOURCE.replace('\nnew ApiCheck', '\nconst backendGroup = 1\nnew ApiCheck')
+    expect(applyTo(clash, [group(42, { 42: friend('backendGroup') })]).skipped.map(edit => edit.reason)).toEqual([
+      'backendGroup is already used for something else in this file',
+    ])
+  })
+
+  it('imports in a CommonJS file with a require after the last one', () => {
+    const file = path.join(ROOT, 'src', 'api.check.js')
+    const text = `const { ApiCheck } = require('checkly/constructs')\nnew ApiCheck('api', { group: null })\n`
+    const result = applyTo(text, [group(42, { 42: friend('backendGroup') })], file)
+    expect(result.text).toBe(
+      `const { ApiCheck } = require('checkly/constructs')\nconst { backendGroup } = require('./groups')\n`
+      + `new ApiCheck('api', { group: backendGroup })\n`,
+    )
+  })
+
+  it('replaces only what stands for a reference, and says why it leaves the rest', () => {
+    const replaceable = (expression: string, prelude = '') => {
+      const text = `import { ApiCheck, CheckGroupV2, Frequency } from 'checkly/constructs'
+import * as groups from './groups'
+import { imported, helper } from './groups'
+import { elsewhere } from './other'
+const constant = new CheckGroupV2('c', {})
+const fromId = CheckGroupV2.fromId(7)
+let variable = constant
+const selected = process.env.PROD ? constant : fromId
+const made = makeGroup()
+${prelude}
+new ApiCheck('api', { group: ${expression} })
+const later = new CheckGroupV2('l', {})
+`
+      const source = parseSource(FILE, text)
+      const resolution = resolvePath(findConstructOptions(source, 'api', NAMES), ['group'], { replaceable: () => true, replaceNull: true })
+      if (resolution.kind !== 'found') {
+        throw new Error(`no group in ${expression}`)
+      }
+      const options = findConstructOptions(source, 'api', NAMES)
+      // `imported` is a construct the codegen knows from ./groups; `helper` is not.
+      return isReplaceableReference(resolution.node, source, options.range[0], [friend('imported')])
+    }
+    for (const expression of [
+      'null', '\'x\'', 'constant', 'fromId', 'imported', 'CheckGroupV2.fromId(42)', '[constant, CheckGroupV2.fromId(1)]',
+      '[{ component: constant, targetImpact: \'major\' }]', '{ constant }',
+    ]) {
+      expect(replaceable(expression), expression).toBe(true)
+    }
+    for (const expression of [
+      // A choice the code makes, or a value it computes, is the user's.
+      'selected', 'made', 'variable',
+      // An import that is not a construct the codegen knows.
+      'helper', 'elsewhere', 'groups',
+      // Declared after the construct reads it.
+      'later',
+      'undeclared', 'groups.backend', 'makeGroup()', 'Frequency.fromId(1)', 'CheckGroupV2.fromId(id)',
+      'CheckGroupV2.fromId(...ids)', 'Other.fromId(1)', '[...list]', '{ ...defaults }', 'cond ? constant : null',
+    ]) {
+      expect(replaceable(expression), expression).toBe(false)
+    }
+    // A const declared inside a function is not a top-level binding.
+    expect(replaceable('inner', 'function f () { const inner = 1 }')).toBe(false)
+    expect(REFERENCE_RECEIVERS).toEqual(expect.arrayContaining([
+      'AlertChannel', 'EmailAlertChannel', 'WebhookAlertChannel', 'CheckGroupV1', 'CheckGroupV2', 'PrivateLocation',
+      'StatusPage', 'StatusPageService', 'StatusPageV3', 'StatusPageV3Component',
+    ]))
+    expect(REFERENCE_RECEIVERS).not.toContain('Frequency')
+
+    const result = applyTo(SOURCE.replace('group: null', 'group: groups.backend'), [group(42)])
+    expect(result.skipped.map(edit => edit.reason)).toEqual(['group is spelled with an expression this tool cannot replace'])
+    const choice = applyTo(SOURCE
+      .replace('\nnew ApiCheck', '\nconst selectedGroup = process.env.PROD ? CheckGroupV2.fromId(1) : CheckGroupV2.fromId(2)\nnew ApiCheck')
+      .replace('group: null', 'group: selectedGroup'), [group(42)])
+    expect(choice.applied).toEqual([])
+    expect(choice.skipped.map(edit => edit.reason)).toEqual(['group is spelled with an expression this tool cannot replace'])
   })
 })

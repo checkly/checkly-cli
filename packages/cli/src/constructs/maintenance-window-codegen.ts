@@ -103,17 +103,57 @@ function valueForLinkedStatusPage (file: GeneratedFile, statusPageId: string, co
 }
 
 /**
- * Refuses a window linked to status pages without affecting anything on
+ * Whether every setting of a visibility is at its default and it links
+ * nothing: the construct without `statusPageVisibility` means the same.
+ */
+export function isDefaultVisibility (visibility: MaintenanceWindowStatusPageVisibilityResource): boolean {
+  const normalized = normalizedVisibility(visibility)
+  return VISIBILITY_FLAGS.every(([key, fallback]) => (visibility[key] ?? fallback) === fallback)
+    && normalized.severity === null && normalized.reminderMinutesBefore.length === 0
+    && normalized.statusPageIds.length === 0 && normalized.serviceIds.length === 0
+    && normalized.componentConfigs.length === 0
+}
+
+/**
+ * What a window links and affects, in a form two visibilities that mean the
+ * same compare equal in: omitted values at their defaults, the service list
+ * cleared when every service is affected, and every list sorted.
+ */
+export function linkMeaning (visibility: MaintenanceWindowStatusPageVisibilityResource) {
+  const normalized = normalizedVisibility(visibility)
+  return {
+    affectAllServices: visibility.affectAllServices ?? false,
+    statusPages: normalized.statusPageIds.map(String).sort(),
+    services: normalized.serviceIds.map(String).sort(),
+    componentConfigs: normalized.componentConfigs.map(config => JSON.stringify([
+      String(config.statusPageId),
+      config.affectAllComponents ?? false,
+      (config.components ?? [])
+        .map(component => `${String(component.componentId)} ${component.status ?? DEFAULT_COMPONENT_STATUS}`).sort(),
+    ])).sort(),
+  }
+}
+
+/**
+ * Whether a window is linked to status pages without affecting anything on
  * them: no services, no component configs and not every service. The
- * construct rejects such a link, so generating it would give code that
- * cannot be deployed.
+ * construct rejects such a link, so code holding it cannot be deployed.
+ */
+export function affectsNothing (visibility: MaintenanceWindowStatusPageVisibilityResource): boolean {
+  const normalized = normalizedVisibility(visibility)
+  return normalized.statusPageIds.length > 0 && normalized.serviceIds.length === 0
+    && visibility.affectAllServices !== true && normalized.componentConfigs.length === 0
+}
+
+/**
+ * Refuses a window whose links affect nothing on their pages
+ * (`affectsNothing`).
  *
  * @throws Error saying what is missing.
  */
 function refuseUnaffectedStatusPages (visibility: MaintenanceWindowStatusPageVisibilityResource): void {
-  const normalized = normalizedVisibility(visibility)
-  if (normalized.statusPageIds.length > 0 && normalized.serviceIds.length === 0
-    && visibility.affectAllServices !== true && normalized.componentConfigs.length === 0) {
+  if (affectsNothing(visibility)) {
+    const normalized = normalizedVisibility(visibility)
     throw new Error(
       `The maintenance window is linked to the status pages ${normalized.statusPageIds.join(', ')} without `
       + `affecting any of their services or components. Select the affected services or components, or unlink the `
@@ -127,7 +167,7 @@ function refuseUnaffectedStatusPages (visibility: MaintenanceWindowStatusPageVis
  * and the whole object when nothing differs from the defaults (unless the
  * code being rendered spells it out).
  */
-function buildStatusPageVisibility (
+export function buildStatusPageVisibility (
   builder: ObjectValueBuilder,
   visibility: MaintenanceWindowStatusPageVisibilityResource,
   file: GeneratedFile,
@@ -199,6 +239,14 @@ function buildStatusPageVisibility (
     if (configs) {
       builder.array('componentConfigs', builder => {
         for (const config of normalized.componentConfigs) {
+          // A v2 page shows services, not components, and the construct
+          // rejects one in a component config.
+          if (context.statusPageVersion(config.statusPageId) === 2) {
+            throw new Error(
+              `The maintenance window has a component config for the v2 status page ${config.statusPageId}, `
+              + 'which shows services, not components.',
+            )
+          }
           builder.object(builder => {
             builder.value('statusPage', valueForStatusPageV3Ref(file, config.statusPageId, context))
             if (config.affectAllComponents) {

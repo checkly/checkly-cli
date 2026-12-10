@@ -1,5 +1,5 @@
 import { Codegen, Context } from './internal/codegen/index.js'
-import { expr, ident } from '../sourcegen/index.js'
+import { array, expr, GeneratedFile, ident, Value } from '../sourcegen/index.js'
 import { StatusPageV3TargetImpact } from './status-page-v3-automation-rule.js'
 import { valueForStatusPageV3Ref } from './status-page-v3-codegen.js'
 import { valueForStatusPageV3ComponentRef } from './status-page-v3-component-codegen.js'
@@ -23,6 +23,25 @@ export interface StatusPageV3AutomationRuleResource {
 }
 
 const construct = 'StatusPageV3AutomationRule'
+
+/**
+ * A rule's components as the generated code lists them: each component
+ * resolved like any component reference, with the impact it gets.
+ */
+export function valueForAutomationRuleComponents (
+  genfile: GeneratedFile,
+  components: readonly StatusPageV3AutomationRuleComponentResource[],
+  context: Context,
+): Value {
+  return array(builder => {
+    for (const { componentId, targetImpact } of components) {
+      builder.object(builder => {
+        builder.value('component', valueForStatusPageV3ComponentRef(genfile, componentId, context))
+        builder.string('targetImpact', targetImpact)
+      })
+    }
+  })
+}
 
 export class StatusPageV3AutomationRuleCodegen extends Codegen<StatusPageV3AutomationRuleResource> {
   describe (resource: StatusPageV3AutomationRuleResource): string {
@@ -67,14 +86,7 @@ export class StatusPageV3AutomationRuleCodegen extends Codegen<StatusPageV3Autom
             builder.number('coolDownMinutes', resource.coolDownWindowMinutes)
           }
 
-          builder.array('components', builder => {
-            for (const { componentId, targetImpact } of resource.components) {
-              builder.object(builder => {
-                builder.value('component', valueForStatusPageV3ComponentRef(file, componentId, context))
-                builder.string('targetImpact', targetImpact)
-              })
-            }
-          })
+          builder.value('components', valueForAutomationRuleComponents(file, resource.components, context))
         })
       })
     }))

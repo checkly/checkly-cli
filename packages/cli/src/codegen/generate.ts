@@ -216,9 +216,9 @@ export function registerValidAuxiliaryStatusPages (
   }
 }
 
-type FriendType = FriendResourceSync['type']
+export type FriendType = FriendResourceSync['type']
 
-type FriendRegistration<T extends FriendType> = (
+export type FriendRegistration<T extends FriendType> = (
   context: Context,
   friend: Extract<FriendResourceSync, { type: T }>,
   constructExport: ConstructExport,
@@ -226,7 +226,7 @@ type FriendRegistration<T extends FriendType> = (
 
 // How each type of friend resource is made known to the codegens; a type
 // missing here is not supported.
-const registerFriend: { [T in FriendType]: FriendRegistration<T> } = {
+export const registerFriend: { [T in FriendType]: FriendRegistration<T> } = {
   'alert-channel': (context, friend, constructExport) =>
     context.registerFriendAlertChannel(friend.physicalId, constructExport),
   'check-group': (context, friend, constructExport) =>

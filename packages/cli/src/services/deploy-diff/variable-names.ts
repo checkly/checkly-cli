@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import type { Project } from '../../constructs/project.js'
 import { type ConstructExport, Session } from '../../constructs/session.js'
 import { exportedNamesOf, findConstructVariable, IDENTIFIER } from '../write-back/source-file.js'
@@ -44,27 +46,49 @@ export function constructVariableNames (
         continue
       }
       const declaredIn = construct.checkFileAbsolutePath
-      const exported = exports
-        .filter(candidate => candidate.type === type && candidate.logicalId === logicalId
-          && candidate.exportName !== 'default' && IDENTIFIER.test(candidate.exportName))
-      const own = exported.filter(candidate => candidate.filePath === declaredIn).map(({ exportName }) => exportName)
       const declared = () => {
         const source = declaredIn !== undefined ? sources.source(declaredIn) : undefined
         return source && findConstructVariable(source, logicalId, exportedNamesOf(construct))
       }
-      let name: string | undefined
-      if (own.length === 1) {
-        name = own[0]
-      } else if (own.length > 1) {
-        const variable = declared()
-        name = variable !== undefined && own.includes(variable) ? variable : own[0]
-      } else {
-        name = declared() ?? exported[0]?.exportName
-      }
+      const name = ownExportName(exports, type, logicalId, declaredIn, declared)
+        ?? declared()
+        ?? exportsOf(exports, type, logicalId)[0]?.exportName
       if (name !== undefined) {
         names.set(idKey(type, logicalId), name)
       }
     }
   }
   return names
+}
+
+/** The exports `exports` lists for a construct under a name another file can import it by. */
+function exportsOf (exports: readonly ConstructExport[], type: string, logicalId: string): ConstructExport[] {
+  return exports.filter(candidate => candidate.type === type && candidate.logicalId === logicalId
+    && candidate.exportName !== 'default' && IDENTIFIER.test(candidate.exportName))
+}
+
+/**
+ * The name the file that declares a construct (`declaredIn`) exports it by,
+ * among the exports loading the check files saw: the only one, or of
+ * several the one its declaration (`variable`) uses, else the first.
+ * Undefined when that file exports it by none, or is not known.
+ */
+export function ownExportName (
+  exports: readonly ConstructExport[],
+  type: string,
+  logicalId: string,
+  declaredIn: string | undefined,
+  variable: () => string | undefined,
+): string | undefined {
+  if (declaredIn === undefined) {
+    return undefined
+  }
+  const own = exportsOf(exports, type, logicalId)
+    .filter(candidate => path.resolve(candidate.filePath) === path.resolve(declaredIn))
+    .map(({ exportName }) => exportName)
+  if (own.length <= 1) {
+    return own[0]
+  }
+  const declared = variable()
+  return declared !== undefined && own.includes(declared) ? declared : own[0]
 }

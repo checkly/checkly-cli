@@ -18,6 +18,7 @@ import {
 } from '../services/deploy-diff/preview-output.js'
 import {
   DEPLOY_PLAN_DISABLED,
+  AuxiliaryResourceSync,
   DiffEntry,
   ProjectDeployResponse,
   ProjectDeployCancelledError,
@@ -91,10 +92,16 @@ class DriftDetectedError extends Error {
  * current values into the code and deploy nothing, so the user reviews the
  * diff and deploys again rather than overwriting the edit. Only the
  * properties the write-back knows the construct's spelling of (a literal,
- * or a helper such as `Frequency.EVERY_5M`) can be written; everything
- * else is listed with its reason.
+ * a helper such as `Frequency.EVERY_5M`, or a reference to another
+ * resource, written as its exported variable or with `fromId`) can be
+ * written; everything else is listed with its reason.
  */
-function writeBackAlternatives (diff: DiffEntry[], project: Project, command: Deploy): CommandAlternative[] {
+function writeBackAlternatives (
+  diff: DiffEntry[],
+  project: Project,
+  command: Deploy,
+  auxiliary: AuxiliaryResourceSync[] | undefined,
+): CommandAlternative[] {
   if (!hasWritableChanges(diff, project)) {
     return []
   }
@@ -102,7 +109,7 @@ function writeBackAlternatives (diff: DiffEntry[], project: Project, command: De
     title: 'Update my code with the changes made in Checkly (deploys nothing)',
     run: async () => {
       const cwd = process.cwd()
-      const writeBack = await planWriteBack({ diff, project, cwd })
+      const writeBack = await planWriteBack({ diff, project, cwd, auxiliary })
       const skipped = writeBack.skipped.length > 0 ? formatWriteBackSkipped({ writeBack, project, cwd }) : undefined
       // Sets the outcome apart from the question above it, on stderr.
       command.logToStderr()
@@ -790,7 +797,7 @@ export default class Deploy extends AuthCommand {
               terminal: {
                 plan: renderPlan,
                 changes: optionLines,
-                alternatives: writeBackAlternatives(plan.diff, project, this),
+                alternatives: writeBackAlternatives(plan.diff, project, this, plan.auxiliary),
               },
               question: 'Apply these changes?',
             }

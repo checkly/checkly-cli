@@ -98,7 +98,7 @@ export class FilePath {
  * @param name Variable component
  * @returns Formatted variable name
  */
-function formatVariable (base: string, name: string): string {
+export function formatVariable (base: string, name: string): string {
   let prefix = cased(name, 'camelCase')
 
   // Even camelcased, the prefix may start with a number. Get rid of it.
@@ -138,6 +138,20 @@ function formatVariable (base: string, name: string): string {
 
   return prefix + suffix
 }
+
+/**
+ * The base each referenceable resource type's variable is named after
+ * (`formatVariable(base, name)`): a group named "Production" becomes
+ * `productionGroup`.
+ */
+export const VARIABLE_BASES = {
+  'check-group': 'group',
+  'alert-channel': 'alert',
+  'private-location': 'location',
+  'status-page': 'page',
+  'status-page-service': 'service',
+  'status-page-component': 'component',
+} as const satisfies Readonly<Record<string, string>>
 
 /**
  * The name a registered construct's variable gets: a resource name to derive
@@ -565,7 +579,7 @@ export class Context {
   }
 
   registerCheckGroup (physicalId: number, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {
-    const preferredId = new IdentifierValue(variableFor('group', name))
+    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['check-group'], name))
     const locator = new GeneratedVariableLocator(preferredId, file)
     locator.id = this.#reserveIdentifierForLocator(file.path, locator)
     this.#checkGroupVariablesByPhysicalId.set(physicalId, locator)
@@ -596,7 +610,7 @@ export class Context {
   }
 
   registerAlertChannel (physicalId: number, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {
-    const preferredId = new IdentifierValue(variableFor('alert', name))
+    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['alert-channel'], name))
     const locator = new GeneratedVariableLocator(preferredId, file)
     locator.id = this.#reserveIdentifierForLocator(file.path, locator)
     this.#alertChannelVariablesByPhysicalId.set(physicalId, locator)
@@ -627,7 +641,7 @@ export class Context {
   }
 
   registerPrivateLocation (physicalId: string, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {
-    const preferredId = new IdentifierValue(variableFor('location', name))
+    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['private-location'], name))
     const locator = new GeneratedVariableLocator(preferredId, file)
     locator.id = this.#reserveIdentifierForLocator(file.path, locator)
     this.#privateLocationVariablesByPhysicalId.set(physicalId, locator)
@@ -739,7 +753,7 @@ export class Context {
   }
 
   registerStatusPageService (physicalId: string, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {
-    const preferredId = new IdentifierValue(variableFor('service', name))
+    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['status-page-service'], name))
     const locator = new GeneratedVariableLocator(preferredId, file)
     locator.id = this.#reserveIdentifierForLocator(file.path, locator)
     this.#statusPageServiceVariablesByPhysicalId.set(physicalId, locator)
@@ -770,7 +784,7 @@ export class Context {
   }
 
   registerStatusPage (physicalId: string, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {
-    const preferredId = new IdentifierValue(variableFor('page', name))
+    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['status-page'], name))
     const locator = new GeneratedVariableLocator(preferredId, file)
     locator.id = this.#reserveIdentifierForLocator(file.path, locator)
     this.#statusPageVariablesByPhysicalId.set(physicalId, locator)
@@ -819,7 +833,7 @@ export class Context {
   }
 
   registerStatusPageComponent (physicalId: string, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {
-    const preferredId = new IdentifierValue(variableFor('component', name))
+    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['status-page-component'], name))
     const locator = new GeneratedVariableLocator(preferredId, file)
     locator.id = this.#reserveIdentifierForLocator(file.path, locator)
     this.#statusPageComponentVariablesByPhysicalId.set(physicalId, locator)

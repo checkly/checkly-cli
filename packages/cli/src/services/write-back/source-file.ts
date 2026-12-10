@@ -21,7 +21,12 @@ import { loadOxcParser, parseWithOxc, type ParseSync } from '../oxc-parser.js'
  * file exactly as the user wrote it.
  */
 
-const SOURCE_EXTENSIONS: ReadonlySet<string> = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx'])
+/** The extensions of the JavaScript files a construct may be declared in. */
+export const JAVASCRIPT_EXTENSIONS: readonly string[] = ['.js', '.mjs', '.cjs', '.jsx']
+/** The extensions of the TypeScript files a construct may be declared in. */
+export const TYPESCRIPT_EXTENSIONS: readonly string[] = ['.ts', '.mts', '.cts', '.tsx']
+/** Every extension of a file `parseSource` reads. */
+export const SOURCE_EXTENSIONS: readonly string[] = [...JAVASCRIPT_EXTENSIONS, ...TYPESCRIPT_EXTENSIONS]
 
 /** Why a file, a construct or a value cannot be edited; the message is shown to the user as the reason it was skipped. */
 export class WriteBackSkipped extends Error {}
@@ -41,6 +46,8 @@ export interface SourceToken {
  * of the source from one inside a comment.
  */
 export interface ParsedSource {
+  /** The file the text was read from, as `parseSource` was given it. */
+  path: string
   /** The text the program was parsed from; every range below indexes it. */
   text: string
   program: TSESTree.Program
@@ -103,7 +110,7 @@ export const CONSTRUCTS_MODULE = 'checkly/constructs'
 
 export function parseSource (filePath: string, text: string, loadParser = loadOxcParser): ParsedSource {
   const extension = path.extname(filePath)
-  if (!SOURCE_EXTENSIONS.has(extension)) {
+  if (!SOURCE_EXTENSIONS.includes(extension)) {
     throw new WriteBackSkipped(`${extension === '' ? 'the file' : `"${extension}"`} is not a JavaScript or TypeScript file`)
   }
   try {
@@ -120,7 +127,7 @@ export function parseSource (filePath: string, text: string, loadParser = loadOx
         allowAwaitOutsideFunction: true,
         onComment: (_block, _text, start, end) => comments.push([start, end]),
       }) as unknown as TSESTree.Program
-      return { text, program, comments }
+      return { path: filePath, text, program, comments }
     }
     let parseSync: ParseSync
     try {
@@ -137,6 +144,7 @@ export function parseSource (filePath: string, text: string, loadParser = loadOx
     // its parentheses, as typescript-estree's and acorn's do.
     const result = parseWithOxc(parseSync, filePath, text, { range: true, preserveParens: false })
     return {
+      path: filePath,
       text,
       program: result.program as unknown as TSESTree.Program,
       comments: result.comments.map(({ start, end }): [number, number] => [start, end]),
@@ -368,31 +376,43 @@ export function findConstructOptions (
 }
 
 /**
- * The name of the top-level variable the file initialises with its one
+ * The top-level variable the file initialises with its one
  * `new <Class>('<logicalId>', …)`, exported or not, where `<Class>` is bound
- * to one of `exportedNames` from a checkly package. None when the construct
- * is not declared that way (made inside a function or a loop, passed straight
- * to another call, destructured), or when several declarations match.
+ * to one of `exportedNames` from a checkly package: its name, whether an
+ * `export const` declares it, and where its declarator ends (code after that
+ * offset can read it). None when the construct is not declared that way (made
+ * inside a function or a loop, passed straight to another call,
+ * destructured), or when several declarations match.
  */
-export function findConstructVariable (
+export function findConstructDeclaration (
   { program }: ParsedSource,
   logicalId: string,
   exportedNames: ReadonlySet<string>,
-): string | undefined {
+): { variable: string, exported: boolean, end: number } | undefined {
   const locals = checklyBindings(program, exportedNames)
-  const names: string[] = []
+  const found: { variable: string, exported: boolean, end: number }[] = []
   for (const statement of program.body) {
-    const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
+    const exported = statement.type === 'ExportNamedDeclaration'
+    const declaration = exported ? statement.declaration : statement
     if (declaration?.type !== 'VariableDeclaration') {
       continue
     }
-    for (const { id, init } of declaration.declarations) {
+    for (const { id, init, range } of declaration.declarations) {
       if (id.type === 'Identifier' && isConstructCall(init, locals, logicalId)) {
-        names.push(id.name)
+        found.push({ variable: id.name, exported, end: range[1] })
       }
     }
   }
-  return names.length === 1 ? names[0] : undefined
+  return found.length === 1 ? found[0] : undefined
+}
+
+/** The name of the variable `findConstructDeclaration` finds. */
+export function findConstructVariable (
+  source: ParsedSource,
+  logicalId: string,
+  exportedNames: ReadonlySet<string>,
+): string | undefined {
+  return findConstructDeclaration(source, logicalId, exportedNames)?.variable
 }
 
 /** The name of a plain `key: value` member, or undefined for a spread, method, accessor or computed key. */

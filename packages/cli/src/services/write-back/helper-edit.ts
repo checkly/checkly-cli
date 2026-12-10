@@ -1,5 +1,17 @@
+import path from 'node:path'
+
 import type { TSESTree } from '@typescript-eslint/types'
 
+import * as constructs from '../../constructs/index.js'
+import { AlertChannel } from '../../constructs/alert-channel.js'
+import { CheckGroupV1 } from '../../constructs/check-group-v1.js'
+import { Construct } from '../../constructs/construct.js'
+import type { Context } from '../../constructs/internal/codegen/index.js'
+import { PrivateLocation } from '../../constructs/private-location.js'
+import { StatusPage } from '../../constructs/status-page.js'
+import { StatusPageService } from '../../constructs/status-page-service.js'
+import { StatusPageV3 } from '../../constructs/status-page-v3.js'
+import { StatusPageV3Component } from '../../constructs/status-page-v3-component.js'
 import { hasEscalationPolicy, valueForAlertEscalation } from '../../constructs/alert-escalation-policy-codegen.js'
 import { valueForAssertion } from '../../constructs/api-assertion-codegen.js'
 import { valueForDnsAssertion } from '../../constructs/dns-assertion-codegen.js'
@@ -26,19 +38,28 @@ import {
   ObjectValue,
   sortObjectPropertiesByOrderAndName,
   StringValue,
+  TrailingCommentValue,
   UndefinedValue,
   Value,
 } from '../../sourcegen/index.js'
-import { isPlainLiteral, layoutList, type LiteralEdit, quoteString, renderKey, type SourceStyle } from './literal-edit.js'
-import { memberName, type Node, WriteBackSkipped } from './source-file.js'
+import { type ModuleImport, moduleDeclarations, resolvesTo } from './imports.js'
+import {
+  fitsLine, isPlainLiteral, layoutList, type LiteralEdit, objectInline, quoteString, renderKey, type SourceStyle,
+  type ValueLayout,
+} from './literal-edit.js'
+import { type ReferenceFriend, WriteBackContext } from './references.js'
+import { checklyBindings, memberName, type Node, type ParsedSource, WriteBackSkipped } from './source-file.js'
 
 /**
  * Edits of the properties a construct spells with a helper expression rather
  * than a literal: `frequency: Frequency.EVERY_5M`,
  * `retryStrategy: RetryStrategyBuilder.fixedStrategy({ … })`,
  * `alertEscalationPolicy: AlertEscalationBuilder.runBasedEscalation(…)`,
- * `assertions: [AssertionBuilder.statusCode().equals(200)]`, and a date
- * the account reports as an ISO string: `startsAt: new Date('…')`.
+ * `assertions: [AssertionBuilder.statusCode().equals(200)]`, a date
+ * the account reports as an ISO string: `startsAt: new Date('…')`, and a
+ * reference to another resource: `group: backendGroup` (a construct of the
+ * project, imported from the file that exports it) or
+ * `group: CheckGroupV2.fromId(42)`.
  *
  * The expression is built by the same codegen `checkly import` uses for the
  * property, so the text written is the one an import would have generated;
@@ -46,15 +67,22 @@ import { memberName, type Node, WriteBackSkipped } from './source-file.js'
  * line ending the way `renderValue` does for literals (`sourcegen`'s own
  * printer fixes all three). The classes the expression references are
  * looked up under the names the file binds them to, and added to its
- * `checkly/constructs` import when it lacks them (`imports.ts`).
+ * `checkly/constructs` import when it lacks them; a construct of another
+ * file is imported from it (`imports.ts`).
  *
  * An existing value is replaced only when it is a plain literal or an
  * expression on the same helper whose arguments are literals: a variable
  * inside `fixedStrategy({ maxRetries: retries })` is something the user
- * meant, and a rewrite must not throw it away.
+ * meant, and a rewrite must not throw it away. A reference likewise replaces
+ * only `null`, a literal, `<Class>.fromId(<literal>)`, a variable that
+ * provably holds a construct (a `const` initialised with `new <Class>(…)` or
+ * `fromId`, or an import of a construct another file exports), and lists
+ * and objects of those (`isReplaceableReference`); a variable holding a
+ * choice the code makes (`env === 'prod' ? prodGroup : stagingGroup`) is
+ * kept.
  */
 
-export type HelperKind = 'frequency' | 'retryStrategy' | 'alertEscalation' | 'assertions' | 'date'
+export type HelperKind = 'frequency' | 'retryStrategy' | 'alertEscalation' | 'assertions' | 'date' | 'reference'
 
 type AssertionCodegen = (genfile: GeneratedFile, assertion: any) => Value
 
@@ -88,14 +116,40 @@ interface HelperEditBase extends Omit<LiteralEdit, 'helper'> {
 }
 
 /**
+ * Thrown by a reference edit's builder for a property `checkly import` would
+ * leave out because it holds its default, where the code does not hold it
+ * either: the code already says what Checkly holds, and there is nothing to
+ * write. The edit is dropped without a reason.
+ */
+export class LeftAtDefault extends WriteBackSkipped {}
+
+/**
+ * How a reference edit builds its value: the codegen the import uses for
+ * the property, run on the construct's own write-back context
+ * (`references.ts`), which knows the project's constructs other code can
+ * refer to by variable. `friends` are the constructs registered on it.
+ */
+export interface ReferenceBuilder {
+  context: Context
+  friends: readonly ReferenceFriend[]
+  /** The expression for `value`, the property's value as `entry.before` holds it. */
+  build: (genfile: GeneratedFile, context: Context, value: unknown) => Value
+}
+
+/**
  * An edit of a helper-spelled property. The class the expression is built
  * on follows from the kind, except for assertions, where each monitor class
- * has its own builder.
+ * has its own builder, and references, which the codegen spells with a
+ * variable or the `fromId` of the referenced class.
  */
 export type HelperEdit = HelperEditBase & (
-  | { helper: 'frequency' | 'retryStrategy' | 'alertEscalation' | 'date', builder?: undefined }
-  | { helper: 'assertions', builder: AssertionBuilderName }
+  | { helper: 'frequency' | 'retryStrategy' | 'alertEscalation' | 'date', builder?: undefined, reference?: undefined }
+  | { helper: 'assertions', builder: AssertionBuilderName, reference?: undefined }
+  | { helper: 'reference', builder?: undefined, reference: ReferenceBuilder }
 )
+
+/** A helper edit whose expression is built on one class (or one of the assertion builders). */
+export type ClassHelperEdit = Exclude<HelperEdit, { helper: 'reference' }>
 
 export type SourceEdit = LiteralEdit | HelperEdit
 
@@ -103,7 +157,7 @@ export function isHelperEdit (edit: SourceEdit): edit is HelperEdit {
   return edit.helper !== undefined
 }
 
-const HELPER_CLASSES: Readonly<Record<Exclude<HelperKind, 'assertions'>, string>> = {
+const HELPER_CLASSES: Readonly<Record<Exclude<HelperKind, 'assertions' | 'reference'>, string>> = {
   frequency: 'Frequency',
   retryStrategy: 'RetryStrategyBuilder',
   alertEscalation: 'AlertEscalationBuilder',
@@ -111,7 +165,7 @@ const HELPER_CLASSES: Readonly<Record<Exclude<HelperKind, 'assertions'>, string>
 }
 
 /** The class the edit's expression is built on, as `checkly/constructs` exports it, or the global `Date`. */
-export function helperClass (edit: HelperEdit): string {
+export function helperClass (edit: ClassHelperEdit): string {
   return edit.helper === 'assertions' ? edit.builder : HELPER_CLASSES[edit.helper]
 }
 
@@ -120,19 +174,34 @@ export function isGlobalHelper (edit: HelperEdit): boolean {
   return edit.helper === 'date'
 }
 
+/** A construct of the user's files the codegen asked to import, as it asked. */
+export type ModuleRequest = Omit<ModuleImport, 'label'>
+
 /**
  * A `GeneratedFile` that only remembers which names the codegen asked to
- * import. The names are added to the file's `checkly/constructs` import, so
- * a codegen asking for anything else cannot be written.
+ * import. A class of `checkly/constructs` is added to the file's import of
+ * it. A construct of the user's files is recorded with the absolute path
+ * the codegen gave (the declaring file of a friend construct): the
+ * generated file's own import handling would make the path relative to
+ * the working directory and drop its extension, and `imports.ts` decides
+ * the specifier from the edited file instead.
  */
 class ImportSink extends GeneratedFile {
   readonly names: string[] = []
+  readonly modules: ModuleRequest[] = []
 
   constructor () {
     super('write-back.ts')
   }
 
   namedImport (identifier: string, from: string, options?: Parameters<GeneratedFile['namedImport']>[2]): void {
+    if (from !== 'checkly/constructs' && path.isAbsolute(from)) {
+      const alias = options?.alias
+      if (!this.modules.some(other => other.name === identifier && other.alias === alias && other.from === from)) {
+        this.modules.push({ name: identifier, from, ...(alias === undefined ? {} : { alias }) })
+      }
+      return
+    }
     if (from !== 'checkly/constructs' || options?.alias !== undefined) {
       throw new WriteBackSkipped(`${identifier} is not a class checkly/constructs exports`)
     }
@@ -156,6 +225,8 @@ function causes (err: unknown): unknown[] {
 function referencedClasses (value: Value, names: Set<string> = new Set()): Set<string> {
   if (value instanceof IdentifierValue) {
     names.add(value.value)
+  } else if (value instanceof TrailingCommentValue) {
+    referencedClasses(value.value, names)
   } else if (value instanceof MemberExpressionValue) {
     referencedClasses(value.object, names)
   } else if (value instanceof CallExpressionValue || value instanceof NewExpressionValue) {
@@ -173,8 +244,9 @@ function referencedClasses (value: Value, names: Set<string> = new Set()): Set<s
  * The expression the codegen builds for the edit's value, and the classes
  * it references (those the codegen asked to import and the expression
  * names: a gRPC assertion the builder cannot spell comes back as a plain
- * object, which needs no import). The value is what the account holds, in
- * the import format `entry.before` carries.
+ * object, which needs no import), and for a reference, the constructs of
+ * the user's files it names. The value is what the account holds, in the
+ * import format `entry.before` carries.
  *
  * @throws WriteBackSkipped for a value the codegen cannot spell (an
  * assertion source or retry type this CLI does not know, a malformed row)
@@ -184,7 +256,7 @@ function referencedClasses (value: Value, names: Set<string> = new Set()): Set<s
 export function buildHelperValue (
   edit: HelperEdit,
   spelledOut: readonly string[] = [],
-): { value: Value, imports: string[] } {
+): { value: Value, imports: string[], modules: ModuleRequest[] } {
   const at = edit.path.join('.')
   const missing = () => new WriteBackSkipped(`Checkly has no value for ${at}; edit the property by hand`)
   const sink = new ImportSink()
@@ -245,6 +317,19 @@ export function buildHelperValue (
         value = new ArrayValue(edit.value.map(assertion => codegen(sink, assertion)))
         break
       }
+      case 'reference': {
+        // A codegen that catches a refused lookup and writes `fromId` instead
+        // has still been refused (`WriteBackContext`).
+        const { context } = edit.reference
+        const refusals = () => context instanceof WriteBackContext ? context.takeRefusals() : []
+        refusals()
+        value = edit.reference.build(sink, context, edit.value)
+        const [refused] = refusals()
+        if (refused !== undefined) {
+          throw new WriteBackSkipped(refused)
+        }
+        break
+      }
     }
   } catch (err) {
     const chain = causes(err)
@@ -262,7 +347,11 @@ export function buildHelperValue (
     throw err
   }
   const referenced = referencedClasses(value)
-  return { value, imports: sink.names.filter(name => referenced.has(name)) }
+  return {
+    value,
+    imports: sink.names.filter(name => referenced.has(name)),
+    modules: sink.modules.filter(request => referenced.has(request.alias ?? request.name)),
+  }
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -316,21 +405,143 @@ export function isReplaceableByHelper (node: Node, locals: ReadonlySet<string>):
   return false
 }
 
-export interface ExpressionLayout {
-  /** The indentation of the line the expression starts on. */
-  column: string
-  /** Whether objects and lists inside stay on one line, as the replaced node did. */
-  inline: boolean
-  /** Whether a multi-line object or list ends its last member with a comma. */
-  trailingComma: boolean
+/** The classes of `checkly/constructs` whose `fromId` a reference may be spelled with. */
+const REFERENCE_BASES: readonly (abstract new (...args: any[]) => unknown)[] = [
+  AlertChannel, CheckGroupV1, PrivateLocation, StatusPage, StatusPageService, StatusPageV3, StatusPageV3Component,
+]
+
+/**
+ * The names `checkly/constructs` exports a referenceable class by: every
+ * alert channel class and `AlertChannel` itself, both check group versions,
+ * `PrivateLocation`, `StatusPage` (a v2 page), `StatusPageService`,
+ * `StatusPageV3` and `StatusPageV3Component`.
+ */
+export const REFERENCE_RECEIVERS: readonly string[] = Object.entries(constructs)
+  .filter(([, value]) => typeof value === 'function'
+    && REFERENCE_BASES.some(base => value === base || value.prototype instanceof base))
+  .map(([name]) => name)
+
+/** The names `checkly/constructs` exports a construct class by. */
+const CONSTRUCT_CLASSES: ReadonlySet<string> = new Set(Object.entries(constructs)
+  .filter(([, value]) => typeof value === 'function' && value.prototype instanceof Construct)
+  .map(([name]) => name))
+
+/**
+ * The names the file binds, before the offset `before`, to something that
+ * is provably a construct: a top-level `const` initialised with
+ * `new <Class>(…)` of a construct class of a checkly package, or with
+ * `<Receiver>.fromId(<literal>)`, and a name an import or `require` binds
+ * to a construct of `friends` (the module resolves to the friend's file,
+ * and the imported name is its export name). A `require` binds its name
+ * only once it has run, so it too must come before `before`; an import is
+ * hoisted. Anything else (a `let`, a `const` holding a computed choice, an
+ * import of something that is not a known construct) may stand for a value
+ * the code works out, which a rewrite must not throw away.
+ */
+function constructBindings (
+  source: ParsedSource,
+  before: number,
+  friends: readonly { filePath: string, exportName: string }[],
+): Set<string> {
+  const { program } = source
+  const classes = checklyBindings(program, CONSTRUCT_CLASSES)
+  const receivers = checklyBindings(program, new Set(REFERENCE_RECEIVERS))
+  const names = new Set<string>()
+  for (const statement of program.body) {
+    const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
+    if (declaration?.type !== 'VariableDeclaration' || declaration.kind !== 'const') {
+      continue
+    }
+    for (const { id, init, range } of declaration.declarations) {
+      if (id.type !== 'Identifier' || init === null || range[1] > before) {
+        continue
+      }
+      if ((init.type === 'NewExpression' && init.callee.type === 'Identifier' && classes.has(init.callee.name))
+        || isFromIdCall(init, receivers)) {
+        names.add(id.name)
+      }
+    }
+  }
+  for (const declaration of moduleDeclarations(program)) {
+    if (declaration.required && declaration.end > before) {
+      continue
+    }
+    for (const { imported, local, typeOnly } of declaration.bindings) {
+      if (!typeOnly && imported !== undefined && friends.some(friend =>
+        friend.exportName === imported && resolvesTo(source.path, declaration.specifier, friend.filePath))) {
+        names.add(local)
+      }
+    }
+  }
+  return names
+}
+
+/** Whether `node` is `<Receiver>.fromId(<literal>)`, with the receiver one of `receivers`. */
+function isFromIdCall (node: Node, receivers: ReadonlySet<string>): boolean {
+  if (node.type !== 'CallExpression' || node.arguments.length !== 1) {
+    return false
+  }
+  const { callee } = node
+  const argument = node.arguments[0]
+  return callee.type === 'MemberExpression' && !callee.computed
+    && callee.object.type === 'Identifier' && receivers.has(callee.object.name)
+    && callee.property.type === 'Identifier' && callee.property.name === 'fromId'
+    && argument.type !== 'SpreadElement' && argument.type !== 'ArrayExpression' && argument.type !== 'ObjectExpression'
+    && isPlainLiteral(argument)
+}
+
+/**
+ * Whether `node` can be replaced by a reference edit without losing anything
+ * written by hand: `null`, a plain literal, an identifier that provably
+ * names a construct (`constructBindings`), `<Receiver>.fromId(<literal>)` on
+ * a referenceable class of `checkly/constructs`, or an array or object
+ * built only of those (a list of references, or of `{ component, … }`
+ * entries). An identifier bound any other way, a member of a namespace, or
+ * a call of the user's own may stand for something the code computes.
+ * `before` is the offset of the construct's options, and `friends` the
+ * constructs of other files the edit's codegen knows.
+ */
+export function isReplaceableReference (
+  node: Node,
+  source: ParsedSource,
+  before: number,
+  friends: readonly { filePath: string, exportName: string }[],
+): boolean {
+  const receivers = checklyBindings(source.program, new Set(REFERENCE_RECEIVERS))
+  const constants = constructBindings(source, before, friends)
+  const replaceable = (current: Node): boolean => {
+    if (isPlainLiteral(current) || (current.type === 'Literal' && current.value === null)) {
+      return true
+    }
+    switch (current.type) {
+      case 'Identifier':
+        return constants.has(current.name)
+      case 'CallExpression':
+        return isFromIdCall(current, receivers)
+      case 'ArrayExpression':
+        return current.elements.every(element =>
+          element !== null && element.type !== 'SpreadElement' && replaceable(element))
+      case 'ObjectExpression':
+        return current.properties.every(property =>
+          memberName(property) !== undefined
+          && replaceable((property as TSESTree.ObjectExpressionProperty).value))
+      default:
+        return false
+    }
+  }
+  return replaceable(node)
+}
+
+export interface ExpressionLayout extends ValueLayout {
   /** The local name of each class the expression references, where the file binds it under another. */
   locals: ReadonlyMap<string, string>
 }
 
 /**
- * The source text of a sourcegen expression in the file's style. Objects
- * keep the order the codegen gave them (its own sorter), so the text is
- * the one `checkly import` would print, reindented and requoted.
+ * The source text of a sourcegen expression in the file's style, laid out
+ * as `renderValue` lays out a value; a reference (a name, or a `fromId()`
+ * call) counts as a scalar there. Objects keep the member order the codegen
+ * gave them (its own sorter), which is the order `checkly import` prints.
  *
  * @throws WriteBackSkipped for a value class the codegen never produces for
  * these properties and this renderer does not spell.
@@ -338,6 +549,11 @@ export interface ExpressionLayout {
 export function renderExpression (value: Value, style: SourceStyle, layout: ExpressionLayout): string {
   const inner = layout.column + style.indentUnit
   const nested = (member: Value) => renderExpression(member, style, { ...layout, column: inner })
+  // The name a `fromId` reference carries as a comment is not written: the
+  // code names the resource by its own means.
+  if (value instanceof TrailingCommentValue) {
+    return renderExpression(withoutComments(value), style, layout)
+  }
   if (value instanceof IdentifierValue) {
     return layout.locals.get(value.value) ?? value.value
   }
@@ -372,15 +588,59 @@ export function renderExpression (value: Value, style: SourceStyle, layout: Expr
     return 'null'
   }
   if (value instanceof ArrayValue) {
-    return layoutList('[', value.value.map(nested), ']', style, layout)
+    const elements = value.value.map(element => {
+      if (layout.objects === undefined && element instanceof ObjectValue
+        && element.value.every(property => isPlainMember(property.value))) {
+        const inline = renderExpression(element, style, { ...layout, column: inner, inline: true })
+        if (fitsLine(inner, inline)) {
+          return inline
+        }
+      }
+      return nested(element)
+    })
+    return layoutList('[', elements, ']', style, layout)
   }
   if (value instanceof ObjectValue) {
     const sorter = value.options?.sort ?? sortObjectPropertiesByOrderAndName
-    const members = [...value.value].sort(sorter)
-      .map(property => `${renderKey(property.name, style.quote)}: ${nested(property.value)}`)
-    return layoutList('{', members, '}', style, layout)
+    const members = [...value.value].sort(sorter).map(property => {
+      const rendered = nested(property.value)
+      // A variable named like its key is written shorthand (`{ component }`).
+      return withoutComments(property.value) instanceof IdentifierValue && rendered === property.name
+        ? rendered
+        : `${renderKey(property.name, style.quote)}: ${rendered}`
+    })
+    const plain = value.value.every(property => isPlainMember(property.value))
+    const single = value.value.length === 1 && isScalarValue(value.value[0].value)
+    return layoutList('{', members, '}', style, { ...layout, inline: objectInline(layout, plain, single) })
   }
   throw new WriteBackSkipped(`a ${value.constructor.name} cannot be written into the code`)
+}
+
+/** `value` without the comments sourcegen wraps around it. */
+function withoutComments (value: Value): Value {
+  while (value instanceof TrailingCommentValue) {
+    value = value.value
+  }
+  return value
+}
+
+function isScalarValue (value: Value): boolean {
+  return value instanceof StringValue || value instanceof NumberValue || value instanceof BooleanValue
+    || value instanceof NullValue
+}
+
+/**
+ * Whether a member value keeps the object holding it short enough to stay
+ * on one line: a scalar, or a reference (a name, or a `fromId()` call).
+ */
+function isPlainMember (member: Value): boolean {
+  const value = withoutComments(member)
+  if (value instanceof CallExpressionValue) {
+    const { callee, args } = value
+    return callee instanceof MemberExpressionValue && callee.property instanceof IdentifierValue
+      && callee.property.value === 'fromId' && args.value.every(isScalarValue)
+  }
+  return isScalarValue(value) || value instanceof IdentifierValue
 }
 
 /**
@@ -393,6 +653,9 @@ export function matchesValue (node: Node, value: Value, locals: ReadonlyMap<stri
   const all = <T extends Value> (nodes: readonly (Node | null)[], values: readonly T[]): boolean =>
     nodes.length === values.length
     && nodes.every((child, i) => child !== null && matchesValue(child, values[i], locals))
+  if (value instanceof TrailingCommentValue) {
+    return matchesValue(node, value.value, locals)
+  }
   if (value instanceof IdentifierValue) {
     return node.type === 'Identifier' && node.name === (locals.get(value.value) ?? value.value)
   }
@@ -437,7 +700,8 @@ export function matchesValue (node: Node, value: Value, locals: ReadonlyMap<stri
     return value.value.every(property => {
       const member = node.properties.find(candidate => memberName(candidate) === property.name) as
         TSESTree.ObjectExpressionProperty | undefined
-      return member !== undefined && !member.shorthand && matchesValue(member.value, property.value, locals)
+      // A shorthand member's value is its identifier, which only an identifier matches.
+      return member !== undefined && matchesValue(member.value, property.value, locals)
     })
   }
   return false

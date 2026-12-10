@@ -45,6 +45,12 @@ export interface DiffLinesOptions {
    * default, which is right for a script or any other plain text.
    */
   pairProperties?: boolean
+  /**
+   * Always show the first line, as context in a hunk of its own when no
+   * change is near it: the line that says what the text is, such as a
+   * construct's `new ApiCheck('api', {`. Off by default.
+   */
+  keepFirstLine?: boolean
 }
 
 /** One line of the edit script: kept on both sides, or on one side only. */
@@ -307,10 +313,11 @@ interface Hunk {
  * Groups the edit script into hunks: every changed line with `context` lines
  * either side, and two changed runs separated by no more than twice that
  * merged into one, which is what keeps a diff of scattered small edits from
- * repeating the same lines under two headers.
+ * repeating the same lines under two headers. With `keepFirstLine` the first
+ * line starts out as a range of its own, which a change near it absorbs.
  */
-function toHunks (edits: Edit[], context: number): Hunk[] {
-  const ranges: Array<[number, number]> = []
+function toHunks (edits: Edit[], context: number, keepFirstLine = false): Hunk[] {
+  const ranges: Array<[number, number]> = keepFirstLine && edits.length > 0 ? [[0, 0]] : []
   edits.forEach((edit, index) => {
     if (edit.kind === 'context') {
       return
@@ -364,6 +371,7 @@ export function diffLines (
     context = DEFAULT_CONTEXT,
     maxLines = DEFAULT_MAX_LINES,
     pairProperties: byProperty = false,
+    keepFirstLine = false,
   } = options
 
   if (before === after) {
@@ -381,8 +389,8 @@ export function diffLines (
     return undefined
   }
 
-  const hunks = toHunks(byProperty ? pairProperties(edits) : edits, context)
-  if (hunks.length === 0) {
+  const hunks = toHunks(byProperty ? pairProperties(edits) : edits, context, keepFirstLine)
+  if (!hunks.some(hunk => hunk.edits.some(edit => edit.kind !== 'context'))) {
     // The texts differ only by the trailing newline that `toLines` dropped.
     return []
   }
