@@ -1,6 +1,7 @@
 import { expr, ident, Value } from '../../sourcegen/index.js'
-import { Assertion } from './assertion.js'
+import { Assertion, withWireDefaults } from './assertion.js'
 import { ImportSafetyViolation } from './codegen/safety.js'
+import { NumericBuilder, numericAssertionMethods, numericAssertionProblem } from './numeric-assertion.js'
 
 /**
  * Rejects an assertion source that has no codegen case.
@@ -16,65 +17,7 @@ export function unsupportedAssertionSource (source: never, kind?: string): never
 }
 
 /**
- * An assertion as stored, with a missing `property` read as `''` and a missing
- * `regex` as `null`, the defaults the wire format writes for them. A stored
- * row may leave either key out (an assertion created before the field
- * existed, or by a client that omits empty fields).
- */
-export function withWireDefaults<Source extends string> (assertion: Assertion<Source>): Assertion<Source> {
-  return { ...assertion, property: assertion.property ?? '', regex: assertion.regex ?? null }
-}
-
-export interface ValueForNumericAssertionOptions {
-  hasProperty?: boolean
-}
-
-/**
- * The comparisons a numeric assertion builder offers, and the builder method
- * that writes each. These are the only comparisons the runner evaluates
- * against a numeric source; any other one would be constant or always pass.
- */
-export const numericAssertionMethods: ReadonlyMap<string, string> = new Map([
-  ['EQUALS', 'equals'],
-  ['NOT_EQUALS', 'notEquals'],
-  ['LESS_THAN', 'lessThan'],
-  ['GREATER_THAN', 'greaterThan'],
-])
-
-/**
- * Whether a numeric builder writes `target` back exactly. The builder takes a
- * number and stores it with `toString()`, so only a target that is already the
- * canonical spelling of a finite number survives a round trip: '200', '12.5'
- * and '-1' do, while '004200', '1e3', ' 200 ' and '30.50' would be sent back
- * changed, and '5%' or '1500ms' have no number to write at all.
- */
-export function isCanonicalNumericTarget (target: unknown): target is string {
-  if (typeof target !== 'string') {
-    return false
-  }
-  const number = Number(target)
-  return Number.isFinite(number) && String(number) === target
-}
-
-const MAX_QUOTED_TARGET_LENGTH = 40
-
-// Stored targets can be whole HTML pages, so the message quotes only their
-// start. The cut is made on the raw characters, before quoting, so it never
-// splits an escape sequence.
-function quoteTarget (target: unknown): string {
-  if (target === undefined || target === null) {
-    return '<no target>'
-  }
-  const text = typeof target === 'string' ? target : JSON.stringify(target)
-  const characters = [...text]
-  const quote = (value: string) => typeof target === 'string' ? JSON.stringify(value) : value
-  return characters.length > MAX_QUOTED_TARGET_LENGTH
-    ? `${quote(characters.slice(0, MAX_QUOTED_TARGET_LENGTH).join(''))}…`
-    : quote(text)
-}
-
-/**
- * Emits a numeric-source assertion: `Builder.method([property]).<comparison>(<number>)`.
+ * Emits a numeric-source assertion: `klass.method([property]).<comparison>(<number>)`.
  *
  * Only an assertion the builder can write exactly is emitted. Anything else
  * (another comparison, no comparison, or a target that is not the canonical
@@ -84,31 +27,19 @@ function quoteTarget (target: unknown): string {
  * @throws ImportSafetyViolation for an assertion the builder cannot express.
  */
 export function valueForNumericAssertion<Source extends string> (
-  klass: string,
-  method: string,
+  builder: NumericBuilder,
   assertion: Assertion<Source>,
-  options?: ValueForNumericAssertionOptions,
 ): Value {
-  assertion = withWireDefaults(assertion)
-  const hasProperty = (options?.hasProperty ?? false) && assertion.property !== ''
-  const comparisonMethod = numericAssertionMethods.get(assertion.comparison)
-  const { target } = assertion
-  if (comparisonMethod === undefined || !isCanonicalNumericTarget(target)) {
-    const subject = [
-      assertion.source,
-      ...(hasProperty ? [assertion.property] : []),
-      assertion.comparison ? assertion.comparison : '<no comparison>',
-      quoteTarget(target),
-    ].join(' ')
-    // A number spelled other than the builder would write it ('004200', '1e3') can
-    // be fixed by the user, so name the spelling the builder accepts. An empty or
-    // blank target also reads as the number 0, but holds no number to suggest.
-    const number = typeof target === 'string' && target.trim() !== '' ? Number(target) : NaN
-    const reason = comparisonMethod !== undefined && Number.isFinite(number)
-      ? `write the target as ${String(number)}; ${klass}.${method}() writes numbers in their plain form`
-      : `${klass}.${method}() only supports equals, notEquals, lessThan and greaterThan with a numeric target`
-    throw new ImportSafetyViolation(`Unsupported assertion: ${subject} (${reason})`)
+  const { klass, method } = builder
+  const problem = numericAssertionProblem(builder, assertion)
+  if (problem !== undefined) {
+    throw new ImportSafetyViolation(problem)
   }
+  assertion = withWireDefaults(assertion)
+  const hasProperty = (builder.hasProperty ?? false) && assertion.property !== ''
+  // Present: numericAssertionProblem reports every comparison without a method.
+  const comparisonMethod = numericAssertionMethods.get(assertion.comparison)!
+  const target = assertion.target
   return expr(ident(klass), builder => {
     builder.member(ident(method))
     builder.call(builder => {

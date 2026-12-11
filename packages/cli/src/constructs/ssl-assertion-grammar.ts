@@ -8,6 +8,8 @@ import {
   stringTarget,
   valueTypeForGrammar,
 } from './internal/assertion-grammar.js'
+import type { Assertion } from './internal/assertion.js'
+import type { NumericBuilder } from './internal/numeric-assertion.js'
 import type { SignatureAlgorithmValue, TlsVersionValue } from './ssl-assertion.js'
 
 // The single declaration of the SSL certificate/connection assertion grammar. Each row is
@@ -94,6 +96,38 @@ export function sslComparisonsForSource (source: string): Record<string, Record<
 export function sslPropertyValueType (source: string, property: string): TargetValueType | undefined {
   const decl = propertyGrammar(source, property)
   return decl === undefined ? undefined : valueTypeForGrammar(decl)
+}
+
+// The SSL sources whose assertions are always numeric. CERTIFICATE and CONNECTION
+// also carry non-numeric properties, so they are not part of `SslNumericSource`;
+// codegen excludes only these keys from its switch over the remaining sources.
+const sslNumericBuilders = {
+  RESPONSE_TIME: { klass: 'SslAssertionBuilder', method: 'responseTime' },
+} satisfies Record<string, NumericBuilder>
+
+export type SslNumericSource = keyof typeof sslNumericBuilders
+
+const sslPropertyScopedMethods: Record<string, string> = {
+  CERTIFICATE: 'certificate',
+  CONNECTION: 'connection',
+}
+
+/**
+ * The builder that writes a numeric SSL assertion, or `undefined` for a non-numeric
+ * one. SSL's numeric assertions are RESPONSE_TIME and the CERTIFICATE / CONNECTION
+ * properties whose grammar declares a number target (e.g. `daysUntilExpiry`).
+ */
+export function numericBuilderForSslAssertion (assertion: Assertion<string>): NumericBuilder | undefined {
+  if (Object.hasOwn(sslNumericBuilders, assertion.source)) {
+    return sslNumericBuilders[assertion.source as SslNumericSource]
+  }
+  if (!Object.hasOwn(sslPropertyScopedMethods, assertion.source)) {
+    return undefined
+  }
+  if (sslPropertyValueType(assertion.source, assertion.property ?? '') !== 'number') {
+    return undefined
+  }
+  return { klass: 'SslAssertionBuilder', method: sslPropertyScopedMethods[assertion.source], hasProperty: true }
 }
 
 /**

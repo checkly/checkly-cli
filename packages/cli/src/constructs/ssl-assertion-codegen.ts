@@ -4,9 +4,9 @@ import {
   valueForBooleanAssertion,
   valueForGeneralAssertion,
   valueForNumericAssertion,
-  withWireDefaults,
 } from './internal/assertion-codegen.js'
-import { sslPropertyValueType } from './ssl-assertion-grammar.js'
+import { withWireDefaults } from './internal/assertion.js'
+import { SslNumericSource, numericBuilderForSslAssertion, sslPropertyValueType } from './ssl-assertion-grammar.js'
 import { SslAssertion } from './ssl-assertion.js'
 
 // Every SSL source addresses its value through the property slot — CERTIFICATE /
@@ -28,20 +28,16 @@ export const booleanComparisons: Record<string, true> = {
 //
 // Remote data is not bound by the builder's types: the backend accepts any target string,
 // so a monitor created via the UI or API can carry `keySizeBits = ''` or `selfSigned = 'yes'`.
-// A numeric property always goes through the numeric helper, which refuses a comparison
-// or target its builder cannot write exactly (an `ImportSafetyViolation`) instead of
-// emitting code that does not compile or that changes the assertion on the next deploy.
-// A boolean property guards on the assertion fitting its typed path and otherwise falls
-// through to the string form, which round-trips the value untouched and is reported by
-// validateSslAssertion instead.
+// A numeric property never reaches valueForPropertyScopedAssertion: valueForSslAssertion
+// sends it to the numeric helper (via numericBuilderForSslAssertion), which refuses a
+// comparison or target its builder cannot write exactly (an `ImportSafetyViolation`)
+// instead of emitting code that does not compile or that changes the assertion on the
+// next deploy. A boolean property guards on the assertion fitting its typed path and
+// otherwise falls through to the string form, which round-trips the value untouched and
+// is reported by validateSslAssertion instead.
 function valueForPropertyScopedAssertion (method: string, assertion: SslAssertion): Value {
   assertion = withWireDefaults(assertion)
   const valueType = sslPropertyValueType(assertion.source, assertion.property)
-
-  if (valueType === 'number') {
-    return valueForNumericAssertion('SslAssertionBuilder', method, assertion, { hasProperty: true })
-  }
-
   const isRenderableBoolean = valueType === 'boolean'
     && Object.hasOwn(booleanComparisons, assertion.comparison)
     && (assertion.target === 'true' || assertion.target === 'false')
@@ -55,7 +51,14 @@ function valueForPropertyScopedAssertion (method: string, assertion: SslAssertio
 export function valueForSslAssertion (genfile: GeneratedFile, assertion: SslAssertion): Value {
   genfile.namedImport('SslAssertionBuilder', 'checkly/constructs')
 
-  switch (assertion.source) {
+  const numericBuilder = numericBuilderForSslAssertion(assertion)
+  if (numericBuilder !== undefined) {
+    return valueForNumericAssertion(numericBuilder, assertion)
+  }
+
+  // The resolver handles every SslNumericSource, so the switch covers the rest.
+  const source = assertion.source as Exclude<SslAssertion['source'], SslNumericSource>
+  switch (source) {
     case 'CERTIFICATE':
       return valueForPropertyScopedAssertion('certificate', assertion)
     case 'CONNECTION':
@@ -64,9 +67,7 @@ export function valueForSslAssertion (genfile: GeneratedFile, assertion: SslAsse
       return valueForGeneralAssertion('SslAssertionBuilder', 'jsonResponse', assertion, withProperty)
     case 'TEXT_RESPONSE':
       return valueForGeneralAssertion('SslAssertionBuilder', 'textResponse', assertion, withProperty)
-    case 'RESPONSE_TIME':
-      return valueForNumericAssertion('SslAssertionBuilder', 'responseTime', assertion)
     default:
-      return unsupportedAssertionSource(assertion.source, 'SSL')
+      return unsupportedAssertionSource(source, 'SSL')
   }
 }

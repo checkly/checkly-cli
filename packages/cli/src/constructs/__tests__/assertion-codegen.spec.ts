@@ -58,12 +58,12 @@ describe('unsupportedAssertionSource', () => {
 describe('valueForNumericAssertion', () => {
   const render = (assertion: Record<string, unknown>, options?: { hasProperty?: boolean }) => {
     const output = new Output()
-    valueForNumericAssertion('AssertionBuilder', 'statusCode', {
+    valueForNumericAssertion({ klass: 'AssertionBuilder', method: 'statusCode', ...options }, {
       source: 'STATUS_CODE',
       property: '',
       regex: null,
       ...assertion,
-    } as never, options).render(output)
+    } as never).render(output)
     return output.finalize()
   }
 
