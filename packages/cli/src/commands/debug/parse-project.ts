@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import { Command, Flags } from '@oclif/core'
 
 import { parseProject } from '../../services/project-parser.js'
@@ -7,7 +9,7 @@ import {
   Diagnostics,
   Session,
 } from '../../constructs/index.js'
-import { getGitRepoRoot, splitConfigFilePath } from '../../services/util.js'
+import { getGitRepoRoot, pathToPosix, splitConfigFilePath } from '../../services/util.js'
 import commonMessages from '../../messages/common-messages.js'
 import { loadSnapshot, Runtime } from '../../runtimes/index.js'
 import { Bundler } from '../../services/check-parser/bundler.js'
@@ -42,6 +44,14 @@ export type ParseProjectOutput = {
       sourceFile?: string
     }[]
   } | null
+  // The exported constructs loading the project found, as `checkly import
+  // plan` sees them; `file` is relative to the project directory.
+  constructExports?: {
+    type: string
+    logicalId: string
+    file: string
+    exportName: string
+  }[]
 }
 
 function serializeDiagnostics (diagnostics: Diagnostics): ParseProjectOutput['diagnostics'] {
@@ -236,9 +246,16 @@ export default class ParseProjectCommand extends Command {
         return synthesized
       })()
 
-      const output = {
+      const projectDirectory = Session.checkFilesDirectory ?? configDirectory
+      const output: ParseProjectOutput = {
         diagnostics: serializeDiagnostics(diagnostics),
         payload,
+        constructExports: Session.constructExports.map(({ type, logicalId, filePath, exportName }) => ({
+          type,
+          logicalId,
+          file: pathToPosix(path.relative(projectDirectory, filePath)),
+          exportName,
+        })),
       }
 
       if (stats) {

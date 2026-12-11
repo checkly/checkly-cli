@@ -18,12 +18,13 @@ export type VariableNames = ReadonlyMap<string, string>
  * The name the file that creates the construct exports it by comes first: it
  * is what another file imports the construct by, and it is known however the
  * construct was made. A file that exports the construct by several names
- * settles it with the one its declaration uses. Check files are the only
- * files whose exports are seen, so for the rest (a construct declared in a
- * shared module, or one that is not exported) the name is read from the
- * declaration in the file that creates the construct. An export from some
- * other check file, which passes the construct on under a name of its own,
- * comes last. A construct with none of these is left out and keeps its
+ * settles it with the one its declaration uses. Only the exports loading
+ * the project saw are known (those of the check files and of the files on
+ * the call stack that created each construct), so for the rest (a construct
+ * no loaded file exports) the name is read from the declaration in the file
+ * that creates the construct. An export from another file, which passes the
+ * construct on under a name of its own, comes last: the one nearest to the
+ * construct's declaration. A construct with none of these is left out and keeps its
  * generated name.
  *
  * The name is the one where the construct is made. A file that imports the

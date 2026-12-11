@@ -5,10 +5,19 @@ import { fileURLToPath } from 'node:url'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { captureDeclaringFile, declaringFileFromFrames, type Frame } from '../declaring-file.js'
+import {
+  captureDeclaringFile,
+  declaringFilesFromFrames,
+  type DeclaringFileOptions,
+  type Frame,
+} from '../declaring-file.js'
 import { Session } from '../../session.js'
 
 const ownRoot = '/proj/node_modules/checkly/dist'
+
+/** The declaring file: the innermost user file on the stack. */
+const declaringFileFromFrames = (frames: Frame[], options: DeclaringFileOptions) =>
+  declaringFilesFromFrames(frames, options)[0]
 
 const ctor = (fileName: string | null | undefined): Frame => ({ fileName, isConstructor: true })
 const code = (fileName: string | null | undefined): Frame => ({ fileName, isConstructor: false })
@@ -117,6 +126,31 @@ describe('declaringFileFromFrames', () => {
       .toBe('D:\\other\\a.check.ts')
     expect(declaringFileFromFrames([code(`${root}\\constructs\\check.js`), code('C:\\proj\\node_modules\\tool\\x.js')], win32))
       .toBeUndefined()
+  })
+})
+
+describe('declaringFilesFromFrames', () => {
+  const JITI = '/proj/node_modules/jiti/dist/jiti.cjs'
+
+  it('lists every user file on the stack once, innermost first', () => {
+    const frames = [
+      ...CLI_FRAMES,
+      code('/proj/src/lib/factory.ts'),
+      code('/proj/src/lib/groups.ts'),
+      code(JITI),
+      code('node:internal/modules/cjs/loader'),
+      code('/proj/src/lib/groups.ts'),
+      code(JITI),
+      code('/proj/src/a.check.ts'),
+      code(`${ownRoot}/services/project-parser.js`),
+    ]
+    expect(declaringFilesFromFrames(frames, options))
+      .toEqual(['/proj/src/lib/factory.ts', '/proj/src/lib/groups.ts', '/proj/src/a.check.ts'])
+  })
+
+  it('is empty when the innermost candidate is under node_modules', () => {
+    const frames = [...CLI_FRAMES, code('/proj/node_modules/vitest/dist/runner.js'), code('/proj/src/a.spec.ts')]
+    expect(declaringFilesFromFrames(frames, options)).toEqual([])
   })
 })
 

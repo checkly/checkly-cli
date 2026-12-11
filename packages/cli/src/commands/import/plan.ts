@@ -33,9 +33,44 @@ import { ConstructExport, Session } from '../../constructs/session.js'
 import { Diagnostics, type PrivateLocation } from '../../constructs/index.js'
 import { Runtime } from '../../runtimes/index.js'
 import { prompt } from '../../helpers/prompts.js'
+import { IDENTIFIER } from '../../services/write-back/source-file.js'
+import { isInside } from '../../constructs/internal/declaring-file.js'
 
-type FriendExports = {
+export type FriendExports = {
   [type in FriendResourceSync['type']]: Map<string, ConstructExport>
+}
+
+/**
+ * The exports to pick friends from, in order: those of files inside the
+ * project directory first, then those of files outside it (a workspace
+ * package's build output, say), each nearest to the declaration first.
+ * `filePath` is absolute.
+ */
+export function projectExportsFirst (
+  constructExports: readonly ConstructExport[],
+  projectDirectory: string,
+): ConstructExport[] {
+  const inside = (e: ConstructExport) => isInside(projectDirectory, e.filePath)
+  return [...constructExports.filter(inside), ...constructExports.filter(e => !inside(e))]
+}
+
+/**
+ * Picks the export generated code imports each construct by: the first one
+ * that can be imported by name, of exports ordered by `projectExportsFirst`.
+ *
+ * @returns Whether `constructExport` was picked.
+ */
+export function addFriendExport (friendExports: FriendExports, constructExport: ConstructExport): boolean {
+  const { type, logicalId, exportName } = constructExport
+  const friendExport = friendExports[type as keyof FriendExports]
+  if (friendExport === undefined || friendExport.has(logicalId)) {
+    return false
+  }
+  if (exportName === 'default' || !IDENTIFIER.test(exportName)) {
+    return false
+  }
+  friendExport.set(logicalId, constructExport)
+  return true
 }
 
 export default class ImportPlanCommand extends AuthCommand {
@@ -258,19 +293,13 @@ future deployments include the imported resources.`
 
     const friends: ImportPlanFriend[] = []
     for (const constructExport of constructExports) {
-      const { type, logicalId } = constructExport
-
-      const friendExport = friendExports[type as keyof typeof friendExports]
-      if (friendExport === undefined) {
-        continue
+      if (addFriendExport(friendExports, constructExport)) {
+        const { type, logicalId } = constructExport
+        friends.push({
+          type,
+          logicalId,
+        })
       }
-
-      friendExport.set(logicalId, constructExport)
-
-      friends.push({
-        type,
-        logicalId,
-      })
     }
 
     const {
@@ -993,11 +1022,17 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
 
     this.style.actionStart('Searching for exported resources')
 
-    const constructExports = Session.constructExports
+    const constructExports = projectExportsFirst(
+      Session.constructExports,
+      Session.checkFilesDirectory ?? configDirectory,
+    )
 
     this.style.actionSuccess()
 
-    switch (constructExports.length) {
+    // A construct may be exported by several names or files.
+    const exportedResources = new Set(constructExports.map(({ type, logicalId }) => `${type}:${logicalId}`))
+
+    switch (exportedResources.size) {
       case 0: {
         this.style.comment(
           `Did not find any exported resources.`,
@@ -1012,7 +1047,7 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
       }
       default: {
         this.style.comment(
-          `Found ${constructExports.length} exported resources.`,
+          `Found ${exportedResources.size} exported resources.`,
         )
         break
       }
