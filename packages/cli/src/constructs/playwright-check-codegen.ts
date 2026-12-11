@@ -334,10 +334,12 @@ export class PlaywrightCheckCodegen extends Codegen<PlaywrightCheckResource> {
             builder.string('installCommand', resource.installCommand)
           }
 
-          // An engine without a version cannot be spelled as the construct's
-          // `Engine` (which always carries one) and is left out.
-          if (resource.engine != null && resource.engineVersion != null) {
-            builder.value('engine', valueForEngine(file, resource.engine, resource.engineVersion))
+          // The construct's `Engine` always carries a version. Bun without a
+          // version runs the newest Bun 1.x, which `Engine.bun('1')` selects.
+          // Node without a version is the same as no engine and is left out.
+          const engineVersion = resource.engineVersion ?? (resource.engine === 'bun' ? '1' : null)
+          if (resource.engine != null && engineVersion != null) {
+            builder.value('engine', valueForEngine(file, resource.engine, engineVersion))
           }
 
           buildRuntimeCheckProps(this.program, file, builder, resource, context, {
