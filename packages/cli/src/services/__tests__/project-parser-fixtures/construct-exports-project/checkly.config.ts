@@ -5,7 +5,7 @@ export default defineConfig({
   projectName: 'construct exports project',
   logicalId: 'construct-exports-project',
   checks: {
-    checkMatch: ['src/**/*.check.ts', 'src/**/*.check.mjs'],
+    checkMatch: ['src/**/*.check.ts', 'src/**/*.check.mjs', 'src/**/*.check.cjs'],
     locations: ['eu-west-1'],
   },
 })

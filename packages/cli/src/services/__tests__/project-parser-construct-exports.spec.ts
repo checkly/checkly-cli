@@ -9,9 +9,9 @@ import { ParseProjectOutput } from '../../commands/debug/parse-project.js'
  * Loading a project lists the exports of the files on each construct's call
  * stack, not just those of the check files. The fixture declares constructs
  * in modules the check glob does not match: through a barrel, through a
- * helper whose caller exports the result, and in .mjs modules that jiti (a
- * TypeScript check file's import) and Node's own loader (a .mjs check file's
- * import) evaluate.
+ * helper whose caller exports the result, and in ES and CommonJS modules
+ * that jiti (a TypeScript check file's import) and Node's own loader (a .mjs
+ * or .cjs check file's import) evaluate.
  */
 
 // Each parse spawns the packed CLI, parses and bundles the fixture.
@@ -72,5 +72,13 @@ describe('parseProject() construct exports', () => {
     expect(exportsOf('sms')).toEqual(['src/native/sms.mjs#sms'])
     expect(exportsOf('chat')).toEqual(['src/native/chat.js#chat'])
     expect(exportsOf('pager')).toEqual(['src/native/pager.mjs#pager'])
+  })
+
+  it('lists the exports of CommonJS modules, whichever loader evaluated them', () => {
+    expect(exportsOf('webhook')).toEqual(['src/native/webhook.cjs#webhook'])
+    // Node's ESM view of a CommonJS module adds `default` and
+    // `module.exports`, which name the whole module.
+    expect(exportsOf('voice').filter(e => !/#(default|module\.exports)$/.test(e)))
+      .toEqual(['src/native/voice.cjs#voice'])
   })
 })
