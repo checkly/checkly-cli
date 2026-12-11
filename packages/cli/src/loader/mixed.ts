@@ -32,6 +32,10 @@ export class MixedFileLoader extends FileLoader {
     return undefined
   }
 
+  async loadedFile<T = unknown> (filePath: string): Promise<T | undefined> {
+    return await this.loaderFor(filePath)?.loadedFile<T>(filePath)
+  }
+
   async loadFile<T = unknown> (filePath: string): Promise<T> {
     for (const loader of this.loaders) {
       if (loader.isAuthoritativeFor(filePath)) {

@@ -68,8 +68,9 @@ describe('parseProject() construct exports', () => {
     expect(exportsOf('storefront')).toEqual(['src/lib/groups.ts#storefront'])
   })
 
-  it('lists the exports of .mjs modules, whichever loader evaluated them', () => {
+  it('lists the exports of ES modules, whichever loader evaluated them', () => {
     expect(exportsOf('sms')).toEqual(['src/native/sms.mjs#sms'])
+    expect(exportsOf('chat')).toEqual(['src/native/chat.js#chat'])
     expect(exportsOf('pager')).toEqual(['src/native/pager.mjs#pager'])
   })
 })

@@ -257,10 +257,9 @@ export class Session {
    * check file), nearest to the declaration first; then the exported
    * constructs of `filePath` itself not listed yet.
    *
-   * Every file on such a stack has finished evaluating by now, so importing
-   * it again through the loader that loaded `filePath` is served from that
-   * loader's module cache. Looking for exports is best effort: a file that
-   * fails to import again is skipped.
+   * Every file on such a stack has finished evaluating by now, so the loader
+   * that loaded `filePath` has its exports in its module cache. Looking for
+   * exports is best effort: a file whose exports cannot be had is skipped.
    */
   static async #recordExports (
     filePath: string,
@@ -269,8 +268,11 @@ export class Session {
   ) {
     // A loader a config supplies may predate `loaderFor`.
     const loader = typeof this.loader.loaderFor === 'function' ? this.loader.loaderFor(filePath) : undefined
+    // Stack frames and the caller may spell a path differently (separators
+    // on Windows); they are compared and recorded resolved.
+    const loadedPath = path.resolve(filePath)
     const ownNames = exportNamesByValue(moduleExports)
-    const namesByValue = new Map([[filePath, ownNames]])
+    const namesByValue = new Map([[loadedPath, ownNames]])
 
     for (const { construct, files } of searches) {
       // Only the files from the declaration out to `filePath` are its
@@ -278,15 +280,16 @@ export class Session {
       // by its loader, and may still be running. Node's ESM loader evaluates
       // a module apart from its importer, so there `filePath` is missing
       // from the stack of a construct an imported module declares.
-      const loaded = files.indexOf(filePath)
+      const loaded = files.findIndex(file => path.resolve(file) === loadedPath)
       for (const file of loaded === -1 ? files : files.slice(0, loaded + 1)) {
-        let names = namesByValue.get(file)
+        const resolved = path.resolve(file)
+        let names = namesByValue.get(resolved)
         if (names === undefined) {
           names = await this.#exportNamesAgain(loader, file)
-          namesByValue.set(file, names)
+          namesByValue.set(resolved, names)
         }
         for (const exportName of names.get(construct) ?? []) {
-          this.#addConstructExport(construct, file, exportName)
+          this.#addConstructExport(construct, resolved, exportName)
         }
       }
     }
@@ -295,16 +298,16 @@ export class Session {
     // file loaded first) that it exports as well.
     for (const [construct, exportNames] of ownNames) {
       for (const exportName of exportNames) {
-        this.#addConstructExport(construct, filePath, exportName)
+        this.#addConstructExport(construct, loadedPath, exportName)
       }
     }
   }
 
   /**
    * The names a file that has been evaluated already exports each construct
-   * by, importing it from the module cache of `loader`; none when it cannot
-   * be imported or its exports cannot be read, or when importing it would
-   * evaluate it again.
+   * by, from the module cache of `loader`; none when the file is not there
+   * or its exports cannot be read, or when getting them would evaluate it
+   * again.
    */
   static async #exportNamesAgain (
     loader: FileLoader | undefined,
@@ -315,7 +318,11 @@ export class Session {
     }
     this.#searchingExports = true
     try {
-      return exportNamesByValue(await loader.loadFile<Record<string, unknown>>(file))
+      // A loader a config supplies may predate `loadedFile`.
+      const exports = typeof loader.loadedFile === 'function'
+        ? await loader.loadedFile<Record<string, unknown>>(file)
+        : await loader.loadFile<Record<string, unknown>>(file)
+      return exportNamesByValue(exports)
     } catch (err) {
       debug(`Not looking for exported constructs in '${file}': ${err}`)
       return new Map()

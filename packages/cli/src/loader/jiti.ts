@@ -1,5 +1,6 @@
 import Debug from 'debug'
-import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { FileLoader, FileLoaderOptions, UnsupportedFileLoaderError } from './loader.js'
 import { FileMatch } from './match.js'
@@ -110,5 +111,25 @@ export class JitiFileLoader extends FileLoader {
 
   async loadFile<T = unknown> (filePath: string): Promise<T> {
     return await JitiFileLoader.state.loadFile<T>(filePath)
+  }
+
+  /**
+   * Read from the module caches rather than imported again: jiti caches a
+   * module in `require.cache` under the path its stack frames report, but
+   * resolving that path again can yield another spelling of it (forward
+   * slashes on Windows), which would miss the cache and evaluate the module
+   * a second time. jiti leaves ES modules (`.mjs`, and `.js` in a
+   * `"type": "module"` package) to Node's ESM loader, whose cache an import
+   * by file URL reads.
+   */
+  async loadedFile<T = unknown> (filePath: string): Promise<T | undefined> {
+    const cached = createRequire(__filename).cache[filePath]
+    if (cached?.loaded) {
+      return cached.exports
+    }
+    if (/\.m?js$/.test(filePath)) {
+      return await import(pathToFileURL(filePath).href)
+    }
+    return undefined
   }
 }

@@ -54,6 +54,19 @@ export abstract class FileLoader {
   }
 
   /**
+   * The exports of a file this loader has evaluated already, given the path
+   * a stack frame reports for it. A loader that can read its module cache
+   * returns `undefined` for a file it has not evaluated; this one imports the
+   * file again, which a module cache serves without evaluating it.
+   *
+   * @param filePath The path a stack frame reports for the file.
+   * @returns The unmodified exports of the file, if known.
+   */
+  async loadedFile<T = unknown> (filePath: string): Promise<T | undefined> {
+    return await this.loadFile<T>(filePath)
+  }
+
+  /**
    * Loads a file.
    *
    * @param filePath The path to load the file from.
