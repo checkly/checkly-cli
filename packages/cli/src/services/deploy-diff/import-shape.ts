@@ -390,7 +390,9 @@ function inTargetOrder (resources: Resource[]): Resource[] {
 /**
  * The relation rows a parent's `before` carries — every live subscription
  * and assignment, the way the import format spells them — as the resources
- * whose `prepare()` registers them on the codegen context.
+ * whose `prepare()` registers them on the codegen context. A subscription
+ * switched off is left out: the codegen has no spelling for one, and would
+ * render it as subscribed.
  */
 export function relationResourcesFromBefore (type: string, before: Record<string, unknown>): Resource[] {
   const kinds = RELATIONS[type]
@@ -399,7 +401,7 @@ export function relationResourcesFromBefore (type: string, before: Record<string
   }
   const rows = (key: string): RelationRow[] => (Array.isArray(before[key]) ? (before[key] as RelationRow[]) : [])
   return inTargetOrder([
-    ...rows('alertChannelSubscriptions').map(row => ({
+    ...rows('alertChannelSubscriptions').filter(row => row.activated !== false).map(row => ({
       type: kinds.subscription,
       logicalId: `deployed:${kinds.subscription}:${row.id}`,
       payload: row,
@@ -430,7 +432,8 @@ export interface AfterRelationsInput {
  * code removed it (a DELETE or DETACH relation entry folded into this parent
  * names its row id), when `--prune-unmanaged-relations` will delete it (a pruned entry
  * names it too), or when a local construct already stands for the same target.
- * What remains is unmanaged: the deploy keeps it, so both sides show it.
+ * What remains is unmanaged: the deploy keeps it, so both sides show it. A
+ * subscription switched off is not rendered, on this side or the deployed one.
  *
  * @throws UnshapeableError when one of the parent's own relations cannot be shaped.
  */
@@ -478,7 +481,10 @@ export function relationResourcesForAfter (input: AfterRelationsInput): Resource
         const row = resource.payload as RelationRow
         return !removed.has(`${resource.type}:${row.id}`) && !covered.has(relationTarget(row))
       })
-  return inTargetOrder([...ownRelations, ...kept])
+  // A subscription the code switches off stands for its target, but
+  // renders as no subscription, as a deployed one does.
+  const subscribed = ownRelations.filter(resource => (resource.payload as RelationRow).activated !== false)
+  return inTargetOrder([...subscribed, ...kept])
 }
 
 const CONDITIONS: Record<NonNullable<DiffRedaction['when']>, (element: Record<string, unknown>) => boolean> = {

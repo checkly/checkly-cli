@@ -88,6 +88,7 @@ import {
   UnshapeableError,
 } from '../deploy-diff/import-shape.js'
 import { asStoredRetryStrategy } from '../deploy-diff/double-check.js'
+import { RELATION_LISTS } from '../deploy-diff/plan-summary.js'
 import { applyEdits, readsBack, type SourceEdit } from './apply-edits.js'
 import { importLines } from './imports.js'
 import type { SkippedEdit } from './literal-edit.js'
@@ -195,7 +196,20 @@ export interface WriteBackPlan {
    * `checkly/constructs` only an element removed from a list read.
    */
   imports: { file: string, before: string, after: string }[]
+  /**
+   * The relation entries (an alert channel subscription, a private location
+   * assignment), as `<type>:<logicalId>`, whose every change Checkly folded
+   * onto the owner's list the write-back wrote, refused, or found the code
+   * already holding. A relation it had nothing to do with is not here: one
+   * the code declares outside the list, say, or one only its own entry
+   * reports changed.
+   */
+  handledRelations: ReadonlySet<string>
 }
+
+/** The key of a check's or group's folded relation change among those the write-back handled. */
+const relationChangeKey = (owner: { type: string, logicalId: string }, path: string): string =>
+  `${owner.type}:${owner.logicalId}:${path}`
 
 /** The whole lines of `text` that the range `[start, end)` touches. */
 function linesSpanning (text: string, [start, end]: readonly [number, number]): string {
@@ -1297,6 +1311,34 @@ const RELATIONS = {
 
 type RelationKey = keyof typeof RELATIONS
 
+/**
+ * The paths of the changes folded onto its check or group that name the
+ * resource the relation `entry` names (`/alertChannels/<key>`, the key a
+ * digest of the resource's identity); none when the project does not
+ * declare the relation.
+ */
+function foldedRelationPaths (
+  entry: DiffEntry, diff: readonly DiffEntry[], project: Project, ids: PhysicalIds,
+): string[] {
+  const key = RELATION_LISTS[entry.type]
+  const { foldedInto } = entry
+  const declared = project.data[entry.type as keyof ProjectData]?.[entry.logicalId] as
+    { alertChannelId?: { ref: string }, privateLocationId?: { ref: string } } | undefined
+  const ref = key === 'alertChannels' ? declared?.alertChannelId : declared?.privateLocationId
+  if (key === undefined || foldedInto === undefined || ref === undefined) {
+    return []
+  }
+  const { type } = RELATIONS[key]
+  const physicalId = ids.get(idKey(type, ref.ref))
+  const digests = physicalId === undefined
+    ? [setIdentityDigest({ $ref: ref.ref })]
+    : setIdentities(physicalId, type, ids)
+  const owner = diff.find(other => other.type === foldedInto.type && other.logicalId === foldedInto.logicalId)
+  return (owner?.changes ?? [])
+    .filter(change => relationKey(change) === key && digests.some(digest => digest.startsWith(segmentsOf(change)![1])))
+    .map(change => change.path)
+}
+
 /** The lists whose elements are relations (`RELATIONS`), which no rule writes. */
 export const RELATION_PROPERTIES: readonly string[] = Object.keys(RELATIONS)
 
@@ -1386,6 +1428,8 @@ interface AskedRelation {
   label: string
   switchedOff: boolean
   both: boolean
+  /** The folded change that asks it. */
+  change: DiffChange
 }
 
 interface RelationWork {
@@ -1423,12 +1467,12 @@ function relationWork (
         continue
       }
       if ('refused' in planned) {
-        context.skip(planned.refused, key)
+        context.skip(planned.refused, key, change)
         continue
       }
       const target = relationTarget(planned.value, relation, ids, project)
       if ('refused' in target) {
-        context.skip(`${target.refused}; edit ${key} by hand`, key)
+        context.skip(`${target.refused}; edit ${key} by hand`, key, change)
         continue
       }
       // Without `before`, Checkly reported nothing but relations added
@@ -1437,17 +1481,18 @@ function relationWork (
         const rows = nodeAt(entry.before, [relation.rows])
         const live = Array.isArray(rows) && rows.some(row => String(nodeAt(row, [relation.rowId])) === target.id)
         if (live !== (planned.action === 'add')) {
-          context.skip('Checkly reported two different current values', key)
+          context.skip('Checkly reported two different current values', key, change)
           continue
         }
       }
-      asked.push({ ...planned, ...target, both: change.origin === 'both' })
+      asked.push({ ...planned, ...target, both: change.origin === 'both', change })
     }
     // A resource both added and removed (named once by its logical id and
     // once by its physical id) is no current value to write.
     const contested = new Set(asked.filter(one => one.action === 'add')
       .filter(one => asked.some(other => other.action === 'remove' && other.id === one.id)).map(one => one.id))
     contested.forEach(() => context.skip('Checkly reported two different current values', key))
+    asked.filter(one => contested.has(one.id)).forEach(one => context.handled(one.change))
     const runtime = (construct as { [K in RelationKey]?: unknown[] })[key] ?? []
     const held = runtime.map(element => {
       if (typeof element === 'string') {
@@ -1495,11 +1540,16 @@ function relationEdits (
     if (removals.length > 0 && held.includes(undefined)) {
       for (const removal of removals) {
         context.skip(`${key} has an element whose ${relation.noun} this tool cannot tell, which may be the one removed `
-          + `in Checkly; remove the ${relation.noun} ${removal.label} by hand`, key)
+          + `in Checkly; remove the ${relation.noun} ${removal.label} by hand`, key, removal.change)
       }
       removals = []
     }
+    // A removal of an id the list does not hold is no work of this list's
+    // (another construct may declare the relation), so it is not handled;
+    // an addition the list holds already is.
     removals = removals.filter(removal => changesList(removal, held))
+    asked.filter(one => one.action === 'add').forEach(one => context.handled(one.change))
+    removals.forEach(removal => context.handled(removal.change))
     const additions = asked.filter((one, index) => one.action === 'add' && changesList(one, held)
       && asked.findIndex(other => other.action === 'add' && other.id === one.id) === index)
     if (removals.length === 0 && additions.length === 0) {
@@ -1626,11 +1676,24 @@ function isNullRoot (change: DiffChange): boolean {
 }
 
 class EntryContext {
-  constructor (readonly entry: DiffEntry, readonly skipped: WriteBackSkip[]) {}
+  constructor (
+    readonly entry: DiffEntry,
+    readonly skipped: WriteBackSkip[],
+    readonly relations: Set<string> = new Set(),
+  ) {}
 
-  skip (reason: string, property?: string): void {
+  /** Reports a refusal; `change`, a folded relation change, is handled by it (`WriteBackPlan.handledRelations`). */
+  skip (reason: string, property?: string, change?: DiffChange): void {
     const { type, logicalId } = this.entry
     this.skipped.push(property === undefined ? { type, logicalId, reason } : { type, logicalId, property, reason })
+    if (change !== undefined) {
+      this.handled(change)
+    }
+  }
+
+  /** Records a folded relation change as written, refused or already reflected in the code. */
+  handled (change: DiffChange): void {
+    this.relations.add(relationChangeKey(this.entry, change.path))
   }
 }
 
@@ -2089,6 +2152,7 @@ function propertyEdits (
 
 export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBackOptions): Promise<WriteBackPlan> {
   const skipped: WriteBackSkip[] = []
+  const handled = new Set<string>()
   const byFile = new Map<string, FileWork[]>()
   const ids = referenceIds(diff, project)
 
@@ -2104,7 +2168,7 @@ export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBac
     if (!properties && !relations) {
       continue
     }
-    const context = new EntryContext(entry, skipped)
+    const context = new EntryContext(entry, skipped, handled)
     const construct: Construct | undefined = project.data[entry.type as keyof ProjectData]?.[entry.logicalId]
     if (construct === undefined) {
       // A resource the deploy removes has no construct to edit; only one the
@@ -2300,7 +2364,16 @@ export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBac
   const wroteRetryStrategy = (skip: WriteBackSkip) => applied.some(line =>
     line.type === skip.type && line.logicalId === skip.logicalId && line.property === 'retryStrategy')
   const reported = skipped.filter(skip => !(skip.property === '/doubleCheck' && wroteRetryStrategy(skip)))
-  return { files, applied, constructs, skipped: reported, imports }
+  // A relation entry is handled when every change folded onto its owner
+  // for it is.
+  const handledRelations = new Set(diff.flatMap(entry => {
+    const paths = entry.foldedInto === undefined ? [] : foldedRelationPaths(entry, diff, project, ids)
+    const owner = entry.foldedInto
+    return owner !== undefined && paths.length > 0 && paths.every(path => handled.has(relationChangeKey(owner, path)))
+      ? [`${entry.type}:${entry.logicalId}`]
+      : []
+  }))
+  return { files, applied, constructs, skipped: reported, imports, handledRelations }
 }
 
 /**

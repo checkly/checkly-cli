@@ -66,7 +66,11 @@ import { ValidationError } from '../../rest/errors.js'
 import { type DiffEntry, ProjectPlanDisabledError, ProjectPreviewNotSupportedError } from '../../rest/projects.js'
 import { Ok } from '../../services/check-parser/package-files/result.js'
 import { parseProject } from '../../services/project-parser.js'
-import { applyWriteBack } from '../../services/write-back/plan.js'
+import { applyWriteBack, setIdentityDigest } from '../../services/write-back/plan.js'
+import { AlertChannel } from '../../constructs/alert-channel.js'
+import { AlertChannelSubscription } from '../../constructs/alert-channel-subscription.js'
+import { EmailAlertChannel } from '../../constructs/email-alert-channel.js'
+import { Ref } from '../../constructs/ref.js'
 import { ApiCheck } from '../../constructs/api-check.js'
 import { ErrorDiagnostic } from '../../constructs/diagnostics.js'
 import { Project } from '../../constructs/project.js'
@@ -364,6 +368,154 @@ describe('pull', () => {
     expect(printed).toContain('Not updated · edit these by hand')
     expect(printed).toContain('! ApiCheck api  api.check.ts\n    alert channel subscriptions changed in Checkly')
     expect(printed).not.toContain('Nothing was changed in Checkly')
+  })
+
+  describe('a relation the write-back covers', () => {
+    /** Declares the check `api` again, its options holding `list` and its alert channels `fromId()` the ids `channels`. */
+    async function declareChannels (list: string, channels: number[]) {
+      const source = SOURCE.replace('method: \'GET\' },', `method: 'GET' },\n  ${list},`)
+      await fs.writeFile(file, list.includes('AlertChannel.')
+        ? source.replace('{ ApiCheck }', '{ AlertChannel, ApiCheck }')
+        : source, 'utf8')
+      project = new Project('my-project', { name: 'My Project' })
+      Session.project = project
+      Session.checkFileAbsolutePath = file
+      new ApiCheck('api', {
+        name: 'API',
+        request: { url: 'https://example.com', method: 'GET' },
+        alertChannels: channels.map(id => AlertChannel.fromId(id)),
+      })
+      Session.checkFileAbsolutePath = undefined
+      vi.mocked(parseProject).mockResolvedValue(project)
+    }
+
+    const subscription = (id: string) => ({ alertChannel: { $id: id }, activated: true })
+    const path = (id: string) => `/alertChannels/${setIdentityDigest({ $id: id }).slice(0, 6)}`
+    /** The check with its folded relation changes, Checkly holding the channels `live`. */
+    const owner = (changes: NonNullable<DiffEntry['changes']>, live: number[]): DiffEntry => ({
+      ...remoteEdit,
+      changes,
+      before: {
+        ...remoteEdit.before as object,
+        name: 'API',
+        alertChannelSubscriptions: live.map((id, index) => ({ id: index, alertChannelId: id, checkId: 'a1', activated: true })),
+      },
+    })
+    /** The relation entry of the check's subscription to channel `id`, as the check declares it. */
+    const subscriptionEntry = (id: number, entry: Pick<DiffEntry, 'action'> & Partial<DiffEntry>): DiffEntry => ({
+      type: 'alert-channel-subscription',
+      logicalId: `check-alert-channel-subscription#api#alert-channel-${id}`,
+      foldedInto: { type: 'check', logicalId: 'api' },
+      ...entry,
+    })
+    /** The subscription to channel 7 that Checkly removed, which a deploy creates again. */
+    const removedSubscription = subscriptionEntry(7, { action: 'CREATE', origin: 'remote' })
+
+    it('writes a removal made in Checkly, and does not list it again as not updated', async () => {
+      await declareChannels('alertChannels: [AlertChannel.fromId(7)]', [7])
+      planResolves([
+        owner([{ path: path('7'), origin: 'remote', before: subscription('7') }], []),
+        removedSubscription,
+      ])
+      const ctx = createCommandContext({ force: true })
+
+      await Pull.prototype.run.call(ctx as any)
+
+      expect(await fs.readFile(file, 'utf8')).toContain('  alertChannels: [],\n')
+      const printed = ctx.logged.join('\n')
+      expect(printed).not.toContain('Not updated')
+      expect(printed).not.toContain('changed in Checkly')
+    })
+
+    it('writes an addition made in Checkly, with nothing listed as not updated', async () => {
+      await declareChannels('alertChannels: []', [])
+      planResolves([
+        owner([{ path: path('9'), origin: 'unmanaged', before: subscription('9') }], [9]),
+        {
+          type: 'alert-channel-subscription', logicalId: 'unmanaged/check/api/0', physicalId: 0, action: 'DELETE',
+          origin: 'unmanaged', foldedInto: { type: 'check', logicalId: 'api' },
+        },
+      ])
+      const ctx = createCommandContext({ force: true })
+
+      await Pull.prototype.run.call(ctx as any)
+
+      expect(await fs.readFile(file, 'utf8')).toContain('  alertChannels: [AlertChannel.fromId(9)],\n')
+      expect(ctx.logged.join('\n')).not.toContain('Not updated')
+    })
+
+    it('still lists a switch-off only the relation\'s entry reports, beside an addition it writes', async () => {
+      // An older Checkly reports the switch-off of channel 7 on the
+      // subscription alone, folding it onto the check as the code's.
+      await declareChannels('alertChannels: [AlertChannel.fromId(7)]', [7])
+      planResolves([
+        owner([
+          { path: path('7'), origin: 'code', after: subscription('7') },
+          { path: path('9'), origin: 'unmanaged', before: subscription('9') },
+        ], [7, 9]),
+        subscriptionEntry(7, {
+          action: 'UPDATE', changes: [{ path: '/activated', origin: 'remote', before: true, after: false }],
+        }),
+      ])
+      const ctx = createCommandContext({ force: true })
+
+      await Pull.prototype.run.call(ctx as any)
+
+      expect(await fs.readFile(file, 'utf8'))
+        .toContain('  alertChannels: [AlertChannel.fromId(7), AlertChannel.fromId(9)],\n')
+      expect(ctx.logged.join('\n')).toContain('! ApiCheck api  api.check.ts\n    alert channel subscriptions changed in Checkly')
+    })
+
+    it('lists a subscription the code declares outside the list, beside an addition it writes', async () => {
+      await declareChannels('alertChannels: [AlertChannel.fromId(9)]', [9])
+      new EmailAlertChannel('ops', { address: 'ops@example.com' })
+      new AlertChannelSubscription('my-sub', {
+        alertChannelId: Ref.from('ops'), checkId: Ref.from('api'), activated: true,
+      })
+      planResolves([
+        owner([
+          {
+            path: `/alertChannels/${setIdentityDigest({ $ref: 'ops' }).slice(0, 6)}`,
+            origin: 'remote',
+            before: { alertChannel: { $ref: 'ops' }, activated: true },
+          },
+          { path: path('10'), origin: 'unmanaged', before: subscription('10') },
+        ], [9, 10]),
+        { type: 'alert-channel', logicalId: 'ops', physicalId: 11, action: 'UNCHANGED' },
+        {
+          type: 'alert-channel-subscription', logicalId: 'my-sub', action: 'CREATE', origin: 'remote',
+          foldedInto: { type: 'check', logicalId: 'api' },
+        },
+      ])
+      const ctx = createCommandContext({ force: true })
+
+      await Pull.prototype.run.call(ctx as any)
+
+      expect(await fs.readFile(file, 'utf8'))
+        .toContain('  alertChannels: [AlertChannel.fromId(9), AlertChannel.fromId(10)],\n')
+      expect(ctx.logged.join('\n')).toContain('! ApiCheck api  api.check.ts\n    alert channel subscriptions changed in Checkly')
+    })
+
+    it('lists a removal it refuses once, by its reason', async () => {
+      await declareChannels('alertChannels: channels', [7])
+      planResolves([
+        owner([{ path: path('7'), origin: 'remote', before: subscription('7') }], []),
+        removedSubscription,
+      ])
+      const ctx = createCommandContext()
+
+      await Pull.prototype.run.call(ctx as any)
+
+      const printed = ctx.logged.join('\n')
+      expect(printed).toContain([
+        '! ApiCheck api  api.check.ts',
+        '    alertChannels  alertChannels is not a literal list this tool can edit (the variable channels); '
+        + 'edit it by hand',
+        '',
+      ].join('\n'))
+      expect(printed).not.toContain('alert channel subscriptions changed in Checkly')
+      expect(printed).toContain('Nothing in the code could be updated automatically, so nothing was changed.')
+    })
   })
 
   it('lists a check deleted in Checkly once, not again for the relations it lost', async () => {

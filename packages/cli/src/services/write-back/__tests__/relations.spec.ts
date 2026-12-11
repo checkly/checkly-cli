@@ -4,11 +4,13 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { AlertChannel } from '../../../constructs/alert-channel.js'
+import { AlertChannelSubscription } from '../../../constructs/alert-channel-subscription.js'
 import { ApiCheck } from '../../../constructs/api-check.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
 import { EmailAlertChannel } from '../../../constructs/email-alert-channel.js'
 import { PrivateLocation } from '../../../constructs/private-location.js'
 import { Project } from '../../../constructs/project.js'
+import { Ref } from '../../../constructs/ref.js'
 import { Session } from '../../../constructs/session.js'
 import type { DiffChange, DiffEntry } from '../../../rest/projects.js'
 import { detectStyle, listText } from '../literal-edit.js'
@@ -538,6 +540,29 @@ describe('what is refused or offered', () => {
     ])])
     expect(result.skipped.map(describeSkip)).toEqual(['check api: Checkly did not report its current state'])
     expect(written(result)).toEqual([['alertChannels', '[emailChannel]', '[emailChannel, pagerChannel]', undefined]])
+  })
+
+  it('reports a relation whose folded changes it handled, and not one the code declares outside the list', async () => {
+    await declareCheck('\n  alertChannels: [emailChannel],', { alertChannels: [email] })
+    await declare('subscription.ts', 'export {}\n', () => new AlertChannelSubscription('pager-sub', {
+      alertChannelId: Ref.from('pager'), checkId: Ref.from('api'), activated: true,
+    }))
+    const owner = { type: 'check', logicalId: 'api' }
+    const result = await plan([
+      checkEntry([
+        switchedOff({ $ref: 'email' }),
+        removedRemotely('alertChannels', { $ref: 'pager' }, channel({ $ref: 'pager' })),
+      ], { channels: [] }),
+      {
+        type: 'alert-channel-subscription', logicalId: 'check-alert-channel-subscription#api#email', action: 'UPDATE',
+        changes: [{ path: '/activated', origin: 'remote', before: true, after: false }], foldedInto: owner,
+      },
+      { type: 'alert-channel-subscription', logicalId: 'pager-sub', action: 'CREATE', origin: 'remote', foldedInto: owner },
+    ])
+    expect(written(result)).toEqual([[
+      'alertChannels', '[emailChannel]', '[]', 'the alert channel \'email\' was switched off in Checkly, so it is removed',
+    ]])
+    expect(result.handledRelations).toEqual(new Set(['alert-channel-subscription:check-alert-channel-subscription#api#email']))
   })
 
   it('offers a slug name removed in Checkly, and nothing for an id the list spells by slug', async () => {

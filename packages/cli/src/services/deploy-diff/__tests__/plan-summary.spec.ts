@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { DiffEntry } from '../../../rest/projects.js'
+import type { DiffChange, DiffEntry } from '../../../rest/projects.js'
 import {
   driftLines,
   findDrift,
@@ -199,20 +199,57 @@ describe('findDrift', () => {
     ], options)).toEqual([{ type: 'check', logicalId: 'gone', deleted: true, paths: [] }])
   })
 
-  it('reports a relation\'s drift on the resource it is folded into, once', () => {
+  it('reports a relation\'s drift on the resource it is folded into, once, by the list', () => {
     const owner = { type: 'check', logicalId: 'api' }
     expect(findDrift([
       {
         ...owner,
         action: 'UPDATE',
-        changes: [{ path: '/alertChannels/0', origin: 'remote', before: { ref: 'ops' } }],
+        changes: [
+          { path: '/name', origin: 'remote', before: 'API', after: 'Renamed' },
+          { path: '/alertChannels/a1b2c3', origin: 'remote', before: { alertChannel: { $ref: 'ops' }, activated: true } },
+          { path: '/alertChannels/d4e5f6', origin: 'remote', before: { alertChannel: { $id: '7' }, activated: true } },
+          { path: '/privateLocations/0a1b2c', origin: 'remote', before: { privateLocation: { $ref: 'dc' } } },
+        ],
       },
       { type: 'alert-channel-subscription', logicalId: 'api#ops', action: 'CREATE', origin: 'remote', foldedInto: owner },
-    ], options)).toEqual([{
-      ...owner,
-      deleted: false,
-      paths: ['/alertChannels/0', 'alert-channel-subscription'],
-    }])
+      {
+        type: 'private-location-check-assignment',
+        logicalId: 'api#dc',
+        action: 'CREATE',
+        origin: 'remote',
+        foldedInto: owner,
+      },
+    ], options)).toEqual([{ ...owner, deleted: false, paths: ['/name', '/alertChannels', '/privateLocations'] }])
+  })
+
+  it('names a subscription switched off in Checkly by the list, from either entry', () => {
+    const owner = { type: 'check-group', logicalId: 'group' }
+    const switchedOff: DiffChange = {
+      path: '/alertChannels/a1b2c3',
+      origin: 'remote',
+      before: { alertChannel: { $ref: 'ops' }, activated: true },
+      after: { alertChannel: { $ref: 'ops' }, activated: false },
+    }
+    const subscription: DiffEntry = {
+      type: 'alert-channel-subscription',
+      logicalId: 'group#ops',
+      action: 'UPDATE',
+      changes: [{ path: '/activated', origin: 'remote', before: true, after: false }],
+      foldedInto: owner,
+    }
+    const expected = [{ ...owner, deleted: false, paths: ['/alertChannels'] }]
+    expect(findDrift([{ ...owner, action: 'UPDATE', changes: [switchedOff] }, subscription], options)).toEqual(expected)
+    // An older Checkly reports the switch-off on the subscription alone.
+    expect(findDrift([{ ...owner, action: 'UNCHANGED' }, subscription], options)).toEqual(expected)
+  })
+
+  it('says once in the --fail-on-drift lines which lists were changed in Checkly', () => {
+    const owner = { type: 'check', logicalId: 'api' }
+    expect(driftLines(findDrift([
+      { ...owner, action: 'UPDATE', changes: [{ path: '/alertChannels/a1b2c3', origin: 'remote', before: {} }] },
+      { type: 'alert-channel-subscription', logicalId: 'api#ops', action: 'CREATE', origin: 'remote', foldedInto: owner },
+    ], options), options)).toEqual(['Check: api was changed in Checkly (/alertChannels); this deploy would overwrite it'])
   })
 
   it('leaves relations the project does not manage alone, pruned or not', () => {
