@@ -227,10 +227,34 @@ export function applyEdits (
   const used = new Set<string>()
   const modules: Rendered['modules'][number][] = []
   const importing: SourceEdit[] = []
+  // A file imports a module's default export under one local. Edits
+  // rendered with different codegen contexts may have bound it to different
+  // ones (a name another construct took in one of them), so the first edit
+  // written picks it, and one that calls it something else is skipped
+  // rather than written with a name the file would not bind.
+  const defaultLocals = new Map<string, string>()
+  const defaultClash = (entry: Rendered, chosen: Map<string, string>): string | undefined => {
+    for (const need of entry.modules) {
+      const local = need.name === 'default' ? chosen.get(need.specifier) : undefined
+      if (local !== undefined && local !== need.alias) {
+        return `another edit imports the default export of '${need.specifier}' as ${local};`
+          + ' edit this reference by hand'
+      }
+    }
+    return undefined
+  }
+  const chooseDefaults = (entry: Rendered, chosen: Map<string, string>) => {
+    for (const need of entry.modules) {
+      if (need.name === 'default' && need.alias !== undefined && !chosen.has(need.specifier)) {
+        chosen.set(need.specifier, need.alias)
+      }
+    }
+  }
   const accept = (entry: Rendered, previous?: string) => {
     const { edit, text: rendered, form, expected, expression } = entry
     applied.push({ path: edit.path, value: edit.value, previous, rendered, form, expected, expression })
     entry.needs.forEach(name => used.add(name))
+    chooseDefaults(entry, defaultLocals)
     if (entry.modules.length > 0) {
       importing.push(edit)
     }
@@ -242,7 +266,7 @@ export function applyEdits (
   }
 
   for (const entry of replacements) {
-    const reason = refusal(entry)
+    const reason = refusal(entry) ?? defaultClash(entry, defaultLocals)
     if (reason !== undefined) {
       skip(entry.edit, reason)
     } else if (!claim(entry.splice)) {
@@ -253,10 +277,15 @@ export function applyEdits (
   }
 
   for (const [parent, pending] of insertions) {
+    // The insertions into one object are written together, so each is
+    // checked against the default locals of those before it too.
+    const batchDefaults = new Map(defaultLocals)
     const allowed = pending.filter(entry => {
-      const reason = refusal(entry)
+      const reason = refusal(entry) ?? defaultClash(entry, batchDefaults)
       if (reason !== undefined) {
         skip(entry.edit, reason)
+      } else {
+        chooseDefaults(entry, batchDefaults)
       }
       return reason === undefined
     })

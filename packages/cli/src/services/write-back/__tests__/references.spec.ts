@@ -455,3 +455,108 @@ module.exports.nested = nested
     ])
   })
 })
+
+describe('WriteBackReferences default exports', () => {
+  /** Declares a group in `name`, which loading saw export it by each of `exportNames`. */
+  const declareExported = async (name: string, text: string, logicalId: string, exportNames: string[]) => {
+    const file = await declare(name, text, () => {
+      new CheckGroupV2(logicalId, { name: logicalId === 'fallback' ? 'Fallback' : logicalId })
+    })
+    for (const exportName of exportNames) {
+      Session.constructExports.push({ type: 'check-group', logicalId, filePath: file, exportName })
+    }
+    return file
+  }
+  const rebuild = (ids: Record<string, number>) => new WriteBackReferences({
+    diff: Object.entries(ids).map(([id, physicalId]) => entry('check-group', id, physicalId)),
+    project,
+    cwd: dir,
+  })
+  const build = (genfile: GeneratedFile, context: Context, value: unknown) =>
+    context.importFriendVariable(context.lookupFriendCheckGroup(value as number), genfile)
+  /** Edits the group of the `api` check in `text` (as the file `name`) to the group with id `value`. */
+  const editGroup = (references: WriteBackReferences, text: string, value: number, name = apiFile) => {
+    const source = parseSource(name, text)
+    const options = findConstructOptions(source, 'api', new Set(['ApiCheck']))
+    const { context, friends } = references.forConstruct(source, options)
+    return applyEdits(source, options, [{ path: ['group'], value, helper: 'reference', reference: { context, friends, build } }])
+  }
+
+  beforeEach(async () => {
+    await declareExported('fallback.ts', `import { CheckGroupV2 } from 'checkly/constructs'
+
+export default new CheckGroupV2('fallback', { name: 'Fallback' })
+`, 'fallback', ['default'])
+    await declareExported('kept.ts', `import { CheckGroupV2 } from 'checkly/constructs'
+
+const keptGroup = new CheckGroupV2('kept', { name: 'Kept' })
+export default keptGroup
+`, 'kept', ['default'])
+    // Exported by name and as the default: the name wins.
+    await declareExported('both.ts', `import { CheckGroupV2 } from 'checkly/constructs'
+
+export const bothGroup = new CheckGroupV2('both', { name: 'Both' })
+export default bothGroup
+`, 'both', ['default', 'bothGroup'])
+    // Loading saw only the default export, but the source exports the
+    // variable by name too: the name still wins.
+    await declareExported('declared.ts', `import { CheckGroupV2 } from 'checkly/constructs'
+
+export const declaredGroup = new CheckGroupV2('declared', { name: 'Declared' })
+export default declaredGroup
+`, 'declared', ['default'])
+  })
+
+  it('refers to a construct its file exports only as the default, bound to its variable or a derived name', () => {
+    const { source, options } = edited()
+    const { friends } = rebuild({ fallback: 60, kept: 61, both: 62, declared: 63 }).forConstruct(source, options)
+    expect(friends.map(({ logicalId, exportName, local }) => [logicalId, exportName, local])).toEqual([
+      ['fallback', 'default', 'fallbackGroup'],
+      ['kept', 'default', 'keptGroup'],
+      ['both', 'bothGroup', undefined],
+      ['declared', 'declaredGroup', undefined],
+    ])
+  })
+
+  it('adds a default import, or reuses an existing one under its local', () => {
+    const references = rebuild({ fallback: 60, kept: 61 })
+    const added = editGroup(references, API, 60)
+    expect(added.skipped).toEqual([])
+    expect(added.text).toContain(`import { ApiCheck, CheckGroupV2 } from 'checkly/constructs'
+import fallbackGroup from './fallback'
+`)
+    expect(added.text).toContain('  group: fallbackGroup,\n')
+    const existing = `import myGroup from './kept'\n${API}`
+    const reused = editGroup(references, existing, 61)
+    expect(reused.skipped).toEqual([])
+    expect(reused.imports).toEqual([])
+    expect(reused.text).toBe(existing.replace('  group: null,\n', '  group: myGroup,\n'))
+    // `import { default as … }` binds the default export too.
+    const aliased = editGroup(references, `import { default as other } from './kept'\n${API}`, 61)
+    expect(aliased.text).toContain('  group: other,\n')
+  })
+
+  it('adds a default import in front of the braces of an existing import of the module', () => {
+    const text = `import { helper } from './kept'\n${API}`
+    const result = editGroup(rebuild({ kept: 61 }), text, 61)
+    expect(result.skipped).toEqual([])
+    expect(result.text).toContain('import keptGroup, { helper } from \'./kept\'\n')
+    expect(result.text).toContain('  group: keptGroup,\n')
+  })
+
+  it('refuses a default export in a CommonJS file, which would have to require it', () => {
+    const text = `const { ApiCheck } = require('checkly/constructs')
+
+new ApiCheck('api', {
+  name: 'API',
+  group: null,
+})
+`
+    const result = editGroup(rebuild({ kept: 61 }), text, 61, path.join(dir, 'api.check.js'))
+    expect(result.applied).toEqual([])
+    expect(result.skipped.map(skipped => skipped.reason)).toEqual([
+      'CheckGroupV2 \'kept\' is the default export of \'./kept\', which this CommonJS file would have to require;'
+      + ' export it by name from \'./kept\' too and deploy again to write this change, or edit the reference by hand',
+    ])
+  })
+})

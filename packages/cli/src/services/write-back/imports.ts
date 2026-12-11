@@ -4,6 +4,7 @@ import type { TSESTree } from '@typescript-eslint/types'
 
 import { Session } from '../../constructs/session.js'
 import { type FileLoader, JitiFileLoader, MixedFileLoader } from '../../loader/index.js'
+import { isCommonJsFile } from '../module-syntax.js'
 import { indentationAt, lineEndingOf, quoteString } from './literal-edit.js'
 import {
   appendAfterLast,
@@ -213,9 +214,11 @@ export function resolvesTo (fromFile: string, specifier: string, target: string)
 export interface ModuleDeclaration {
   specifier: string
   /**
-   * Each binding: the name the module exports (none for a default or
-   * namespace binding), the local name, and whether it binds a type only,
-   * which takes the name but cannot stand for a value.
+   * Each binding: the name the module exports (`'default'` for a default
+   * import, none for a namespace import or a `require` of the whole module,
+   * whose value depends on how the module was compiled), the local name,
+   * and whether it binds a type only, which takes the name but cannot stand
+   * for a value.
    */
   bindings: { imported?: string, local: string, typeOnly?: boolean }[]
   /** Whether it is a `require`, which binds its names only once it has run, rather than a hoisted `import`. */
@@ -250,7 +253,9 @@ export function moduleDeclarations (program: TSESTree.Program): ModuleDeclaratio
               local: specifier.local.name,
               typeOnly: statement.importKind === 'type' || specifier.importKind === 'type',
             }
-          : { local: specifier.local.name, typeOnly: statement.importKind === 'type' }),
+          : specifier.type === 'ImportDefaultSpecifier'
+            ? { imported: 'default', local: specifier.local.name, typeOnly: statement.importKind === 'type' }
+            : { local: specifier.local.name, typeOnly: statement.importKind === 'type' }),
         required: false,
         end: statement.range[1],
       })
@@ -393,9 +398,12 @@ export function loadedModules (source: ParsedSource): string[] {
 
 /** A construct one of the user's files exports, which an expression references by name. */
 export interface ModuleImport {
-  /** The name the module exports it by. */
+  /** The name the module exports it by: `'default'` for its default export. */
   name: string
-  /** The name the expression calls it by, when the codegen had to give it another. */
+  /**
+   * The name the expression calls it by, when the codegen had to give it
+   * another; for a default export, always the name it is bound to.
+   */
   alias?: string
   /** The module's absolute path. */
   from: string
@@ -450,10 +458,31 @@ export function moduleBinding (source: ParsedSource, need: ModuleImport, before 
   if (usesIdentifier(source.program, local)) {
     return { kind: 'refused', reason: `${local} is already used for something else in this file` }
   }
+  // What a CommonJS `require` returns for a default export depends on how
+  // the module was compiled: the construct itself (`module.exports = …`) or
+  // an object holding it as `default`. Only the user can tell which. A
+  // module that is not CommonJS itself can export the construct by name
+  // too, which a `require` can destructure.
+  if (need.name === 'default' && isCommonJsEdited(source)) {
+    const fix = isCommonJsFile(need.from)
+      ? 'require it and edit the reference by hand'
+      : `export it by name from '${specifier}' too and deploy again to write this change, or edit the reference by hand`
+    return {
+      kind: 'refused',
+      reason: `${need.label} is the default export of '${specifier}', which this CommonJS file would have to require; ${fix}`,
+    }
+  }
   if (constructsDeclaration(source) === undefined) {
-    return { kind: 'refused', reason: `add \`import { ${specifierText(need)} } from '${specifier}'\` by hand` }
+    const imported = need.name === 'default' ? local : `{ ${specifierText(need)} }`
+    return { kind: 'refused', reason: `add \`import ${imported} from '${specifier}'\` by hand` }
   }
   return { kind: 'missing', specifier }
+}
+
+/** Whether the edited file is CommonJS, as `specifierFor` tells: a `.cjs` file, or one that requires `checkly/constructs`. */
+function isCommonJsEdited (source: ParsedSource): boolean {
+  return path.extname(source.path) === '.cjs'
+    || constructsDeclaration(source)?.statement.type === 'VariableDeclaration'
 }
 
 /** How a need is listed in an import's braces: `name`, or `name as alias`. */
@@ -506,8 +535,7 @@ export function specifierFor (source: ParsedSource, target: string, loader: File
   const stripped = SOURCE_EXTENSIONS.includes(extension)
     ? relative.slice(0, -extension.length)
     : relative
-  const commonjs = path.extname(source.path) === '.cjs'
-    || constructsDeclaration(source)?.statement.type === 'VariableDeclaration'
+  const commonjs = isCommonJsEdited(source)
   const style = precedent ?? (commonjs || loadsWithJiti(loader, source.path) ? 'none' : 'own')
   switch (style) {
     case 'none':
@@ -523,15 +551,18 @@ export function specifierFor (source: ParsedSource, target: string, loader: File
  * The edits that import `needs` (each one `moduleBinding` reported
  * missing). A module the file already names things from by a value import,
  * or by a destructuring `require` that runs before `before`, gets the new
- * names in that declaration's braces. Every other module gets one
- * statement of its own, on new lines after the file's last
+ * names in that declaration's braces, and a default export (`name`
+ * `'default'`, bound to `alias`) in front of the braces of such an import.
+ * Every other module gets one statement of its own (`import local, { … }`
+ * for a default export with named ones), on new lines after the file's last
  * top-level `import`, or for a CommonJS file its last top-level `require`
  * declaration that ends before `before` (the offset of the construct that
  * reads the names; a `require` binds them only once it has run), else its
  * `checkly/constructs` one. The statements take the module style, quotes and
  * semicolons of the `checkly/constructs` declaration. The new lines go after
  * the line the statement before them ends on, unless a comment runs on past
- * that line's end.
+ * that line's end. A CommonJS file gets no default export: `moduleBinding`
+ * refuses one.
  */
 export function appendModuleImports (
   source: ParsedSource,
@@ -556,27 +587,54 @@ export function appendModuleImports (
   const quote = text[quoted.range[0]] === '"' ? '"' : '\''
   const semicolon = text[statement.range[1] - 1] === ';' ? ';' : ''
   const lineEnding = lineEndingOf(text)
-  const modules = new Map<string, string[]>()
+  // A module has one default export; `applyEdits` passes each module's
+  // default export under a single local.
+  const modules = new Map<string, { local?: string, names: string[] }>()
   for (const need of needs) {
-    modules.set(need.specifier, [...modules.get(need.specifier) ?? [], specifierText(need)])
-  }
-  // A module the file already names things from gets the new names in the
-  // same braces.
-  const splices: Splice[] = []
-  for (const [specifier, names] of modules) {
-    const existing = namedDeclaration(source, specifier, before)
-    if (existing !== undefined) {
-      const spelled = existing.statement.type === 'VariableDeclaration' ? names.map(name => name.replace(' as ', ': ')) : names
-      splices.push(appendToDeclaration(source, existing, spelled))
-      modules.delete(specifier)
+    const entry = modules.get(need.specifier) ?? { names: [] }
+    modules.set(need.specifier, entry)
+    if (need.name !== 'default') {
+      entry.names.push(specifierText(need))
+    } else if (commonjs) {
+      throw new Error(`Cannot add a default import of '${need.specifier}' to a CommonJS file`)
+    } else {
+      entry.local ??= need.alias ?? need.name
     }
   }
-  if (modules.size === 0) {
+  // A module the file already names things from gets the new names in the
+  // same braces, and a default export in front of an import's braces.
+  const splices: Splice[] = []
+  const lines: string[] = []
+  for (const [specifier, entry] of modules) {
+    let { local, names } = entry
+    const existing = namedDeclaration(source, specifier, before)
+    if (existing !== undefined) {
+      if (names.length > 0) {
+        const spelled = existing.statement.type === 'VariableDeclaration'
+          ? names.map(name => name.replace(' as ', ': '))
+          : names
+        splices.push(appendToDeclaration(source, existing, spelled))
+        names = []
+      }
+      const takesDefault = existing.statement.type === 'ImportDeclaration'
+        && existing.statement.specifiers.every(binding => binding.type === 'ImportSpecifier')
+      if (local !== undefined && takesDefault) {
+        splices.push({ start: existing.open, end: existing.open, text: `${local}, ` })
+        local = undefined
+      }
+    }
+    const from = commonjs ? `require(${quoteString(specifier, quote)})` : `from ${quoteString(specifier, quote)}`
+    if (names.length > 0) {
+      lines.push(commonjs
+        ? `${statement.kind} { ${names.map(name => name.replace(' as ', ': ')).join(', ')} } = ${from}${semicolon}`
+        : `import ${local === undefined ? '' : `${local}, `}{ ${names.join(', ')} } ${from}${semicolon}`)
+    } else if (local !== undefined) {
+      lines.push(`import ${local} ${from}${semicolon}`)
+    }
+  }
+  if (lines.length === 0) {
     return splices
   }
-  const lines = [...modules].map(([specifier, names]) => commonjs
-    ? `${statement.kind} { ${names.map(name => name.replace(' as ', ': ')).join(', ')} } = require(${quoteString(specifier, quote)})${semicolon}`
-    : `import { ${names.join(', ')} } from ${quoteString(specifier, quote)}${semicolon}`)
   const end = anchor.range[1]
   const breakAt = text.indexOf('\n', end)
   const lineEnd = breakAt === -1 ? text.length : text[breakAt - 1] === '\r' ? breakAt - 1 : breakAt

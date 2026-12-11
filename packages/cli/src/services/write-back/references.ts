@@ -20,7 +20,7 @@ import {
 } from '../deploy-diff/import-shape.js'
 import { registerProjectStatusPageVersions } from '../deploy-diff/render.js'
 import { SourceIndex } from '../deploy-diff/source-index.js'
-import { ownExportName } from '../deploy-diff/variable-names.js'
+import { exportsAsDefault, ownExportName } from '../deploy-diff/variable-names.js'
 import { isCommonJs } from '../module-syntax.js'
 import { isRelative, loadedModules, moduleCandidates, resolvesTo } from './imports.js'
 import {
@@ -60,7 +60,11 @@ export interface ReferenceFriend extends ConstructExport {
 export type Classification =
   /** Not a construct of the project: the codegen writes `<Class>.fromId(…)`. */
   | { kind: 'fromId' }
-  /** A construct of the project the edited file can refer to by `friend.exportName`. */
+  /**
+   * A construct of the project the edited file can refer to by
+   * `friend.exportName`, or for a default export (`'default'`) by a default
+   * import bound to `friend.local`.
+   */
   | { kind: 'variable', friend: ReferenceFriend }
   | { kind: 'refused', reason: string }
 
@@ -270,7 +274,8 @@ export interface WriteBackReferencesOptions {
  * physical id for, and, when the file that declares it exports it, the name
  * it does so by. The name comes from what loading the check files saw that
  * file export, or else from an ESM or CommonJS export of the construct's
- * variable in its source.
+ * variable in its source. A construct the file exports by no name, but as
+ * its default export (as loading saw it), has the name `'default'`.
  *
  * Files are read from disk, except those the write-back has already edited
  * in this run (`setText`): an import it added to one of them can close an
@@ -317,8 +322,11 @@ export class WriteBackReferences {
         const source = member.file === undefined ? undefined : this.#source(member.file)
         return source === undefined ? undefined : declarationOf(source, member.construct)
       }
+      // A default export is taken last: a name of its own is what other code
+      // most likely imports the construct by already.
       member.exportName = ownExportName(exports, member.type, member.logicalId, member.file, () => declared()?.variable)
         ?? declared()?.exportName
+        ?? (exportsAsDefault(exports, member.type, member.logicalId, member.file) ? 'default' : undefined)
     }
     this.#members = members
   }
@@ -388,8 +396,8 @@ export class WriteBackReferences {
    * How the construct at `constructOffset` in `editedFile` can refer to the
    * resource of `type` with `physicalId`, or why it cannot: a construct of
    * the edited file by its variable when declared above that offset, one of
-   * another file by the name that file exports it by, unless that file
-   * imports the edited one.
+   * another file by the name that file exports it by (or by a default
+   * import, for its default export), unless that file imports the edited one.
    */
   classify (
     type: string,
@@ -450,6 +458,15 @@ export class WriteBackReferences {
         reason: `${shown} imports this file${through}; importing the ${label} from it would make the two`
           + ' import each other, so edit the reference by hand',
       }
+    }
+    if (exportName === 'default') {
+      // The edited file binds a default export to a name of its choosing:
+      // the variable the declaring file holds the construct in, else the
+      // name `checkly import` would give it.
+      const source = this.#source(member.file)
+      const local = (source === undefined ? undefined : declarationOf(source, member.construct)?.variable)
+        ?? suggestedName(member)
+      return { kind: 'variable', friend: { ...friendOf(member, exportName), local } }
     }
     return { kind: 'variable', friend: friendOf(member, exportName) }
   }

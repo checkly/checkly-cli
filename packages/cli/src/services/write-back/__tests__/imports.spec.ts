@@ -180,6 +180,44 @@ describe('moduleBinding', () => {
   })
 })
 
+describe('moduleBinding of a default export', () => {
+  const file = at('src', 'api.check.ts')
+  const defaultNeed = need({ name: 'default', alias: 'backendGroup' })
+  const binding = (text: string, name = file) => moduleBinding(parseSource(name, text), defaultNeed)
+
+  it('reuses a default import of the module under its local, and never a named or namespace one', () => {
+    expect(binding(`${ESM}import backend from './groups'\n`)).toEqual({ kind: 'bound', local: 'backend' })
+    expect(binding(`${ESM}import { default as backend } from './groups'\n`)).toEqual({ kind: 'bound', local: 'backend' })
+    expect(binding(`${ESM}import { other } from './groups'\n`)).toEqual({ kind: 'missing', specifier: './groups' })
+    expect(binding(`${ESM}import * as groups from './groups'\n`)).toEqual({ kind: 'missing', specifier: './groups' })
+  })
+
+  it('refuses one in a CommonJS file, where what a require returns for it depends on how the module was compiled', () => {
+    const reason = 'CheckGroupV2 \'backend\' is the default export of \'./groups\', which this CommonJS file would'
+      + ' have to require; export it by name from \'./groups\' too and deploy again to write this change,'
+      + ' or edit the reference by hand'
+    expect(binding(CJS, at('src', 'api.check.js'))).toEqual({ kind: 'refused', reason })
+    // A CommonJS module's default export is `module.exports` itself, which has no name to export it by.
+    const cjsNeed = need({ name: 'default', alias: 'backendGroup', from: at('src', 'groups.cjs') })
+    expect(moduleBinding(parseSource(at('src', 'api.check.js'), CJS), cjsNeed)).toEqual({
+      kind: 'refused',
+      reason: 'CheckGroupV2 \'backend\' is the default export of \'./groups\', which this CommonJS file would'
+        + ' have to require; require it and edit the reference by hand',
+    })
+    expect(binding(`const groups = require('./groups')\n${CJS}`, at('src', 'api.check.js')))
+      .toEqual({ kind: 'refused', reason })
+    expect(binding('const c = require(\'checkly/constructs\')\n', at('src', 'api.check.cjs')))
+      .toEqual({ kind: 'refused', reason })
+  })
+
+  it('spells the import to add by hand as a default import', () => {
+    expect(binding(`import * as checkly from 'checkly/constructs'\n`)).toEqual({
+      kind: 'refused',
+      reason: 'add `import backendGroup from \'./groups\'` by hand',
+    })
+  })
+})
+
 describe('specifierFor', () => {
   const specifier = (file: string, text: string, target = GROUPS) => specifierFor(parseSource(file, text), target)
 
@@ -344,6 +382,39 @@ describe('appendModuleImports', () => {
     expect(appendModuleImports(parseSource(at('a.ts'), ESM), [])).toEqual([])
     expect(appendModuleImports(parseSource(at('a.ts'), 'import * as c from \'checkly/constructs\'\n'),
       [{ name: 'x', specifier: './x' }])).toEqual([])
+  })
+
+  it('adds a default import on a line of its own, or with the named imports of the same module', () => {
+    const text = 'import { ApiCheck } from \'checkly/constructs\';\n'
+    expect(append(at('src', 'api.check.ts'), text, [
+      { name: 'default', alias: 'backendGroup', specifier: './groups' },
+      { name: 'default', alias: 'service', specifier: './services' },
+      { name: 'frontendGroup', specifier: './groups' },
+    ])).toBe([
+      'import { ApiCheck } from \'checkly/constructs\';',
+      'import backendGroup, { frontendGroup } from \'./groups\';',
+      'import service from \'./services\';',
+      '',
+    ].join('\n'))
+  })
+
+  it('adds a default import in front of the braces of a value import of the module', () => {
+    expect(append(at('src', 'api.check.ts'), [
+      'import { ApiCheck } from \'checkly/constructs\'',
+      'import { page } from \'./pages\'',
+      'import type { Group } from \'./groups\'',
+      '',
+    ].join('\n'), [
+      { name: 'default', alias: 'mainPage', specifier: './pages' },
+      { name: 'api', specifier: './pages' },
+      { name: 'default', alias: 'backendGroup', specifier: './groups' },
+    ])).toBe([
+      'import { ApiCheck } from \'checkly/constructs\'',
+      'import mainPage, { page, api } from \'./pages\'',
+      'import type { Group } from \'./groups\'',
+      'import backendGroup from \'./groups\'',
+      '',
+    ].join('\n'))
   })
 
   it('adds a name to the braces of a module the file already imports from, or requires before the construct', () => {
