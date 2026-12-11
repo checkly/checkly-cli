@@ -1644,8 +1644,11 @@ new StatusPageV3AutomationRule('rule', {
         entry('maintenance-window', 'mw2', { repeatInterval: 2, repeatUnit: 'WEEK' }, [
           remote('/repeatInterval', 1, 2), remote('/repeatUnit', 'DAY', 'WEEK'),
         ]),
-        entry('status-page', 'v2', { name: 'V2 renamed', cards: [{ name: 'Card 2' }] }, [
-          remote('/name', 'V2', 'V2 renamed'), remote('/cards/0/name', 'Card', 'Card 2'),
+        entry('status-page', 'v2', {
+          name: 'V2 renamed', logoDark: 'https://example.com/dark.png', cards: [{ name: 'Card 2' }],
+        }, [
+          remote('/name', 'V2', 'V2 renamed'), remote('/logoDark', null, 'https://example.com/dark.png'),
+          remote('/cards/0/name', 'Card', 'Card 2'),
         ]),
         entry('status-page', 'v3', {
           version: 3, themeColors: { light: { bodyBackgroundColor: '#000' }, dark: { bodyBackgroundColor: '#111' } },
@@ -1688,6 +1691,7 @@ new StatusPageV3AutomationRule('rule', {
       ['mw', 'repeatUnit', '\'DAY\'', '\'WEEK\''],
       ['mw', 'repeatEndsAt', undefined, 'new Date(\'2026-03-01T00:00:00.000Z\')'],
       ['v2', 'name', '\'V2\'', '\'V2 renamed\''],
+      ['v2', 'logoDark', undefined, '\'https://example.com/dark.png\''],
       ['v3', 'themeColors.light.bodyBackgroundColor', '\'#fff\'', '\'#000\''],
       ['svc', 'name', '\'Svc\'', '\'Service\''],
       ['comp', 'showHistoricalData', undefined, 'false'],

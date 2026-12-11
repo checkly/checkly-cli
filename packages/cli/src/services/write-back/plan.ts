@@ -718,7 +718,7 @@ const MAINTENANCE_WINDOW_RULES: Rule[] = [
 ]
 // A v2 status page's cards hold references to its services.
 const STATUS_PAGE_KEYS = [
-  'name', 'url', 'customDomain', 'logo', 'redirectTo', 'favicon', 'defaultTheme',
+  'name', 'url', 'customDomain', 'logo', 'logoDark', 'redirectTo', 'favicon', 'defaultTheme',
 ] as const satisfies readonly (keyof StatusPageProps)[]
 const STATUS_PAGE_RULES: Rule[] = [
   ...STATUS_PAGE_KEYS.map(key => identity(key)),
