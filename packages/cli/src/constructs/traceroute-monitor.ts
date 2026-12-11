@@ -97,9 +97,7 @@ export class TracerouteMonitor extends Monitor {
     for (const [index, assertion] of (this.request.assertions ?? []).entries()) {
       // One problem per assertion: the numeric check only runs when the traceroute
       // validator accepted the assertion.
-      const reported = diagnostics.observations.length
-      validateTracerouteAssertion(diagnostics, assertion, index)
-      if (diagnostics.observations.length === reported) {
+      if (!validateTracerouteAssertion(diagnostics, assertion, index)) {
         validateNumericAssertion(diagnostics, assertion, index, numericBuilderForTracerouteAssertion)
       }
     }

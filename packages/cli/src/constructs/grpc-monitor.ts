@@ -106,9 +106,7 @@ export class GrpcMonitor extends Monitor {
     for (const [index, assertion] of (this.request.assertions ?? []).entries()) {
       // One problem per assertion: the numeric check only runs when the gRPC
       // validator accepted the assertion.
-      const reported = diagnostics.observations.length
-      validateGrpcAssertion(diagnostics, assertion, index)
-      if (diagnostics.observations.length === reported) {
+      if (!validateGrpcAssertion(diagnostics, assertion, index)) {
         validateNumericAssertion(diagnostics, assertion, index, numericBuilderForGrpcAssertion)
       }
     }

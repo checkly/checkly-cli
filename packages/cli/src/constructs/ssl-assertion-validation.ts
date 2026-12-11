@@ -1,7 +1,7 @@
 import { Diagnostics } from './diagnostics.js'
 import { addAssertionDiagnostic, quotedKeys } from './internal/assertion-validation.js'
 import { TargetValueType } from './internal/assertion-grammar.js'
-import { isSslNumericTarget, sslComparisonsForSource, sslPropertyValueType } from './ssl-assertion-grammar.js'
+import { sslComparisonsForSource, sslPropertyValueType } from './ssl-assertion-grammar.js'
 import { SslAssertion } from './ssl-assertion.js'
 
 // The comparisons the backend accepts. The `>=` operator and the regex operator are both
@@ -64,17 +64,19 @@ function formatValue (value: string): string {
 /**
  * Reports a target that is not of the value type its source or property expects.
  *
- * Target *values* are checked where the accepted set is universal — booleans are two
- * values, numbers are a total predicate — so a typo is a pure footgun the backend will not
- * catch: it accepts any target string at deploy and simply never matches at evaluation,
- * leaving an assertion that looks configured but silently never fires.
+ * A boolean target is checked here: there are two values, so a typo is a pure footgun
+ * the backend will not catch: it accepts any target string at deploy and simply never
+ * matches at evaluation, leaving an assertion that looks configured but silently never
+ * fires. A numeric target only gets the non-string check here; whether it is a number
+ * the builder can write is checked by the shared numeric assertion check, which
+ * SslMonitor runs when this validator reports nothing.
  *
  * The closed *enumerated* sets (tlsVersion, signatureAlgorithm) are deliberately not
  * checked: the builder's typed operators already constrain them, and restating their
  * members here would duplicate the value unions.
  */
 function validateTargetValue (
-  diagnostics: Diagnostics,
+  report: (message: string) => void,
   assertion: SslAssertion,
   location: string,
   valueType: TargetValueType | undefined,
@@ -87,7 +89,7 @@ function validateTargetValue (
   const target: unknown = assertion.target
   if (typeof target !== 'string') {
     if (valueType !== undefined) {
-      addAssertionDiagnostic(diagnostics,
+      report(
         `The ${subject} assertion at "${location}" must compare against a ${valueType} written as a string, `
         + `but got ${JSON.stringify(target) ?? String(target)}.`)
     }
@@ -95,15 +97,9 @@ function validateTargetValue (
   }
 
   if (valueType === 'boolean' && target !== 'true' && target !== 'false') {
-    addAssertionDiagnostic(diagnostics,
+    report(
       `The ${subject} assertion at "${location}" must compare against "true" or "false", `
       + `but got "${target}".`)
-  }
-
-  if (valueType === 'number' && !isSslNumericTarget(target)) {
-    addAssertionDiagnostic(diagnostics,
-      `The ${subject} assertion at "${location}" must compare against a number, `
-      + `but got ${formatValue(target)}.`)
   }
 }
 
@@ -114,57 +110,65 @@ function validateTargetValue (
  * Assertions written as plain object literals bypass SslAssertionBuilder and are
  * type-legal, because the fields are declared as plain strings. The backend rejects an
  * unknown source, an unknown property or an operator not allowed for the property with
- * a 400; a boolean or numeric property whose target is not of that type is accepted at
- * deploy but never matches at evaluation, so it is reported too.
+ * a 400; a boolean property whose target is not a boolean, or a target that is not a
+ * string, is accepted at deploy but never matches at evaluation, so it is reported too.
+ *
+ * @returns whether a problem was reported.
  */
 export function validateSslAssertion (
   diagnostics: Diagnostics,
   assertion: SslAssertion,
   index: number,
-): void {
+): boolean {
   const location = `request.assertions[${index}]`
+  let reported = false
+  const report = (message: string) => {
+    addAssertionDiagnostic(diagnostics, message)
+    reported = true
+  }
 
   const rule = Object.hasOwn(rules, assertion.source)
     ? rules[assertion.source as SslAssertion['source']]
     : undefined
   if (rule === undefined) {
-    addAssertionDiagnostic(diagnostics,
+    report(
       `The assertion at "${location}" has an unknown source "${assertion.source}". `
       + `Expected one of ${quotedKeys(rules)}.`)
-    return
+    return reported
   }
 
   if (!isPropertyScoped(rule)) {
     if (!Object.hasOwn(rule.comparisons, assertion.comparison)) {
-      addAssertionDiagnostic(diagnostics,
+      report(
         `The ${assertion.source} assertion at "${location}" has an unsupported comparison `
         + `${formatValue(assertion.comparison)}. Expected one of ${quotedKeys(rule.comparisons)}.`)
     }
-    validateTargetValue(diagnostics, assertion, location, rule.valueType, assertion.source)
-    return
+    validateTargetValue(report, assertion, location, rule.valueType, assertion.source)
+    return reported
   }
 
   const comparisons = Object.hasOwn(rule.properties, assertion.property)
     ? rule.properties[assertion.property]
     : undefined
   if (comparisons === undefined) {
-    addAssertionDiagnostic(diagnostics,
+    report(
       `The ${assertion.source} assertion at "${location}" has an unknown property `
       + `${formatValue(assertion.property)}. Expected one of ${quotedKeys(rule.properties)}.`)
-    return
+    return reported
   }
 
   if (!Object.hasOwn(comparisons, assertion.comparison)) {
-    addAssertionDiagnostic(diagnostics,
+    report(
       `The ${assertion.source} "${assertion.property}" assertion at "${location}" has an unsupported comparison `
       + `${formatValue(assertion.comparison)}. Expected one of ${quotedKeys(comparisons)}.`)
   }
 
   validateTargetValue(
-    diagnostics,
+    report,
     assertion,
     location,
     sslPropertyValueType(assertion.source, assertion.property),
     `${assertion.source} "${assertion.property}"`,
   )
+  return reported
 }

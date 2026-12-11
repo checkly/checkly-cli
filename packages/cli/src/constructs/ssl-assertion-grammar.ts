@@ -106,10 +106,14 @@ const sslNumericBuilders = {
 
 export type SslNumericSource = keyof typeof sslNumericBuilders
 
-const sslPropertyScopedMethods: Record<string, string> = {
+/**
+ * The `SslAssertionBuilder` method that writes each property-scoped source. Codegen
+ * and the numeric builder resolver both read it, so they name the same method.
+ */
+export const sslPropertyScopedMethods = {
   CERTIFICATE: 'certificate',
   CONNECTION: 'connection',
-}
+} as const satisfies Partial<Record<SslAssertion['source'], string>>
 
 /**
  * The builder that writes a numeric SSL assertion, or `undefined` for a non-numeric
@@ -126,20 +130,6 @@ export function numericBuilderForSslAssertion (assertion: SslAssertion): Numeric
   if (sslPropertyValueType(assertion.source, assertion.property ?? '') !== 'number') {
     return undefined
   }
-  return { klass: 'SslAssertionBuilder', method: sslPropertyScopedMethods[assertion.source], hasProperty: true }
-}
-
-/**
- * Whether validation accepts a target as a number: anything the runner parses as one,
- * including '1e3', '30.50' and ' 30 '. Targets are plain strings on the wire and reach
- * here from object literals and remote monitors, so this is a runtime predicate rather
- * than a type.
- *
- * Codegen is stricter: the builder takes a `number` and writes it back with `toString()`,
- * so codegen refuses a target that is not already the canonical spelling of its number
- * (`isCanonicalNumericTarget`), since it cannot write that target unchanged. Such an
- * assertion is valid in code but cannot be imported.
- */
-export function isSslNumericTarget (target: string): boolean {
-  return target.trim() !== '' && Number.isFinite(Number(target))
+  const method = sslPropertyScopedMethods[assertion.source as keyof typeof sslPropertyScopedMethods]
+  return { klass: 'SslAssertionBuilder', method, hasProperty: true }
 }

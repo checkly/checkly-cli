@@ -6,7 +6,12 @@ import {
   valueForNumericAssertion,
 } from './internal/assertion-codegen.js'
 import { withWireDefaults } from './internal/assertion.js'
-import { SslNumericSource, numericBuilderForSslAssertion, sslPropertyValueType } from './ssl-assertion-grammar.js'
+import {
+  SslNumericSource,
+  numericBuilderForSslAssertion,
+  sslPropertyScopedMethods,
+  sslPropertyValueType,
+} from './ssl-assertion-grammar.js'
 import { SslAssertion } from './ssl-assertion.js'
 
 // Every SSL source addresses its value through the property slot — CERTIFICATE /
@@ -60,9 +65,8 @@ export function valueForSslAssertion (genfile: GeneratedFile, assertion: SslAsse
   const source = assertion.source as Exclude<SslAssertion['source'], SslNumericSource>
   switch (source) {
     case 'CERTIFICATE':
-      return valueForPropertyScopedAssertion('certificate', assertion)
     case 'CONNECTION':
-      return valueForPropertyScopedAssertion('connection', assertion)
+      return valueForPropertyScopedAssertion(sslPropertyScopedMethods[source], assertion)
     case 'JSON_RESPONSE':
       return valueForGeneralAssertion('SslAssertionBuilder', 'jsonResponse', assertion, withProperty)
     case 'TEXT_RESPONSE':

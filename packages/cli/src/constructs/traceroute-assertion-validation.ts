@@ -34,13 +34,20 @@ const anyResponseTimeComparison: Record<string, true> =
  * Assertions written as plain object literals bypass TracerouteAssertionBuilder and
  * are type-legal, because the fields are declared as plain strings. The backend
  * rejects the invalid combinations with a 400, so they are caught here instead.
+ *
+ * @returns whether a problem was reported.
  */
 export function validateTracerouteAssertion (
   diagnostics: Diagnostics,
   assertion: TracerouteAssertion,
   index: number,
-): void {
+): boolean {
   const location = `request.assertions[${index}]`
+  let reported = false
+  const report = (message: string) => {
+    addAssertionDiagnostic(diagnostics, message)
+    reported = true
+  }
 
   switch (assertion.source) {
     case 'RESPONSE_TIME': {
@@ -48,27 +55,27 @@ export function validateTracerouteAssertion (
         ? tracerouteResponseTimeComparisons[assertion.property]
         : undefined
       if (propertyComparisons === undefined) {
-        addAssertionDiagnostic(diagnostics,
+        report(
           `The RESPONSE_TIME assertion at "${location}" has an invalid property `
           + `${assertion.property === '' ? '(none)' : `"${assertion.property}"`}. `
           + `Expected one of ${quotedKeys(tracerouteResponseTimeComparisons)}.`)
       }
-      validateComparison(diagnostics, assertion, location, propertyComparisons ?? anyResponseTimeComparison)
+      validateComparison(report, assertion, location, propertyComparisons ?? anyResponseTimeComparison)
       break
     }
     case 'HOP_COUNT':
       // falls through
     case 'PACKET_LOSS':
       if (assertion.property) {
-        addAssertionDiagnostic(diagnostics,
+        report(
           `The ${assertion.source} assertion at "${location}" must not specify a property, `
           + `but got "${assertion.property}".`)
       }
-      validateComparison(diagnostics, assertion, location,
+      validateComparison(report, assertion, location,
         assertion.source === 'HOP_COUNT' ? hopCountComparisons : packetLossComparisons)
       break
     default:
-      addAssertionDiagnostic(diagnostics,
+      report(
         `The assertion at "${location}" has an unknown source "${assertion.source}". `
         + `Expected one of ${quotedKeys(assertionSources)}.`)
       // Check files are loaded without type checking, so an unrecognized source reaches
@@ -77,19 +84,20 @@ export function validateTracerouteAssertion (
       assertion.source satisfies never
       break
   }
+  return reported
 }
 
 // The comparison the backend accepts depends on the source, so the allowed set is
 // passed in; an unknown source is reported separately and skips this check because
 // no set applies to it.
 function validateComparison (
-  diagnostics: Diagnostics,
+  report: (message: string) => void,
   assertion: TracerouteAssertion,
   location: string,
   allowed: Record<string, true>,
 ): void {
   if (!Object.hasOwn(allowed, assertion.comparison)) {
-    addAssertionDiagnostic(diagnostics,
+    report(
       `The ${assertion.source} assertion at "${location}" has an unsupported comparison `
       + `${assertion.comparison === '' ? '(none)' : `"${assertion.comparison}"`}. `
       + `Expected one of ${quotedKeys(allowed)}.`)
