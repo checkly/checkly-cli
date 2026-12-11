@@ -496,8 +496,8 @@ describe('TracerouteMonitor', () => {
       expect(diags.observations[0].message).toContain(
         'The HOP_COUNT assertion at "request.assertions[0]" has an unsupported comparison "NOT_EQUALS"')
       expect(diags.observations[1].message).toContain(
-        'The assertion at "request.assertions[1]" cannot be written back as code: '
-        + 'Unsupported assertion: HOP_COUNT LESS_THAN "1e3" (write the target as 1000;')
+        'The assertion at "request.assertions[1]" is not supported: '
+        + 'HOP_COUNT LESS_THAN "1e3" (write the target as 1000;')
     })
 
     it('should not error on assertions built with TracerouteAssertionBuilder', async () => {

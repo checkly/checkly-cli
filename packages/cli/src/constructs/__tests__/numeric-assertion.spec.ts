@@ -33,8 +33,15 @@ const onlySupports = 'AssertionBuilder.statusCode() only supports equals, notEqu
 const needsNumber = 'AssertionBuilder.statusCode() needs a numeric target'
 
 describe('numericAssertionProblem', () => {
+  // Codegen and deploy frame the subject and reason differently; both read them as
+  // `<subject> (<reason>)`.
+  const problemText = (builder: NumericBuilder, assertion: Assertion<string>) => {
+    const problem = numericAssertionProblem(builder, assertion)
+    return problem && `${problem.subject} (${problem.reason})`
+  }
+
   it.each(['200', '12.5', '-1', '0'])('accepts the canonical target %j', target => {
-    expect(numericAssertionProblem(statusCode, apiAssertion({ comparison: 'EQUALS', target }))).toBeUndefined()
+    expect(problemText(statusCode, apiAssertion({ comparison: 'EQUALS', target }))).toBeUndefined()
   })
 
   it.each([
@@ -49,23 +56,23 @@ describe('numericAssertionProblem', () => {
     [30, '30', needsNumber],
     [undefined, '<no target>', needsNumber],
   ])('refuses the target %j', (target, quoted, reason) => {
-    expect(numericAssertionProblem(statusCode, apiAssertion({ comparison: 'LESS_THAN', target })))
-      .toBe(`Unsupported assertion: STATUS_CODE LESS_THAN ${quoted} (${reason})`)
+    expect(problemText(statusCode, apiAssertion({ comparison: 'LESS_THAN', target })))
+      .toBe(`STATUS_CODE LESS_THAN ${quoted} (${reason})`)
   })
 
   it('refuses a comparison the builder lacks', () => {
-    expect(numericAssertionProblem(statusCode, apiAssertion({ comparison: 'CONTAINS', target: '20' })))
-      .toBe(`Unsupported assertion: STATUS_CODE CONTAINS "20" (${onlySupports})`)
+    expect(problemText(statusCode, apiAssertion({ comparison: 'CONTAINS', target: '20' })))
+      .toBe(`STATUS_CODE CONTAINS "20" (${onlySupports})`)
   })
 
   it('refuses a missing comparison and target', () => {
-    expect(numericAssertionProblem(statusCode, apiAssertion({})))
-      .toBe(`Unsupported assertion: STATUS_CODE <no comparison> <no target> (${onlySupports})`)
+    expect(problemText(statusCode, apiAssertion({})))
+      .toBe(`STATUS_CODE <no comparison> <no target> (${onlySupports})`)
   })
 
   it('names the property for a builder that takes one', () => {
-    expect(numericAssertionProblem(latency, icmpAssertion({ comparison: 'LESS_THAN', target: '1e3' })))
-      .toBe('Unsupported assertion: LATENCY avg LESS_THAN "1e3" (write the target as 1000;'
+    expect(problemText(latency, icmpAssertion({ comparison: 'LESS_THAN', target: '1e3' })))
+      .toBe('LATENCY avg LESS_THAN "1e3" (write the target as 1000;'
         + ' IcmpAssertionBuilder.latency() writes numbers in their plain form)')
   })
 })
@@ -80,8 +87,8 @@ describe('validateNumericAssertion', () => {
     const [diagnostic] = diagnostics.observations
     expect(diagnostic).toBeInstanceOf(InvalidPropertyValueDiagnostic)
     expect((diagnostic as InvalidPropertyValueDiagnostic).property).toBe('request.assertions')
-    expect(diagnostic.message).toContain('The assertion at "request.assertions[2]" cannot be written back as code:'
-      + ` Unsupported assertion: STATUS_CODE CONTAINS "20" (${onlySupports})`)
+    expect(diagnostic.message).toContain(
+      `The assertion at "request.assertions[2]" is not supported: STATUS_CODE CONTAINS "20" (${onlySupports})`)
   })
 
   it('reports at the given path', () => {
@@ -179,7 +186,9 @@ describe('validateNumericAssertion agrees with valueForNumericAssertion', () => 
             valueForNumericAssertion(builder, assertion)
           } catch (err) {
             expect(err).toBeInstanceOf(ImportSafetyViolation)
-            refusal = (err as Error).message
+            const message = (err as Error).message
+            expect(message.startsWith('Unsupported assertion: ')).toBe(true)
+            refusal = message.slice('Unsupported assertion: '.length)
           }
 
           const label = JSON.stringify({ comparison, target })
@@ -187,7 +196,7 @@ describe('validateNumericAssertion agrees with valueForNumericAssertion', () => 
             expect(diagnostics.observations, label).toEqual([])
           } else {
             expect(diagnostics.observations, label).toHaveLength(1)
-            expect(diagnostics.observations[0].message, label).toContain(`cannot be written back as code: ${refusal}`)
+            expect(diagnostics.observations[0].message, label).toContain(`is not supported: ${refusal}`)
           }
         }
       }

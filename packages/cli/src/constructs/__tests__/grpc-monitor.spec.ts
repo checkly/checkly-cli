@@ -415,8 +415,8 @@ describe('GrpcMonitor', () => {
       expect(diags.observations[0].message).toContain(
         'The assertion at "request.assertions[0]" has an unsupported comparison "GREATER_THAN_OR_EQUAL"')
       expect(diags.observations[1].message).toContain(
-        'The assertion at "request.assertions[1]" cannot be written back as code: '
-        + 'Unsupported assertion: RESPONSE_TIME LESS_THAN "1e3" (write the target as 1000;')
+        'The assertion at "request.assertions[1]" is not supported: '
+        + 'RESPONSE_TIME LESS_THAN "1e3" (write the target as 1000;')
     })
 
     it('should accept every comparison in the backend gRPC set', async () => {

@@ -63,7 +63,7 @@ const cases: Array<{
       AssertionBuilder.textBody().contains('ok'),
     ],
     invalid: { source: 'STATUS_CODE', property: '', comparison: 'CONTAINS', target: '20', regex: null },
-    message: 'Unsupported assertion: STATUS_CODE CONTAINS "20" (AssertionBuilder.statusCode() only supports'
+    message: 'STATUS_CODE CONTAINS "20" (AssertionBuilder.statusCode() only supports'
       + ' equals, notEquals, lessThan and greaterThan with a numeric target)',
   },
   {
@@ -74,7 +74,7 @@ const cases: Array<{
     }),
     valid: [UrlAssertionBuilder.statusCode().equals(200), UrlAssertionBuilder.statusCode().lessThan(300)],
     invalid: { source: 'STATUS_CODE', property: '', comparison: 'EQUALS', target: '004200', regex: null },
-    message: 'Unsupported assertion: STATUS_CODE EQUALS "004200" (write the target as 4200;'
+    message: 'STATUS_CODE EQUALS "004200" (write the target as 4200;'
       + ' UrlAssertionBuilder.statusCode() writes numbers in their plain form)',
   },
   {
@@ -85,7 +85,7 @@ const cases: Array<{
     }),
     valid: [DnsAssertionBuilder.responseTime().lessThan(500), DnsAssertionBuilder.responseCode().equals('NOERROR')],
     invalid: { source: 'RESPONSE_TIME', property: '', comparison: 'LESS_THAN', target: '1e3', regex: null },
-    message: 'Unsupported assertion: RESPONSE_TIME LESS_THAN "1e3" (write the target as 1000;'
+    message: 'RESPONSE_TIME LESS_THAN "1e3" (write the target as 1000;'
       + ' DnsAssertionBuilder.responseTime() writes numbers in their plain form)',
   },
   {
@@ -96,7 +96,7 @@ const cases: Array<{
     }),
     valid: [TcpAssertionBuilder.responseTime().lessThan(1000), TcpAssertionBuilder.responseData().contains('SMTP')],
     invalid: { source: 'RESPONSE_TIME', property: '', comparison: 'LESS_THAN', target: '1500ms', regex: null },
-    message: 'Unsupported assertion: RESPONSE_TIME LESS_THAN "1500ms" (TcpAssertionBuilder.responseTime() needs a'
+    message: 'RESPONSE_TIME LESS_THAN "1500ms" (TcpAssertionBuilder.responseTime() needs a'
       + ' numeric target)',
   },
   {
@@ -107,7 +107,7 @@ const cases: Array<{
     }),
     valid: [IcmpAssertionBuilder.latency('avg').lessThan(100), IcmpAssertionBuilder.latency('max').lessThan(12.5)],
     invalid: { source: 'LATENCY', property: 'avg', comparison: 'LESS_THAN', target: ' 30 ', regex: null },
-    message: 'Unsupported assertion: LATENCY avg LESS_THAN " 30 " (write the target as 30;'
+    message: 'LATENCY avg LESS_THAN " 30 " (write the target as 30;'
       + ' IcmpAssertionBuilder.latency() writes numbers in their plain form)',
   },
   {
@@ -124,7 +124,7 @@ const cases: Array<{
     valid: [GrpcAssertionBuilder.statusCode().equals(0), GrpcAssertionBuilder.responseTime().lessThan(1000)],
     // CONTAINS is in the gRPC comparison set, so only the numeric check refuses it.
     invalid: { source: 'GRPC_STATUS_CODE', property: '', comparison: 'CONTAINS', target: '0', regex: null },
-    message: 'Unsupported assertion: GRPC_STATUS_CODE CONTAINS "0" (GrpcAssertionBuilder.statusCode() only'
+    message: 'GRPC_STATUS_CODE CONTAINS "0" (GrpcAssertionBuilder.statusCode() only'
       + ' supports equals, notEquals, lessThan and greaterThan with a numeric target)',
   },
   {
@@ -139,7 +139,7 @@ const cases: Array<{
       TracerouteAssertionBuilder.packetLoss().lessThan(0.5),
     ],
     invalid: { source: 'HOP_COUNT', property: '', comparison: 'LESS_THAN', target: '30.50', regex: null },
-    message: 'Unsupported assertion: HOP_COUNT LESS_THAN "30.50" (write the target as 30.5;'
+    message: 'HOP_COUNT LESS_THAN "30.50" (write the target as 30.5;'
       + ' TracerouteAssertionBuilder.hopCount() writes numbers in their plain form)',
   },
   ...[CheckGroupV1, CheckGroupV2].map(Group => ({
@@ -151,7 +151,7 @@ const cases: Array<{
     valid: [AssertionBuilder.statusCode().equals(200), AssertionBuilder.responseTime().lessThan(1000)],
     invalid: { source: 'RESPONSE_TIME', property: '', comparison: 'GREATER_THAN', target: '-0', regex: null },
     path: 'apiCheckDefaults.assertions',
-    message: 'Unsupported assertion: RESPONSE_TIME GREATER_THAN "-0" (write the target as 0;'
+    message: 'RESPONSE_TIME GREATER_THAN "-0" (write the target as 0;'
       + ' AssertionBuilder.responseTime() writes numbers in their plain form)',
   })),
 ]
@@ -168,7 +168,7 @@ describe('numeric assertion validation at deploy', () => {
       const [diagnostic] = errors
       expect(diagnostic).toBeInstanceOf(InvalidPropertyValueDiagnostic)
       expect((diagnostic as InvalidPropertyValueDiagnostic).property).toBe(path)
-      expect(diagnostic.message).toContain(`The assertion at "${path}[1]" cannot be written back as code: ${message}`)
+      expect(diagnostic.message).toContain(`The assertion at "${path}[1]" is not supported: ${message}`)
     })
   })
 })

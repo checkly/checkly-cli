@@ -70,15 +70,24 @@ export interface NumericBuilder {
 }
 
 /**
+ * A numeric assertion its builder cannot write. `subject` spells the assertion
+ * (`STATUS_CODE CONTAINS "20"`) and `reason` says what the builder needs instead.
+ * Each caller frames the two in its own message.
+ */
+export interface NumericAssertionProblem {
+  subject: string
+  reason: string
+}
+
+/**
  * Why the numeric builder `klass.method()` cannot write `assertion` back exactly,
- * as an `Unsupported assertion: …` message, or `undefined` when it can. The builder
- * can write only the comparisons in `numericAssertionMethods` with a target that is
- * the canonical spelling of a number.
+ * or `undefined` when it can. The builder can write only the comparisons in
+ * `numericAssertionMethods` with a target that is the canonical spelling of a number.
  */
 export function numericAssertionProblem<Source extends string> (
   builder: NumericBuilder,
   assertion: Assertion<Source>,
-): string | undefined {
+): NumericAssertionProblem | undefined {
   const { klass, method } = builder
   assertion = withWireDefaults(assertion)
   const comparisonMethod = numericAssertionMethods.get(assertion.comparison)
@@ -105,7 +114,7 @@ export function numericAssertionProblem<Source extends string> (
   } else {
     reason = `${klass}.${method}() needs a numeric target`
   }
-  return `Unsupported assertion: ${subject} (${reason})`
+  return { subject, reason }
 }
 
 /**

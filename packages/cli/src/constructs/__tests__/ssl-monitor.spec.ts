@@ -359,8 +359,7 @@ describe('SslMonitor', () => {
         expect(diags.isFatal()).toEqual(true)
         expect(diags.observations).toHaveLength(1)
         expect(diags.observations[0].message).toContain(
-          'The assertion at "request.assertions[0]" cannot be written back as code: Unsupported assertion:'
-          + ` CERTIFICATE daysUntilExpiry GREATER_THAN ${expected}`,
+          `The assertion at "request.assertions[0]" is not supported: CERTIFICATE daysUntilExpiry GREATER_THAN ${expected}`,
         )
       }
     })
@@ -372,7 +371,7 @@ describe('SslMonitor', () => {
       expect(diags.isFatal()).toEqual(true)
       expect(diags.observations).toHaveLength(1)
       expect(diags.observations[0].message).toContain(
-        'The assertion at "request.assertions[0]" cannot be written back as code: Unsupported assertion:'
+        'The assertion at "request.assertions[0]" is not supported:'
         + ' RESPONSE_TIME LESS_THAN "1s" (SslAssertionBuilder.responseTime() needs a numeric target)',
       )
     })

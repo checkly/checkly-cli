@@ -25,12 +25,12 @@ export function addAssertionDiagnostic (
 }
 
 /**
- * Reports a numeric-source assertion that its builder cannot write back as code
- * (`checkly import`, the export to code and the deploy write-back all refuse it):
- * a comparison the builder lacks, or a target that is not the canonical spelling
- * of a number. `resolve` is the check type's resolver, the one its codegen uses, so
- * deploy and codegen judge the assertion against the same builder. Assertions the
- * resolver does not consider numeric are left to the other validators.
+ * Reports a numeric-source assertion with a comparison its builder lacks, or with a
+ * target that is not the plain spelling of a number. The rule is the one codegen
+ * applies (`numericAssertionProblem`), and `resolve` is the check type's resolver,
+ * the one its codegen uses, so every assertion deploy accepts can also be generated
+ * as code. Assertions the resolver does not consider numeric are left to the other
+ * validators.
  *
  * `index` is the assertion's position in the array at `path`. Malformed entries
  * (no comparison, a non-string target) are reported, never thrown on.
@@ -54,7 +54,7 @@ export function validateNumericAssertion<Source extends string> (
     return
   }
   addAssertionDiagnostic(diagnostics,
-    `The assertion at "${path}[${index}]" cannot be written back as code: ${problem}`, path)
+    `The assertion at "${path}[${index}]" is not supported: ${problem.subject} (${problem.reason})`, path)
 }
 
 /**

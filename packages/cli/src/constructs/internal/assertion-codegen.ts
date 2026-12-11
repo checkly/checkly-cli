@@ -33,7 +33,7 @@ export function valueForNumericAssertion<Source extends string> (
   const { klass, method } = builder
   const problem = numericAssertionProblem(builder, assertion)
   if (problem !== undefined) {
-    throw new ImportSafetyViolation(problem)
+    throw new ImportSafetyViolation(`Unsupported assertion: ${problem.subject} (${problem.reason})`)
   }
   assertion = withWireDefaults(assertion)
   const hasProperty = (builder.hasProperty ?? false) && assertion.property !== ''
