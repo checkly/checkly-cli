@@ -553,7 +553,7 @@ const EMAIL_KEYS = ['address'] as const satisfies readonly (keyof EmailAlertChan
 const SLACK_KEYS = ['url', 'channel'] as const satisfies readonly (keyof SlackAlertChannelProps)[]
 const SLACK_APP_KEYS = ['slackChannels'] as const satisfies readonly (keyof SlackAppAlertChannelProps)[]
 const WEBHOOK_KEYS = [
-  'name', 'webhookType', 'url', 'template', 'method', 'headers', 'queryParameters', 'webhookSecret',
+  'name', 'webhookType', 'url', 'template', 'method', 'headers', 'queryParameters', 'webhookSecret', 'errorTemplate',
 ] as const satisfies readonly (keyof WebhookAlertChannelProps)[]
 const OPSGENIE_KEYS = ['name', 'apiKey', 'region', 'priority'] as const satisfies readonly (keyof OpsgenieAlertChannelProps)[]
 const PAGERDUTY_KEYS = ['account', 'serviceName', 'serviceKey'] as const satisfies readonly (keyof PagerdutyAlertChannelProps)[]
@@ -564,28 +564,32 @@ const PHONE_RULES: Rule[] = [...config(PHONE_KEYS), { pointer: ['config', 'numbe
 // template as `payload`; Telegram packs its chat id, thread and payload
 // into the template and its API key into the URL, incident.io sends
 // its API key as a header and Rootly its secret, none of which this module
-// unpacks.
-const WEBHOOK_FIXED_RULES: Rule[] = [refusing(['config', 'webhookType'], FIXED), refusing(['config', 'method'], FIXED)]
+// unpacks. They have no Errors template either, so a change to one is
+// refused (a channel that stores one is generated as a WebhookAlertChannel).
+const TYPED_WEBHOOK_RULES: Rule[] = [
+  refusing(['config', 'webhookType'], FIXED), refusing(['config', 'method'], FIXED),
+  refusing(['config', 'errorTemplate'], 'not a property of this construct; change the class to WebhookAlertChannel by hand'),
+]
 const TEMPLATE_RULE: Rule = { pointer: ['config', 'template'], target: ['payload'] }
 const MSTEAMS_KEYS = ['name', 'url'] as const satisfies readonly (keyof MSTeamsAlertChannelProps)[]
-const MSTEAMS_RULES: Rule[] = [...config(MSTEAMS_KEYS), TEMPLATE_RULE, ...WEBHOOK_FIXED_RULES]
+const MSTEAMS_RULES: Rule[] = [...config(MSTEAMS_KEYS), TEMPLATE_RULE, ...TYPED_WEBHOOK_RULES]
 const TELEGRAM_KEYS = ['name'] as const satisfies readonly (keyof TelegramAlertChannelProps)[]
 const TELEGRAM_RULES: Rule[] = [
   ...config(TELEGRAM_KEYS),
   refusing(['config', 'template'], 'built from chatId, messageThreadId and payload; edit them by hand'),
-  ...WEBHOOK_FIXED_RULES,
+  ...TYPED_WEBHOOK_RULES,
 ]
 const INCIDENTIO_KEYS = ['name', 'url'] as const satisfies readonly (keyof IncidentioAlertChannelProps)[]
 const INCIDENTIO_RULES: Rule[] = [
   ...config(INCIDENTIO_KEYS), TEMPLATE_RULE,
   refusing(['config', 'headers'], 'built from apiKey; edit it by hand'),
-  ...WEBHOOK_FIXED_RULES,
+  ...TYPED_WEBHOOK_RULES,
 ]
 const ROOTLY_KEYS = ['name', 'url'] as const satisfies readonly (keyof RootlyAlertChannelProps)[]
 const ROOTLY_RULES: Rule[] = [
   ...config(ROOTLY_KEYS), TEMPLATE_RULE,
   refusing(['config', 'headers'], 'built from secret; edit it by hand'),
-  ...WEBHOOK_FIXED_RULES,
+  ...TYPED_WEBHOOK_RULES,
 ]
 
 const PRIVATE_LOCATION_KEYS = ['name', 'slugName', 'icon', 'proxyUrl'] as const satisfies readonly (keyof PrivateLocationProps)[]

@@ -53,6 +53,17 @@ export interface WebhookAlertChannelProps extends AlertChannelProps {
    * You may specify any value that meets your security criteria.
    */
   webhookSecret?: string
+  /**
+   * The body of Errors notifications, sent instead of `template` when
+   * an error group is created, regresses or is resolved.
+   *
+   * Used only when `webhookType` is unset: a webhook with a `webhookType`
+   * always sends its integration's built-in Errors payload.
+   *
+   * A template that reads `{{ALERT_STATUS}}` makes the channel receive
+   * resolved-error notifications by default.
+   */
+  errorTemplate?: string
 }
 
 /**
@@ -91,6 +102,7 @@ export class WebhookAlertChannel extends AlertChannel {
   headers?: Array<HttpHeader>
   queryParameters?: Array<QueryParam>
   webhookSecret?: string
+  errorTemplate?: string
   /**
    * Constructs the Webhook Alert Channel instance
    *
@@ -110,6 +122,7 @@ export class WebhookAlertChannel extends AlertChannel {
     this.headers = props.headers
     this.queryParameters = props.queryParameters
     this.webhookSecret = props.webhookSecret
+    this.errorTemplate = props.errorTemplate
     Session.registerConstruct(this)
   }
 
@@ -134,6 +147,8 @@ export class WebhookAlertChannel extends AlertChannel {
         headers: this.headers,
         queryParameters: this.queryParameters,
         webhookSecret: this.webhookSecret,
+        // Unset is sent as null, which removes a stored Errors template.
+        errorTemplate: this.errorTemplate ?? null,
       },
     }
   }

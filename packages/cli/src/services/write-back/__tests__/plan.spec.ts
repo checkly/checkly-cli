@@ -1500,8 +1500,11 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
         channel('webhook', { url: '', method: 'PUT', headers: [{ key: 'k', value: '', locked: false }] }, [
           remote('/config/method', 'POST', 'PUT'), remote('/config/headers', undefined, undefined, true),
         ]),
-        channel('webhook2', { url: '', name: 'Hook 2', headers: [{ key: 'k', value: '', locked: false }] }, [
+        channel('webhook2', {
+          url: '', name: 'Hook 2', headers: [{ key: 'k', value: '', locked: false }], errorTemplate: '{{ALERT_STATUS}}',
+        }, [
           remote('/config/name', 'Hook2', 'Hook 2'), remote('/config/headers', [], [{ key: 'k', value: '' }]),
+          remote('/config/errorTemplate', null, '{{ALERT_STATUS}}'),
         ]),
         channel('opsgenie', { apiKey: '', region: 'US' }, [
           remote('/config/region', 'EU', 'US'), remote('/config/apiKey', { $masked: 'same' }, { $masked: 'changed' }, true),
@@ -1516,20 +1519,26 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
         channel('teams', { url: '', template: '{"x":1}', method: 'GET', webhookType: 'WEBHOOK_MSTEAMS' }, [
           remote('/config/template', '{}', '{"x":1}'), remote('/config/method', 'POST', 'GET'),
           remote('/config/webhookType', 'WEBHOOK_MSTEAMS', 'WEBHOOK_TELEGRAM'),
+          remote('/config/errorTemplate', null, '{}'),
         ]),
         channel('telegram', { url: '', name: 'Telegram', template: 'chat_id=2' }, [
           remote('/config/name', 'Tg', 'Telegram'), remote('/config/template', 'chat_id=1', 'chat_id=2'),
+          remote('/config/errorTemplate', null, '{}'),
         ]),
         channel('incidentio', { url: '', template: '{"y":2}', headers: [{ key: 'authorization', value: '', locked: false }] }, [
           remote('/config/template', '{}', '{"y":2}'), remote('/config/headers', [], [{ key: 'authorization', value: '' }]),
+          remote('/config/errorTemplate', null, '{}'),
         ]),
         channel('rootly', { url: '', template: '{"z":3}', headers: [{ key: 'secret', value: '', locked: false }] }, [
           remote('/config/template', '{}', '{"z":3}'), remote('/config/headers', [], [{ key: 'secret', value: '' }]),
+          remote('/config/errorTemplate', null, '{}'),
         ]),
       ],
       project,
       cwd: dir,
     })
+    // The typed webhook channels have no Errors template prop.
+    const errorTemplateRefusal = 'not a property of this construct; change the class to WebhookAlertChannel by hand'
     expect(plan.skipped.map(describeSkip)).toEqual([
       'alert-channel email /type: the channel type is the construct\'s class; change the class by hand',
       'alert-channel slack /config/url: a secret changed; Checkly does not return its value',
@@ -1539,9 +1548,13 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
       'alert-channel pagerduty serviceKey: contains a locked or secret value that Checkly does not return',
       'alert-channel teams /config/method: fixed by the construct; it cannot be changed in the code',
       'alert-channel teams /config/webhookType: fixed by the construct; it cannot be changed in the code',
+      `alert-channel teams /config/errorTemplate: ${errorTemplateRefusal}`,
       'alert-channel telegram /config/template: built from chatId, messageThreadId and payload; edit them by hand',
+      `alert-channel telegram /config/errorTemplate: ${errorTemplateRefusal}`,
       'alert-channel incidentio /config/headers: built from apiKey; edit it by hand',
+      `alert-channel incidentio /config/errorTemplate: ${errorTemplateRefusal}`,
       'alert-channel rootly /config/headers: built from secret; edit it by hand',
+      `alert-channel rootly /config/errorTemplate: ${errorTemplateRefusal}`,
     ])
     expect(plan.applied.map(line => [line.logicalId, line.property, line.previous, line.rendered])).toEqual([
       ['email', 'address', '\'a@b.c\'', '\'x@b.c\''],
@@ -1550,6 +1563,7 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
       ['slackapp', 'slackChannels', '[\'C1\']', '[\'C1\', \'C2\']'],
       ['webhook', 'method', '\'POST\'', '\'PUT\''],
       ['webhook2', 'name', '\'Hook2\'', '\'Hook 2\''],
+      ['webhook2', 'errorTemplate', undefined, '\'{{ALERT_STATUS}}\''],
       ['opsgenie', 'region', '\'EU\'', '\'US\''],
       ['pagerduty', 'account', '\'acc\'', '\'acc2\''],
       ['sms', 'phoneNumber', '\'+1\'', '\'+2\''],
