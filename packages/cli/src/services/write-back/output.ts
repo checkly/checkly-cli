@@ -58,8 +58,8 @@ function propertyLine ({ property, previous, rendered }: WriteBackLine): string 
 /**
  * The per-construct diffs of the code a write-back changes: per construct,
  * the diff of its source, then what a diff cannot say (a property that
- * replaces an edit the code had made too). `done` decides the tense of that
- * note.
+ * replaces an edit the code had made too, and a line's own note). `done`
+ * decides the tense of the first note.
  */
 function constructDiffs ({ writeBack, project }: WriteBackOutputInput, done: boolean): string[] {
   const { applied, constructs, imports } = writeBack
@@ -86,6 +86,9 @@ function constructDiffs ({ writeBack, project }: WriteBackOutputInput, done: boo
     const replaced = done ? 'replaced a local edit' : 'replaces a local edit'
     for (const line of lines.filter(line => line.replacesLocalEdit)) {
       output.push(`  ${styled({ kind: 'note', text: `${line.property}: ${replaced}` })}`)
+    }
+    for (const line of lines.filter(line => line.note !== undefined)) {
+      output.push(`  ${styled({ kind: 'note', text: `${line.property}: ${line.note}` })}`)
     }
     output.push('')
   })
@@ -149,6 +152,7 @@ export function writeBackChangeLines ({ writeBack, project }: Omit<WriteBackOutp
     const previous = line.previous === undefined ? 'not set' : oneLine(line.previous)
     return `Update ${name} ${line.logicalId} ${line.property} in ${pathToPosix(line.file)}: `
       + `${previous} → ${oneLine(line.rendered)}${line.replacesLocalEdit ? ' (replaces a local edit)' : ''}`
+      + (line.note === undefined ? '' : ` (${line.note})`)
   })
 }
 

@@ -19,6 +19,7 @@ import {
   type Splice,
   stringOf,
   gapTokens,
+  parseSource,
   usesIdentifier,
 } from './source-file.js'
 
@@ -650,4 +651,90 @@ export function loadsWithJiti (loader: FileLoader, filePath: string): boolean {
     return chosen !== undefined && loadsWithJiti(chosen, filePath)
   }
   return loader instanceof JitiFileLoader && loader.isAuthoritativeFor(filePath)
+}
+
+/**
+ * Where a top-level declaration of the file binds `name` from
+ * `checkly/constructs`, as a value: a named specifier of an `import`, or a
+ * property of a destructuring `require`, with the members of the list it
+ * sits in. `others` is how many bindings the statement has besides that
+ * list (an `import`'s default binding). A type-only or namespace import is
+ * not looked at.
+ */
+function constructsBinding (program: TSESTree.Program, name: string): {
+  statement: TSESTree.ProgramStatement
+  members: Node[]
+  member: Node
+  others: number
+} | undefined {
+  for (const statement of program.body) {
+    if (statement.type === 'ImportDeclaration') {
+      if (statement.source.value !== CONSTRUCTS_MODULE || statement.importKind === 'type') {
+        continue
+      }
+      const named = statement.specifiers.filter(specifier => specifier.type === 'ImportSpecifier')
+      const member = named.find(specifier => specifier.local.name === name && specifier.importKind !== 'type')
+      if (member !== undefined) {
+        return { statement, members: named, member, others: statement.specifiers.length - named.length }
+      }
+    } else if (statement.type === 'VariableDeclaration' && statement.declarations.length === 1) {
+      const [{ id, init }] = statement.declarations
+      if (id.type !== 'ObjectPattern' || requiredModule(init) !== CONSTRUCTS_MODULE) {
+        continue
+      }
+      const member = id.properties.find(property => property.type === 'Property'
+        && property.value.type === 'Identifier' && property.value.name === name)
+      if (member !== undefined) {
+        return { statement, members: id.properties, member, others: 0 }
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * The text of `source` without the bindings of `names` from
+ * `checkly/constructs` that nothing else in the file reads any more (the
+ * class a removed `fromId()` element was called on), and the names it took
+ * out. A binding goes from its `import { … }` or destructuring `require`
+ * with the comma beside it; `import checkly, { AlertChannel }` keeps
+ * `import checkly`; a statement goes whole only when it binds nothing else.
+ * Imports of other modules are never touched: the user's own file may be
+ * what loads the constructs it declares, and a binding left unread there
+ * does no harm.
+ */
+export function removeUnusedImports (
+  source: ParsedSource, names: readonly string[],
+): { text: string, removed: { name: string, from: string }[] } {
+  let current = source
+  const removed: { name: string, from: string }[] = []
+  for (const name of names) {
+    const { text, program } = current
+    const found = constructsBinding(program, name)
+    // An import reads no binding; the name in one (`import type { AlertChannel as Channel }`) is another module's.
+    if (found === undefined || program.body.some(statement => statement !== found.statement
+      && statement.type !== 'ImportDeclaration' && usesIdentifier(statement, name))) {
+      continue
+    }
+    const { statement, members, member, others } = found
+    const index = members.indexOf(member)
+    let splice: Splice
+    if (members.length > 1) {
+      // With the comma after it, or the one before it for the last member.
+      splice = index < members.length - 1
+        ? { start: member.range[0], end: members[index + 1].range[0], text: '' }
+        : { start: members[index - 1].range[1], end: member.range[1], text: '' }
+    } else if (others > 0) {
+      // `import checkly, { AlertChannel } from …` keeps `import checkly from …`.
+      const open = text.lastIndexOf(',', member.range[0])
+      const close = text.indexOf('}', member.range[1]) + 1
+      splice = { start: open, end: close, text: '' }
+    } else {
+      const lineBreak = text.indexOf('\n', statement.range[1])
+      splice = { start: statement.range[0], end: lineBreak === -1 ? statement.range[1] : lineBreak + 1, text: '' }
+    }
+    current = parseSource(current.path, text.slice(0, splice.start) + splice.text + text.slice(splice.end))
+    removed.push({ name, from: CONSTRUCTS_MODULE })
+  }
+  return { text: current.text, removed }
 }

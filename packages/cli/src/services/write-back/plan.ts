@@ -14,8 +14,11 @@ import type { CheckIntentProps, CheckProps, RuntimeCheckProps, ShouldFailProps }
 import { CheckGroupV1, type CheckGroupV1Props } from '../../constructs/check-group-v1.js'
 import { valueForCheckGroupReference } from '../../constructs/check-group-codegen.js'
 import { CheckGroupV2, type CheckGroupV2Props } from '../../constructs/check-group-v2.js'
-import type { Construct } from '../../constructs/construct.js'
+import { Construct } from '../../constructs/construct.js'
 import type { AlertChannelProps } from '../../constructs/alert-channel.js'
+import { valueForAlertChannelReference } from '../../constructs/alert-channel-codegen.js'
+import { valueForPrivateLocationReference } from '../../constructs/private-location-codegen.js'
+import { Session } from '../../constructs/session.js'
 import { Dashboard, type DashboardProps } from '../../constructs/dashboard.js'
 import { EmailAlertChannel, type EmailAlertChannelProps } from '../../constructs/email-alert-channel.js'
 import { IncidentioAlertChannel, type IncidentioAlertChannelProps } from '../../constructs/incidentio-alert-channel.js'
@@ -29,7 +32,7 @@ import {
   affectsNothing, buildStatusPageVisibility, isDefaultVisibility, linkMeaning,
   type MaintenanceWindowStatusPageVisibilityResource,
 } from '../../constructs/maintenance-window-codegen.js'
-import { object, ObjectValue, type Value } from '../../sourcegen/index.js'
+import { ArrayValue, object, ObjectValue, StringValue, type Value } from '../../sourcegen/index.js'
 import { MSTeamsAlertChannel, type MSTeamsAlertChannelProps } from '../../constructs/msteams-alert-channel.js'
 import { OpsgenieAlertChannel, type OpsgenieAlertChannelProps } from '../../constructs/opsgenie-alert-channel.js'
 import { PagerdutyAlertChannel, type PagerdutyAlertChannelProps } from '../../constructs/pagerduty-alert-channel.js'
@@ -88,7 +91,9 @@ import { asStoredRetryStrategy } from '../deploy-diff/double-check.js'
 import { applyEdits, readsBack, type SourceEdit } from './apply-edits.js'
 import { importLines } from './imports.js'
 import type { SkippedEdit } from './literal-edit.js'
-import { type AssertionBuilderName, LeftAtDefault, type ReferenceBuilder } from './helper-edit.js'
+import {
+  type AssertionBuilderName, LeftAtDefault, type ListChange, type ListElement, type ReferenceBuilder,
+} from './helper-edit.js'
 import { WriteBackReferences } from './references.js'
 import {
   exportedNamesOf, findConstructOptions, type ParsedSource, parseSource, WriteBackSkipped,
@@ -118,6 +123,12 @@ import {
  * blanks, a masked secret, a hash — is never written; and when the change's
  * own report of the current value disagrees with `before`, neither is
  * trusted. Everything refused is listed with its reason.
+ *
+ * A check's or group's alert channels and private locations are relations
+ * of their own in Checkly, which the plan folds onto the check or group one
+ * element at a time. They are written as edits of the `alertChannels` and
+ * `privateLocations` lists (`relationEdits`): only the elements Checkly
+ * added or removed change, spelled the way `checkly import` spells them.
  */
 
 export interface WriteBackOptions {
@@ -142,6 +153,8 @@ export interface WriteBackLine {
   rendered: string
   /** Whether the code had moved too (`origin: 'both'`), so a local edit is being replaced. */
   replacesLocalEdit: boolean
+  /** What the reader needs to know about the edit beyond its text: why an element went, what a new list pins. */
+  note?: string
 }
 
 /** A remote change that was not written, or a resource none could be written for. */
@@ -175,10 +188,11 @@ export interface WriteBackPlan {
   constructs: WriteBackConstruct[]
   skipped: WriteBackSkip[]
   /**
-   * The import lines of each edited file the write-back added imports to
-   * (`importLines`), before its edits and after them: a helper class from
-   * `checkly/constructs`, or a referenced construct from the user's file
-   * that exports it.
+   * The import lines of each edited file the write-back changed the
+   * imports of (`importLines`), before its edits and after them: it adds a
+   * helper class from `checkly/constructs`, or a referenced construct from
+   * the user's file that exports it, and takes out a class of
+   * `checkly/constructs` only an element removed from a list read.
    */
   imports: { file: string, before: string, after: string }[]
 }
@@ -359,6 +373,9 @@ const CHECK_KEYS = ['name', 'description', 'activated', 'muted'] as const satisf
 const CHECK_SET_KEYS = ['tags', 'locations'] as const satisfies readonly (keyof CheckProps)[]
 const CHECK_HELPER_KEYS = ['frequency', 'retryStrategy', 'alertEscalationPolicy'] as const satisfies readonly (keyof CheckProps)[]
 const CHECK_REFERENCE_KEYS = ['group'] as const satisfies readonly (keyof CheckProps)[]
+// Written as list edits from the relations Checkly reports (`RELATIONS`),
+// not by rules.
+const CHECK_RELATION_KEYS = ['alertChannels', 'privateLocations'] as const satisfies readonly (keyof CheckProps)[]
 // The incident trigger is written leaf by leaf, its status page service
 // too, and a trigger Checkly added or removed as a whole is refused before
 // any rule is consulted (`wholeTriggerRefusal`).
@@ -368,6 +385,7 @@ const INCIDENT_TRIGGER_KEYS = [
 ] as const satisfies readonly (keyof IncidentTrigger)[]
 const CHECK_WRITTEN = [
   ...CHECK_KEYS, ...CHECK_SET_KEYS, ...CHECK_HELPER_KEYS, ...CHECK_OBJECT_KEYS, ...CHECK_REFERENCE_KEYS,
+  ...CHECK_RELATION_KEYS,
 ] as const
 // Every check class takes these; a class whose props omit some (as its
 // codegen's omitted props say) gets the rest.
@@ -517,6 +535,7 @@ const GROUP_SET_KEYS = ['tags', 'locations'] as const satisfies readonly (keyof 
 const GROUP_HELPER_KEYS = [
   'apiCheckDefaults', 'retryStrategy', 'alertEscalationPolicy',
 ] as const satisfies readonly (keyof CheckGroupV1Props)[]
+const GROUP_RELATION_KEYS = ['alertChannels', 'privateLocations'] as const satisfies readonly (keyof CheckGroupV1Props)[]
 const API_DEFAULT_KEYS = ['url', 'headers', 'queryParameters', 'basicAuth'] as const satisfies readonly (keyof ApiCheckDefaultConfig)[]
 const GROUP_RULES: Rule[] = [
   ...GROUP_KEYS.map(key => identity(key)), ...GROUP_SET_KEYS.map(set),
@@ -782,7 +801,7 @@ const INTENT_MONITOR_WRITTEN = [...MONITOR_WRITTEN, ...INTENT_KEYS] as const
 const SHOULD_FAIL_MONITOR_WRITTEN = [...INTENT_MONITOR_WRITTEN, ...SHOULD_FAIL_KEYS] as const
 const ICMP_WRITTEN = [...CHECK_WRITTEN, ...PACKET_LOSS_KEYS, ...INTENT_KEYS, 'request'] as const
 const HEARTBEAT_WRITTEN = [...CHECK_WRITTEN, ...HEARTBEAT_KEYS] as const
-const GROUP_WRITTEN = [...GROUP_KEYS, ...GROUP_SET_KEYS, ...GROUP_HELPER_KEYS] as const
+const GROUP_WRITTEN = [...GROUP_KEYS, ...GROUP_SET_KEYS, ...GROUP_HELPER_KEYS, ...GROUP_RELATION_KEYS] as const
 const EMAIL_WRITTEN = [...ALERT_CHANNEL_KEYS, ...EMAIL_KEYS] as const
 const SLACK_WRITTEN = [...ALERT_CHANNEL_KEYS, ...SLACK_KEYS] as const
 const SLACK_APP_WRITTEN = [...ALERT_CHANNEL_KEYS, ...SLACK_APP_KEYS] as const
@@ -810,8 +829,6 @@ const AUTOMATION_RULE_WRITTEN = [
  * class names the reasons that apply to it. A key in none of them and in no
  * written list fails `_everyPropIsListed`.
  */
-/** Names another resource; refused as `references another resource`. */
-type ReferenceKey = 'alertChannels' | 'privateLocations'
 /** Script or bundle content, which the plan reports with a cause rather than a value. */
 type ContentKey = 'code' | 'setupScript' | 'tearDownScript' | 'localSetupScript' | 'localTearDownScript'
 /** Reaches the account only through the Playwright code bundle. */
@@ -827,7 +844,7 @@ type GroupMemberKey = 'frequency' | 'browserChecks' | 'multiStepChecks'
 // has credential sections the account blanks to null and is usually
 // inherited from the project config.
 /** What every check class leaves out. */
-type CheckLeftOut = ReferenceKey | LocalOnlyKey | NotWrittenKey
+type CheckLeftOut = LocalOnlyKey | NotWrittenKey
 /** Packed into the Telegram channel's template and URL by the construct. */
 type TelegramDerivedKey = 'chatId' | 'apiKey' | 'messageThreadId' | 'payload'
 /** Sent by the incident.io channel as an authorization header. */
@@ -926,9 +943,11 @@ const _everyResourcePropIsListed: [
  * derives. A reference to one other resource (a check's `group`, a
  * component's `statusPage`) is written through the import's codegen
  * (`ReferenceHelper`), and so are a rule's `components` and what a
- * maintenance window's status page visibility links. Anything else —
- * alert channel and private location relations, scripts, a request key the
- * construct does not take — is left to the user.
+ * maintenance window's status page visibility links. A check's or group's
+ * `alertChannels` and `privateLocations` have no rules: they are edited
+ * element by element from the relations Checkly reports (`RELATIONS`).
+ * Anything else — scripts, a request key the construct does not take — is
+ * left to the user.
  *
  * Keyed by the exact class, not by `instanceof`: a class this table does not
  * name gets nothing rather than a base class's rules, so a construct that
@@ -1027,17 +1046,6 @@ export const WRITTEN_BY_CLASS: ReadonlyMap<ConstructClass, readonly string[]> =
     [StatusPageV3, STATUS_PAGE_V3_WRITTEN], [StatusPageService, STATUS_PAGE_SERVICE_KEYS],
     [StatusPageV3Component, COMPONENT_WRITTEN], [StatusPageV3AutomationRule, AUTOMATION_RULE_WRITTEN],
   ])
-
-/**
- * Paths that name other resources or a relation rather than a value of this
- * one, and that this tool does not write: relations a deploy keeps or
- * attaches by other means. A refused reference is reported under the
- * property path, dotted. The references a rule writes (`ReferenceHelper`)
- * are not here.
- */
-const REFERENCE_PROPERTIES: ReadonlySet<string> = new Set([
-  'alertChannels', 'privateLocations', 'alertChannelSubscriptions', 'privateLocationAssignments',
-])
 
 /** Properties a remote change to is reported rather than written, with the reason. */
 const NOT_WRITTEN: ReadonlyMap<string, string> = new Map([
@@ -1245,6 +1253,289 @@ function sameReference (reported: unknown, held: unknown, type: string, ids: Phy
   return isDeepStrictEqual(reported, held)
 }
 
+/**
+ * A list of a check or group whose elements are relations of their own in
+ * Checkly: an alert channel subscription or a private location assignment.
+ * The plan folds each relation onto its owner as one change at
+ * `/<list>/<key>`, the key a digest of the resource it names
+ * (`setIdentityDigest`), with the value `{ <member>: { $ref } | { $id },
+ * activated? }`. The owner's `before` holds its live relations as rows.
+ */
+interface Relation {
+  /** The type of the resources the list names. */
+  type: 'alert-channel' | 'private-location'
+  /** The member of a folded value that names the resource. */
+  member: string
+  /** The rows of the owner's `before` holding its live relations (only the activated subscriptions). */
+  rows: string
+  /** The member of a row that holds the resource's physical id. */
+  rowId: string
+  noun: string
+  /** The expression `checkly import` spells an element naming the resource with `physicalId` with. */
+  build: (genfile: Parameters<ReferenceBuilder['build']>[0], context: Parameters<ReferenceBuilder['build']>[1],
+    physicalId: string) => Value
+}
+
+const RELATIONS = {
+  alertChannels: {
+    type: 'alert-channel',
+    member: 'alertChannel',
+    rows: 'alertChannelSubscriptions',
+    rowId: 'alertChannelId',
+    noun: 'alert channel',
+    build: (genfile, context, physicalId) => valueForAlertChannelReference(genfile, Number(physicalId), context),
+  },
+  privateLocations: {
+    type: 'private-location',
+    member: 'privateLocation',
+    rows: 'privateLocationAssignments',
+    rowId: 'privateLocationId',
+    noun: 'private location',
+    build: (genfile, context, physicalId) => valueForPrivateLocationReference(genfile, physicalId, context),
+  },
+} as const satisfies Record<typeof CHECK_RELATION_KEYS[number] & typeof GROUP_RELATION_KEYS[number], Relation>
+
+type RelationKey = keyof typeof RELATIONS
+
+/** The lists whose elements are relations (`RELATIONS`), which no rule writes. */
+export const RELATION_PROPERTIES: readonly string[] = Object.keys(RELATIONS)
+
+/** The list a change's path names a relation of, if it does: `/alertChannels/<key>`. */
+function relationKey (change: DiffChange): RelationKey | undefined {
+  const segments = segmentsOf(change) ?? []
+  return segments.length === 2 && Object.hasOwn(RELATIONS, segments[0]) ? segments[0] as RelationKey : undefined
+}
+
+/** The relation lists a construct's class writes. */
+function relationKeysOf (construct: Construct): RelationKey[] {
+  const written = WRITTEN_BY_CLASS.get(construct.constructor as ConstructClass) ?? []
+  return (Object.keys(RELATIONS) as RelationKey[]).filter(key => written.includes(key))
+}
+
+/**
+ * What a folded relation change asks of the list: an element added in
+ * Checkly (`unmanaged`, or a subscription switched on) is added, one
+ * Checkly no longer holds is removed, and a subscription switched off in
+ * Checkly is removed too, as `checkly import` leaves a switched-off
+ * subscription out; the code has no spelling for "subscribed but off".
+ * `value` is the folded value that names the resource. Undefined for a
+ * change that asks nothing of the code: one only the code made, or a
+ * subscription added in Checkly switched off.
+ */
+function relationAction (change: DiffChange):
+  | { action: 'add' | 'remove', value: unknown, switchedOff: boolean }
+  | { refused: string }
+  | undefined {
+  if (change.origin === 'code') {
+    return undefined
+  }
+  if (change.origin === 'unmanaged') {
+    return nodeAt(change.before, ['activated']) === false
+      ? undefined
+      : { action: 'add', value: change.before, switchedOff: false }
+  }
+  if (change.origin === 'both' && change.remote === undefined) {
+    return { refused: 'Checkly did not report the value it holds' }
+  }
+  const current = reported(change, 'after')
+  if (!current.present || current.value === null) {
+    return { action: 'remove', value: reported(change, 'before').value, switchedOff: false }
+  }
+  const switchedOff = nodeAt(current.value, ['activated']) === false
+  return { action: switchedOff ? 'remove' : 'add', value: current.value, switchedOff }
+}
+
+/**
+ * The physical id of the resource a folded relation value names, with how
+ * a reason names it, or why it cannot be known: a `$ref` names a construct
+ * of the project, whose id the plan (or its `fromId`) carries.
+ */
+function relationTarget (value: unknown, relation: Relation, ids: PhysicalIds, project: Project):
+  | { id: string, label: string }
+  | { refused: string } {
+  const reference = nodeAt(value, [relation.member])
+  const { $id, $ref } = (reference !== null && typeof reference === 'object' ? reference : {}) as
+    { $id?: unknown, $ref?: unknown }
+  if (typeof $id === 'string' || typeof $id === 'number') {
+    return { id: String($id), label: String($id) }
+  }
+  if (typeof $ref !== 'string') {
+    return { refused: `Checkly did not report which ${relation.noun} it is` }
+  }
+  if (project.data[relation.type][$ref] === undefined) {
+    return { refused: `Checkly names the ${relation.noun} '${$ref}', which the project does not declare` }
+  }
+  const physicalId = ids.get(idKey(relation.type, $ref))
+  if (physicalId === undefined) {
+    return { refused: `Checkly did not report the id of the ${relation.noun} '${$ref}'` }
+  }
+  return { id: String(physicalId), label: `'${$ref}'` }
+}
+
+/** Whether an entry holds a relation change `relationAction` asks something of: one to write or to refuse. */
+function asksOfRelations (entry: DiffEntry): boolean {
+  return (entry.changes ?? []).some(change =>
+    relationKey(change) !== undefined && relationAction(change) !== undefined)
+}
+
+/** A relation change that may be written: what it asks for the resource with physical id `id`. */
+interface AskedRelation {
+  action: 'add' | 'remove'
+  id: string
+  /** How a reason or note names the resource. */
+  label: string
+  switchedOff: boolean
+  both: boolean
+}
+
+interface RelationWork {
+  key: RelationKey
+  relation: Relation
+  asked: AskedRelation[]
+  /** The list the construct holds, and the physical id of each of its elements where known. */
+  runtime: unknown[]
+  held: (string | undefined)[]
+}
+
+/**
+ * Per list a construct's class writes, the relation changes that may be
+ * written (each refused one reported on `context`), the list the construct
+ * holds and the physical id of each of its elements (`relationEdits`); a
+ * slug name is known only through `locations`.
+ */
+function relationWork (
+  context: EntryContext,
+  construct: Construct,
+  ids: PhysicalIds,
+  project: Project,
+  locations: readonly { id: string, slugName: string }[],
+): RelationWork[] {
+  const { entry } = context
+  return relationKeysOf(construct).map(key => {
+    const relation: Relation = RELATIONS[key]
+    const asked: AskedRelation[] = []
+    for (const change of entry.changes ?? []) {
+      if (relationKey(change) !== key) {
+        continue
+      }
+      const planned = relationAction(change)
+      if (planned === undefined) {
+        continue
+      }
+      if ('refused' in planned) {
+        context.skip(planned.refused, key)
+        continue
+      }
+      const target = relationTarget(planned.value, relation, ids, project)
+      if ('refused' in target) {
+        context.skip(`${target.refused}; edit ${key} by hand`, key)
+        continue
+      }
+      // Without `before`, Checkly reported nothing but relations added
+      // outside the project, and the change is all there is to go by.
+      if (entry.before !== undefined) {
+        const rows = nodeAt(entry.before, [relation.rows])
+        const live = Array.isArray(rows) && rows.some(row => String(nodeAt(row, [relation.rowId])) === target.id)
+        if (live !== (planned.action === 'add')) {
+          context.skip('Checkly reported two different current values', key)
+          continue
+        }
+      }
+      asked.push({ ...planned, ...target, both: change.origin === 'both' })
+    }
+    // A resource both added and removed (named once by its logical id and
+    // once by its physical id) is no current value to write.
+    const contested = new Set(asked.filter(one => one.action === 'add')
+      .filter(one => asked.some(other => other.action === 'remove' && other.id === one.id)).map(one => one.id))
+    contested.forEach(() => context.skip('Checkly reported two different current values', key))
+    const runtime = (construct as { [K in RelationKey]?: unknown[] })[key] ?? []
+    const held = runtime.map(element => {
+      if (typeof element === 'string') {
+        return locations.find(location => location.slugName === element)?.id
+      }
+      if (!(element instanceof Construct)) {
+        return undefined
+      }
+      const physicalId = element.member === false
+        ? element.physicalId
+        : ids.get(idKey(relation.type, element.logicalId))
+      return physicalId === undefined ? undefined : String(physicalId)
+    })
+    return { key, relation, asked: asked.filter(one => !contested.has(one.id)), runtime, held }
+  })
+}
+
+/** Whether a relation change changes the list: it adds an id the list does not hold, or removes one it does. */
+const changesList = (one: AskedRelation, held: readonly (string | undefined)[]): boolean =>
+  one.action === 'add' ? !held.includes(one.id) : held.includes(one.id)
+
+/**
+ * The list edits of a check's or group's relations that Checkly reports
+ * changed (`relationAction`), one per list. The elements of the list the
+ * construct holds are known by the physical id of the construct each names
+ * (a member by the plan's id for it, a `fromId` by its own) or, for a slug
+ * name, of the account's location with that slug. An element added is
+ * appended unless the list names it already; every element naming a removed
+ * resource goes, and none goes while an element's resource is unknown,
+ * which could be the one removed. A change is refused when the owner's
+ * `before`, which holds its live relations, disagrees with it.
+ */
+function relationEdits (
+  context: EntryContext,
+  construct: Construct,
+  ids: PhysicalIds,
+  project: Project,
+  locations: readonly { id: string, slugName: string }[],
+): FileWork['edits'] {
+  const owner = context.entry.type === 'check-group' ? 'group' : 'check'
+  const edits: FileWork['edits'] = []
+  const work = relationWork(context, construct, ids, project, locations)
+  for (const { key, relation, asked, runtime, held } of work) {
+    let removals = asked.filter(one => one.action === 'remove')
+    if (removals.length > 0 && held.includes(undefined)) {
+      for (const removal of removals) {
+        context.skip(`${key} has an element whose ${relation.noun} this tool cannot tell, which may be the one removed `
+          + `in Checkly; remove the ${relation.noun} ${removal.label} by hand`, key)
+      }
+      removals = []
+    }
+    removals = removals.filter(removal => changesList(removal, held))
+    const additions = asked.filter((one, index) => one.action === 'add' && changesList(one, held)
+      && asked.findIndex(other => other.action === 'add' && other.id === one.id) === index)
+    if (removals.length === 0 && additions.length === 0) {
+      continue
+    }
+    const remove = removals.map(removal => removal.id)
+    const add = additions.map(addition => addition.id)
+    // A list the code does not set is written whole: the construct's list,
+    // which its defaults gave it, with the changes made.
+    const kept = runtime.flatMap((element, index): (ListElement | undefined)[] => remove.includes(held[index] as string)
+      ? []
+      : [typeof element === 'string' ? { slug: element } : held[index] === undefined ? undefined : { id: held[index] }])
+    const missing: ListChange['missing'] = kept.includes(undefined)
+      ? { refused: `${key} is not set in the code, and not every ${relation.noun} the ${owner} has from its defaults `
+        + `is known; set ${key} in the code by hand` }
+      : [...kept as ListElement[], ...add.map(id => ({ id }))]
+    const notes = removals.filter(removal => removal.switchedOff)
+      .map(removal => `the ${relation.noun} ${removal.label} was switched off in Checkly, so it is removed`)
+    edits.push({
+      path: [key],
+      value: { add, remove },
+      build: (genfile, context, value) => new ArrayValue((value as ListElement[]).map(element =>
+        'slug' in element ? new StringValue(element.slug) : relation.build(genfile, context, element.id))),
+      list: { noun: relation.noun, held, remove, add, missing },
+      replacesLocalEdit: [...removals, ...additions].some(one => one.both),
+      notes,
+      // A check takes the list from the project config or its group when
+      // the code does not set it; a group has no default to pin.
+      ...owner === 'check'
+        ? { pinned: `${key} is now set in the code, so a later change of its default no longer reaches this check` }
+        : {},
+    })
+  }
+  return edits
+}
+
 interface Candidate {
   /** The rule of the target: never a companion. */
   rule: Rule
@@ -1262,22 +1553,11 @@ function refusal (change: DiffChange, segments: readonly string[]): string | und
   if (change.secret === true) {
     return 'a secret changed; Checkly does not return its value'
   }
-  if (REFERENCE_PROPERTIES.has(segments[0])) {
-    return 'references another resource'
-  }
   const notWritten = NOT_WRITTEN.get(segments[0])
   if (notWritten !== undefined) {
     return notWritten
   }
   return undefined
-}
-
-/**
- * The property a refused change is reported under: a reference dotted,
- * anything else as the path Checkly reports.
- */
-function refusedProperty (change: DiffChange, segments: readonly string[]): string {
-  return REFERENCE_PROPERTIES.has(segments[0]) ? segments.join('.') : change.path
 }
 
 /** The segments of a change's path, or undefined when it is not a property path. */
@@ -1375,6 +1655,10 @@ function candidates (
       continue
     }
     const segments = segmentsOf(change)
+    // A relation is written as an edit of its list (`relationEdits`).
+    if (relationKey(change) !== undefined) {
+      continue
+    }
     if (segments?.[0] === 'triggerIncident'
       && (triggerReason !== undefined || (segments.length === 1 && isNullRoot(change)))) {
       continue
@@ -1385,7 +1669,7 @@ function candidates (
     }
     const reason = refusal(change, segments)
     if (reason !== undefined) {
-      context.skip(reason, refusedProperty(change, segments))
+      context.skip(reason, change.path)
       continue
     }
     const rule = ruleFor(segments)
@@ -1675,6 +1959,8 @@ interface PendingReference {
   path: string[]
   value: unknown
   build: ReferenceBuilder['build']
+  /** For a list edit, what it changes in the list (`relationEdits`). */
+  list?: ListChange
 }
 
 /** The edit for a found value: a literal one, or the helper one the rule asks for. */
@@ -1696,6 +1982,10 @@ function editFor (path: string[], found: Found): SourceEdit | PendingReference {
 interface EditMeta {
   replacesLocalEdit: boolean
   group?: string
+  /** What the applied line says beside the edit (`WriteBackLine.note`). */
+  notes?: string[]
+  /** What the line of a list edit says when it adds a list the code did not set. */
+  pinned?: string
 }
 
 interface FileWork {
@@ -1722,7 +2012,7 @@ export function hasWritableChanges (diff: readonly DiffEntry[], project: Project
   // one to write.
   const ids = referenceIds(diff, project)
   return diff.some(entry => {
-    if (entry.foldedInto !== undefined || entry.before === undefined) {
+    if (entry.foldedInto !== undefined) {
       return false
     }
     const construct: Construct | undefined = project.data[entry.type as keyof ProjectData]?.[entry.logicalId]
@@ -1730,8 +2020,71 @@ export function hasWritableChanges (diff: readonly DiffEntry[], project: Project
     if (rules === undefined || construct?.checkFileAbsolutePath === undefined) {
       return false
     }
-    return candidates(new EntryContext(entry, []), rules, construct, ids).length > 0
+    // A relation is offered on the change alone (an owner whose only
+    // changes are relations added in Checkly has no `before`), when it
+    // changes the list. A slug name is known through the account's private
+    // locations, which loading the project fetched when any list holds one.
+    const context = new EntryContext(entry, [])
+    return relationWork(context, construct, ids, project, Session.privateLocations ?? [])
+      .some(({ asked, held }) => asked.some(one => changesList(one, held)))
+      || (entry.before !== undefined && candidates(context, rules, construct, ids).length > 0)
   })
+}
+
+/**
+ * The edits of a construct's own properties that Checkly reports changed,
+ * read from `before`, with the groups a member of which was refused here
+ * (`FileWork.refused`).
+ */
+function propertyEdits (
+  context: EntryContext, rules: readonly Rule[], construct: Construct, ids: PhysicalIds,
+): Pick<FileWork, 'edits' | 'refused'> {
+  const { entry } = context
+  const edits: FileWork['edits'] = []
+  if (entry.before === undefined) {
+    context.skip('Checkly did not report its current state')
+    return { edits, refused: new Map() }
+  }
+  let blanked: unknown
+  try {
+    blanked = blankRedacted(entry.before, entry.redactions)
+  } catch (err) {
+    if (err instanceof UnshapeableError) {
+      context.skip('Checkly did not report which of its values are secret')
+      return { edits, refused: new Map() }
+    }
+    throw err
+  }
+  const found = candidates(context, rules, construct, ids).map(candidate => ({
+    candidate, found: valueFor(context, candidate, entry.before, blanked, ids),
+  }))
+  // A member of a group refused here takes the rest of its group with it,
+  // as one the splicer refuses does below. A member that may be left at
+  // its default (`together`) is only known to be after rendering, so the
+  // splicer drops it instead.
+  const membersOf = (group: string) => found.filter(entry => entry.candidate.rule.group === group)
+    .map(entry => entry.candidate.rule.target.join('.'))
+  const refused = new Map(found.filter(entry => entry.found === undefined)
+    .map(entry => entry.candidate.rule.group)
+    .filter((group): group is string => group !== undefined)
+    .map(group => [group, membersOf(group)]))
+  for (const { candidate, found: value } of found) {
+    const { group, target, together } = candidate.rule
+    if (value === undefined) {
+      continue
+    }
+    if (group !== undefined && refused.has(group) && !together) {
+      const others = membersOf(group).filter(member => member !== target.join('.'))
+      context.skip(`written together with ${others.join(', ')}`, target.join('.'))
+      continue
+    }
+    edits.push({
+      ...editFor(target, value),
+      replacesLocalEdit: candidate.changes.some(({ change }) => change.origin === 'both'),
+      group,
+    })
+  }
+  return { edits, refused }
 }
 
 export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBackOptions): Promise<WriteBackPlan> {
@@ -1740,7 +2093,15 @@ export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBac
   const ids = referenceIds(diff, project)
 
   for (const entry of diff) {
-    if (entry.foldedInto !== undefined || !(entry.changes ?? []).some(c => c.origin === 'remote' || c.origin === 'both')) {
+    if (entry.foldedInto !== undefined) {
+      continue
+    }
+    // The changes of the construct's own properties; its relations are
+    // folded onto it as changes of their own (`relationEdits`).
+    const properties = (entry.changes ?? []).some(change => (change.origin === 'remote' || change.origin === 'both')
+      && relationKey(change) === undefined)
+    const relations = asksOfRelations(entry)
+    if (!properties && !relations) {
       continue
     }
     const context = new EntryContext(entry, skipped)
@@ -1766,49 +2127,13 @@ export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBac
       context.skip('the file that declares it is not known')
       continue
     }
-    if (entry.before === undefined) {
-      context.skip('Checkly did not report its current state')
-      continue
-    }
-    let blanked: unknown
-    try {
-      blanked = blankRedacted(entry.before, entry.redactions)
-    } catch (err) {
-      if (err instanceof UnshapeableError) {
-        context.skip('Checkly did not report which of its values are secret')
-        continue
-      }
-      throw err
-    }
-    const found = candidates(context, rules, construct, ids).map(candidate => ({
-      candidate, found: valueFor(context, candidate, entry.before, blanked, ids),
-    }))
-    // A member of a group refused here takes the rest of its group with it,
-    // as one the splicer refuses does below. A member that may be left at
-    // its default (`together`) is only known to be after rendering, so the
-    // splicer drops it instead.
-    const membersOf = (group: string) => found.filter(entry => entry.candidate.rule.group === group)
-      .map(entry => entry.candidate.rule.target.join('.'))
-    const refused = new Map(found.filter(entry => entry.found === undefined)
-      .map(entry => entry.candidate.rule.group)
-      .filter((group): group is string => group !== undefined)
-      .map(group => [group, membersOf(group)]))
-    const edits: FileWork['edits'] = []
-    for (const { candidate, found: value } of found) {
-      const { group, target, together } = candidate.rule
-      if (value === undefined) {
-        continue
-      }
-      if (group !== undefined && refused.has(group) && !together) {
-        const others = membersOf(group).filter(member => member !== target.join('.'))
-        context.skip(`written together with ${others.join(', ')}`, target.join('.'))
-        continue
-      }
-      edits.push({
-        ...editFor(target, value),
-        replacesLocalEdit: candidate.changes.some(({ change }) => change.origin === 'both'),
-        group,
-      })
+    const { edits, refused }: Pick<FileWork, 'edits' | 'refused'> = properties
+      ? propertyEdits(context, rules, construct, ids)
+      : { edits: [], refused: new Map() }
+    if (relations) {
+      // Loading the project fetched the account's private locations when
+      // any check's or group's list holds a slug name, defaults included.
+      edits.push(...relationEdits(context, construct, ids, project, Session.privateLocations ?? []))
     }
     if (edits.length === 0) {
       continue
@@ -1909,7 +2234,7 @@ export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBac
         // user's source is not the place to find out.
         const reparsed = findConstructOptions(parseSource(filePath, result.text), logicalId, names)
         for (const edit of result.applied) {
-          if (!readsBack(reparsed, edit)) {
+          if (!readsBack(reparsed, edit, result.text)) {
             throw new WriteBackSkipped(`the edited file did not read back as expected at ${edit.path.join('.')}`)
           }
         }
@@ -1922,8 +2247,12 @@ export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBac
         })
         text = result.text
         references?.setText(filePath, text)
-        added ||= result.imports.length > 0
+        added ||= result.imports.length > 0 || (result.unimported?.length ?? 0) > 0
         for (const edit of result.applied) {
+          const meta = edits.find(e => e.path === edit.path)
+          // A list the code did not set was added whole, pinning the defaults it held.
+          const pinned = edit.previous === undefined ? meta?.pinned : undefined
+          const notes = [...meta?.notes ?? [], ...pinned === undefined ? [] : [pinned]]
           lines.push({
             file,
             type: context.entry.type,
@@ -1931,7 +2260,8 @@ export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBac
             property: edit.path.join('.'),
             previous: edit.previous,
             rendered: edit.rendered,
-            replacesLocalEdit: edits.find(e => e.path === edit.path)?.replacesLocalEdit ?? false,
+            replacesLocalEdit: meta?.replacesLocalEdit ?? false,
+            ...notes.length === 0 ? {} : { note: notes.join('; ') },
           })
         }
       } catch (err) {
@@ -1992,12 +2322,11 @@ function resolveReferences (
       throw new Error('a reference edit was planned without the project\'s references')
     }
     construct ??= references.forConstruct(source, options)
-    const { path, value, build, replacesLocalEdit, group } = edit
-    return {
-      path, value, replacesLocalEdit, group,
-      helper: 'reference' as const,
-      reference: { context: construct.context, friends: construct.friends, build },
-    }
+    const { path, value, build, list, ...meta } = edit
+    const reference = { context: construct.context, friends: construct.friends, build }
+    return list === undefined
+      ? { path, value, ...meta, helper: 'reference' as const, reference }
+      : { path, value, ...meta, helper: 'list' as const, reference, list }
   })
 }
 
