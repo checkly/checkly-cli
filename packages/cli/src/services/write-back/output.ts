@@ -11,8 +11,8 @@ import { MARKER, PRETTY_RESOURCE_TYPES, styled } from '../deploy-diff/preview-ou
 import type { WriteBackLine, WriteBackPlan, WriteBackSkip } from './plan.js'
 
 /**
- * What `checkly deploy` prints after writing the changes made in Checkly into
- * the code. Shaped like the plan the user just read: one header per resource
+ * What `checkly deploy` and `checkly pull` print about writing the changes
+ * made in Checkly into the code. Shaped like the plan the user just read: one header per resource
  * with its class, logical id and file, and under it the diff of the construct
  * source as it was against as it is now, in the plan's markers and colours.
  * What was not written is listed the same way, with the reason per property.
@@ -30,6 +30,12 @@ const counted = (count: number, one: string, many: string): string => `${count} 
 const sameResource = (a: { type: string, logicalId: string }, b: { type: string, logicalId: string }): boolean =>
   a.type === b.type && a.logicalId === b.logicalId
 
+/** The class a resource is declared with, or its type when the project has no construct for it. */
+function constructName ({ type, logicalId }: { type: string, logicalId: string }, project: Project): string {
+  const construct = project.data[type as keyof ProjectData]?.[logicalId]
+  return construct?.constructor.name ?? PRETTY_RESOURCE_TYPES[type] ?? type
+}
+
 /** The header line of a resource: marker, class, logical id, and the file when it is known. */
 function header (
   marker: string,
@@ -37,8 +43,7 @@ function header (
   file: string | undefined,
   project: Project,
 ): string {
-  const construct = project.data[type as keyof ProjectData]?.[logicalId]
-  const name = construct?.constructor.name ?? PRETTY_RESOURCE_TYPES[type] ?? type
+  const name = constructName({ type, logicalId }, project)
   // With forward slashes on every platform, as the plan names the file.
   return `${marker} ${chalk.bold(name)} ${chalk.bold(logicalId)}`
     + (file !== undefined ? `  ${chalk.dim(pathToPosix(file))}` : '')
@@ -51,17 +56,14 @@ function propertyLine ({ property, previous, rendered }: WriteBackLine): string 
 }
 
 /**
- * The block for the code that was updated: per construct, the diff of its
- * source, then what a diff cannot say (a property that replaced an edit the
- * code had made too).
+ * The per-construct diffs of the code a write-back changes: per construct,
+ * the diff of its source, then what a diff cannot say (a property that
+ * replaces an edit the code had made too). `done` decides the tense of that
+ * note.
  */
-export function formatWriteBackUpdated ({ writeBack, project }: WriteBackOutputInput): string {
-  const { applied, constructs, files, imports } = writeBack
-  const output: string[] = [
-    `${chalk.bold('Updated your code')} ${chalk.dim('·')} `
-    + `${counted(applied.length, 'property', 'properties')} in ${counted(files.length, 'file', 'files')}`,
-    '',
-  ]
+function constructDiffs ({ writeBack, project }: WriteBackOutputInput, done: boolean): string[] {
+  const { applied, constructs, imports } = writeBack
+  const output: string[] = []
   constructs.forEach(construct => {
     const lines = applied.filter(line => line.file === construct.file && sameResource(line, construct))
     output.push(header(MARKER.update, construct, construct.file, project))
@@ -81,12 +83,81 @@ export function formatWriteBackUpdated ({ writeBack, project }: WriteBackOutputI
       // practice: the properties are listed with their values instead.
       output.push(...lines.map(propertyLine))
     }
+    const replaced = done ? 'replaced a local edit' : 'replaces a local edit'
     for (const line of lines.filter(line => line.replacesLocalEdit)) {
-      output.push(`  ${styled({ kind: 'note', text: `${line.property}: replaced a local edit` })}`)
+      output.push(`  ${styled({ kind: 'note', text: `${line.property}: ${replaced}` })}`)
     }
     output.push('')
   })
-  return output.join('\n')
+  return output
+}
+
+/** How many properties in how many files a write-back changes. */
+export function writeBackExtent ({ applied, files }: WriteBackPlan): string {
+  return `${counted(applied.length, 'property', 'properties')} in ${counted(files.length, 'file', 'files')}`
+}
+
+/**
+ * The block for the code that was updated: per construct, the diff of its
+ * source as it was against as it is now.
+ */
+export function formatWriteBackUpdated (input: WriteBackOutputInput): string {
+  return [
+    `${chalk.bold('Updated your code')} ${chalk.dim('·')} ${writeBackExtent(input.writeBack)}`,
+    '',
+    ...constructDiffs(input, true),
+  ].join('\n')
+}
+
+export interface WriteBackPreviewInput extends WriteBackOutputInput {
+  accountName: string
+}
+
+/**
+ * The block for code a write-back is about to update, which `checkly pull`
+ * shows before it asks: per construct, the diff of its source as it is now
+ * against as the write-back leaves it. Oriented like a pull, the reverse of
+ * the deploy plan: `-` is the code, `+` is the value from Checkly that
+ * replaces it. The legend says so once, under the heading.
+ */
+export function formatWriteBackPreview (input: WriteBackPreviewInput): string {
+  const { project, accountName, writeBack } = input
+  const sides: Array<[string, string, string]> = [
+    [MARKER.delete, 'in your code', 'replaced or removed by this pull'],
+    [MARKER.create, 'in Checkly', 'written to your code by this pull'],
+  ]
+  const width = Math.max(...sides.map(([, label]) => label.length))
+  return [
+    `${chalk.bold('Pull preview')} ${chalk.dim('·')} ${project.name} ${chalk.dim('←')} account ${chalk.bold(accountName)}`,
+    '',
+    `${writeBackExtent(writeBack)} to update`,
+    ...sides.map(([marker, label, meaning]) => `  ${marker} ${chalk.dim(`${label.padEnd(width)}   ${meaning}`)}`),
+    '',
+    ...constructDiffs(input, false),
+  ].join('\n')
+}
+
+/**
+ * One line per property a write-back is about to change, with its old and
+ * new source: the machine-readable `changes` of `checkly pull`, which an
+ * agent reads instead of the rendered diff.
+ */
+export function writeBackChangeLines ({ writeBack, project }: Omit<WriteBackOutputInput, 'cwd'>): string[] {
+  const oneLine = (text: string) => text.replace(/\s*\r?\n\s*/g, ' ')
+  return writeBack.applied.map(line => {
+    const name = constructName(line, project)
+    const previous = line.previous === undefined ? 'not set' : oneLine(line.previous)
+    return `Update ${name} ${line.logicalId} ${line.property} in ${pathToPosix(line.file)}: `
+      + `${previous} → ${oneLine(line.rendered)}${line.replacesLocalEdit ? ' (replaces a local edit)' : ''}`
+  })
+}
+
+/** One line per change a write-back cannot make, with the reason: the counterpart of {@link writeBackChangeLines}. */
+export function writeBackSkipLines ({ writeBack, project }: Omit<WriteBackOutputInput, 'cwd'>): string[] {
+  return writeBack.skipped.map(skip => {
+    const property = skip.property === undefined ? '' : ` ${propertyName(skip.property)}`
+    return `Not updated ${constructName(skip, project)} ${skip.logicalId}${property}: ${skip.reason}`
+  })
 }
 
 /**

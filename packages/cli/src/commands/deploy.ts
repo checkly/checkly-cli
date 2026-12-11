@@ -479,8 +479,8 @@ export default class Deploy extends AuthCommand {
     const reportDrift = (drift: DriftedResource[], title: string): void => this.style.longError(title, [
       ...driftLines(drift, summaryOptions).map(line => `- ${line}`),
       '',
-      'To keep these changes, add them to your code: `checkly deploy --no-fail-on-drift` in a terminal '
-      + 'shows them and can update the code for many of them. To discard them, deploy with --no-fail-on-drift.',
+      'To keep these changes, run `npx checkly pull`, which shows them and can add many of them to your code. '
+      + 'To discard them, deploy with --no-fail-on-drift.',
     ].join('\n'))
     const resourceCount = (count: number) => count === 1 ? '1 resource' : `${count} resources`
     const classification = {
