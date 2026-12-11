@@ -1,5 +1,6 @@
 import { WebhookAlertChannel } from './webhook-alert-channel.js'
 import { AlertChannelProps } from './alert-channel.js'
+import { telegramTemplate } from './internal/telegram-template.js'
 
 export interface TelegramAlertChannelProps extends AlertChannelProps {
   /**
@@ -65,12 +66,7 @@ Tags: {{#each TAGS}} <i><b>{{this}}</b></i> {{#unless @last}},{{/unless}} {{/eac
     this.webhookType = 'WEBHOOK_TELEGRAM'
     this.method = 'POST'
     const payload = props.payload ?? TelegramAlertChannel.DEFAULT_PAYLOAD
-    const messageThreadPart = props.messageThreadId
-      ? `&message_thread_id=${props.messageThreadId}`
-      : ''
-    // For historical reasons the payload is not escaped even though it
-    // should be.
-    this.template = `chat_id=${props.chatId}${messageThreadPart}&parse_mode=HTML&text=${payload}`
+    this.template = telegramTemplate(props.chatId, props.messageThreadId, payload)
   }
 
   describe (): string {
