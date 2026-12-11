@@ -993,6 +993,35 @@ new CheckGroupV1('own', { name: 'Own', alertEscalationPolicy: AlertEscalationBui
     ])
   })
 
+  it('refuses a numeric assertion its builder cannot write exactly, rather than aborting', async () => {
+    await declare('api.check.ts', API_SOURCE, () => {
+      new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
+    })
+    const plan = await planWriteBack({
+      diff: [
+        apiEntry({
+          changes: [{ path: '/request/assertions/0/target', origin: 'remote', before: '200', after: '1500ms' }],
+          before: {
+            ...apiEntry().before,
+            request: {
+              url: 'https://example.com',
+              method: 'GET',
+              assertions: [{ source: 'RESPONSE_TIME', comparison: 'LESS_THAN', target: '1500ms', property: '', regex: null }],
+            },
+          },
+        }),
+      ],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied).toEqual([])
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'check api request.assertions: Checkly reported a value this CLI cannot spell: Unsupported assertion: '
+      + 'RESPONSE_TIME LESS_THAN "1500ms" (AssertionBuilder.responseTime() only supports equals, notEquals, '
+      + 'lessThan and greaterThan with a numeric target)',
+    ])
+  })
+
   it('gives each class the props its codegen does not omit, and frequency and a policy to every check', () => {
     const has = (rules: readonly Rule[], target: string) => rules.some(rule => rule.target.join('.') === target && rule.companion === undefined)
     const shouldFailClasses: readonly ConstructClass[] = [ApiCheck, UrlMonitor, TcpMonitor]

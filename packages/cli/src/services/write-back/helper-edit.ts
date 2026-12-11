@@ -7,6 +7,7 @@ import { AlertChannel } from '../../constructs/alert-channel.js'
 import { CheckGroupV1 } from '../../constructs/check-group-v1.js'
 import { Construct } from '../../constructs/construct.js'
 import type { Context } from '../../constructs/internal/codegen/index.js'
+import { ImportSafetyViolation } from '../../constructs/internal/codegen/safety.js'
 import { PrivateLocation } from '../../constructs/private-location.js'
 import { StatusPage } from '../../constructs/status-page.js'
 import { StatusPageService } from '../../constructs/status-page-service.js'
@@ -249,9 +250,10 @@ function referencedClasses (value: Value, names: Set<string> = new Set()): Set<s
  * import format `entry.before` carries.
  *
  * @throws WriteBackSkipped for a value the codegen cannot spell (an
- * assertion source or retry type this CLI does not know, a malformed row)
- * or one that means "unset", which is never written because nothing is
- * ever removed from the code.
+ * assertion source or retry type this CLI does not know, a numeric assertion
+ * its builder cannot write exactly, a malformed row) or one that means
+ * "unset", which is never written because nothing is ever removed from the
+ * code.
  */
 export function buildHelperValue (
   edit: HelperEdit,
@@ -337,11 +339,13 @@ export function buildHelperValue (
     if (skipped !== undefined) {
       throw skipped
     }
-    // The codegens refuse what they cannot spell with a plain `Error`
-    // (`Unsupported …`, `… cannot be null`), wrapped by the builders; a
+    // The codegens refuse what they cannot spell with an
+    // `ImportSafetyViolation` (a numeric assertion its builder cannot write
+    // exactly) or a plain `Error` (`Unsupported …`, `… cannot be null`),
+    // wrapped by the builders, so the refusal is the innermost cause; a
     // `TypeError` or the like is a defect of this CLI and stays one.
     const cause = chain[chain.length - 1]
-    if (cause instanceof Error && cause.constructor === Error) {
+    if (cause instanceof ImportSafetyViolation || (cause instanceof Error && cause.constructor === Error)) {
       throw new WriteBackSkipped(`Checkly reported a value this CLI cannot spell: ${cause.message}`)
     }
     throw err

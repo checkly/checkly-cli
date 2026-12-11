@@ -97,12 +97,15 @@ export function sslPropertyValueType (source: string, property: string): TargetV
 }
 
 /**
- * Whether a target is one this CLI treats as a number.
+ * Whether validation accepts a target as a number: anything the runner parses as one,
+ * including '1e3', '30.50' and ' 30 '. Targets are plain strings on the wire and reach
+ * here from object literals and remote monitors, so this is a runtime predicate rather
+ * than a type.
  *
- * Validation and codegen must agree: anything validation accepts, codegen has to render as
- * a bare numeric literal, because the property's operators take a `number` and a quoted
- * target would not compile. Targets are plain strings on the wire and reach here from object
- * literals and remote monitors, so this is a runtime predicate rather than a type.
+ * Codegen is stricter: the builder takes a `number` and writes it back with `toString()`,
+ * so codegen refuses a target that is not already the canonical spelling of its number
+ * (`isCanonicalNumericTarget`), since it cannot write that target unchanged. Such an
+ * assertion is valid in code but cannot be imported.
  */
 export function isSslNumericTarget (target: string): boolean {
   return target.trim() !== '' && Number.isFinite(Number(target))
