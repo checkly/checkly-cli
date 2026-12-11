@@ -34,6 +34,8 @@ describe('parseProject() construct exports', () => {
     expect(result.exitCode).toBe(0)
     output = JSON.parse(result.stdout)
     stderr = result.stderr
+    // A failed parse still exits 0, with the error in the output instead.
+    expect((output as { errors?: unknown }).errors).toBeUndefined()
   }, PARSE_TIMEOUT)
 
   afterAll(async () => {
