@@ -188,7 +188,7 @@ describe('buildHelperValue and renderExpression', () => {
     const nan = assertions([{ source: 'STATUS_CODE', comparison: 'EQUALS', target: 'abc', property: '', regex: null }])
     expect(() => buildHelperValue(nan)).toThrow(
       'Checkly reported a value this CLI cannot spell: Unsupported assertion: STATUS_CODE EQUALS "abc" '
-      + '(AssertionBuilder.statusCode() only supports equals, notEquals, lessThan and greaterThan with a numeric target)',
+      + '(AssertionBuilder.statusCode() needs a numeric target)',
     )
   })
 

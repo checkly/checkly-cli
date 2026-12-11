@@ -301,8 +301,7 @@ describe('generateConstructFiles', () => {
     const { failures } = generateConstructFiles(changes)
     expect(failures.map(({ resource }) => resource.logicalId)).toEqual(['unit-latency'])
     expect(causeOfType(failures[0].cause, ImportSafetyViolation)?.message).toEqual(
-      'Unsupported assertion: RESPONSE_TIME LESS_THAN "1500ms" (AssertionBuilder.responseTime() only supports '
-      + 'equals, notEquals, lessThan and greaterThan with a numeric target)',
+      'Unsupported assertion: RESPONSE_TIME LESS_THAN "1500ms" (AssertionBuilder.responseTime() needs a numeric target)',
     )
   })
 

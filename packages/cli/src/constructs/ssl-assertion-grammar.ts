@@ -8,7 +8,8 @@ import {
   stringTarget,
   valueTypeForGrammar,
 } from './internal/assertion-grammar.js'
-import type { SignatureAlgorithmValue, TlsVersionValue } from './ssl-assertion.js'
+import type { NumericBuilder } from './internal/numeric-assertion.js'
+import type { SignatureAlgorithmValue, SslAssertion, TlsVersionValue } from './ssl-assertion.js'
 
 // The single declaration of the SSL certificate/connection assertion grammar. Each row is
 // a property's entire contract — the operators it exposes and the type of its target. The
@@ -96,17 +97,39 @@ export function sslPropertyValueType (source: string, property: string): TargetV
   return decl === undefined ? undefined : valueTypeForGrammar(decl)
 }
 
+// The SSL sources whose assertions are always numeric. CERTIFICATE and CONNECTION
+// also carry non-numeric properties, so they are not part of `SslNumericSource`;
+// codegen excludes only these keys from its switch over the remaining sources.
+const sslNumericBuilders = {
+  RESPONSE_TIME: { klass: 'SslAssertionBuilder', method: 'responseTime' },
+} satisfies Partial<Record<SslAssertion['source'], NumericBuilder>>
+
+export type SslNumericSource = keyof typeof sslNumericBuilders
+
 /**
- * Whether validation accepts a target as a number: anything the runner parses as one,
- * including '1e3', '30.50' and ' 30 '. Targets are plain strings on the wire and reach
- * here from object literals and remote monitors, so this is a runtime predicate rather
- * than a type.
- *
- * Codegen is stricter: the builder takes a `number` and writes it back with `toString()`,
- * so codegen refuses a target that is not already the canonical spelling of its number
- * (`isCanonicalNumericTarget`), since it cannot write that target unchanged. Such an
- * assertion is valid in code but cannot be imported.
+ * The `SslAssertionBuilder` method that writes each property-scoped source. Codegen
+ * and the numeric builder resolver both read it, so they name the same method.
  */
-export function isSslNumericTarget (target: string): boolean {
-  return target.trim() !== '' && Number.isFinite(Number(target))
+export const sslPropertyScopedMethods = {
+  CERTIFICATE: 'certificate',
+  CONNECTION: 'connection',
+} as const satisfies Partial<Record<SslAssertion['source'], string>>
+
+/**
+ * The builder that writes a numeric SSL assertion, or `undefined` for a non-numeric
+ * one. SSL's numeric assertions are RESPONSE_TIME and the CERTIFICATE / CONNECTION
+ * properties whose grammar declares a number target (e.g. `daysUntilExpiry`).
+ */
+export function numericBuilderForSslAssertion (assertion: SslAssertion): NumericBuilder | undefined {
+  if (Object.hasOwn(sslNumericBuilders, assertion.source)) {
+    return sslNumericBuilders[assertion.source as SslNumericSource]
+  }
+  if (!Object.hasOwn(sslPropertyScopedMethods, assertion.source)) {
+    return undefined
+  }
+  if (sslPropertyValueType(assertion.source, assertion.property ?? '') !== 'number') {
+    return undefined
+  }
+  const method = sslPropertyScopedMethods[assertion.source as keyof typeof sslPropertyScopedMethods]
+  return { klass: 'SslAssertionBuilder', method, hasProperty: true }
 }

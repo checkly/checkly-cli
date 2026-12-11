@@ -1,5 +1,6 @@
 import { expr, GeneratedFile, ident, Value } from '../sourcegen/index.js'
 import { unsupportedAssertionSource, valueForGeneralAssertion, valueForNumericAssertion } from './internal/assertion-codegen.js'
+import { TcpNumericSource, numericBuilderForTcpAssertion } from './internal/numeric-assertion.js'
 import { Codegen, Context } from './internal/codegen/index.js'
 import { buildMonitorProps, MonitorResource } from './monitor-codegen.js'
 import { TcpAssertion, TcpRequest } from './tcp-monitor.js'
@@ -14,13 +15,18 @@ export interface TcpMonitorResource extends MonitorResource {
 export function valueForTcpAssertion (genfile: GeneratedFile, assertion: TcpAssertion): Value {
   genfile.namedImport('TcpAssertionBuilder', 'checkly/constructs')
 
-  switch (assertion.source) {
+  const numericBuilder = numericBuilderForTcpAssertion(assertion)
+  if (numericBuilder !== undefined) {
+    return valueForNumericAssertion(numericBuilder, assertion)
+  }
+
+  // The resolver handles every TcpNumericSource, so the switch covers the rest.
+  const source = assertion.source as Exclude<TcpAssertion['source'], TcpNumericSource>
+  switch (source) {
     case 'RESPONSE_DATA':
       return valueForGeneralAssertion('TcpAssertionBuilder', 'responseData', assertion)
-    case 'RESPONSE_TIME':
-      return valueForNumericAssertion('TcpAssertionBuilder', 'responseTime', assertion)
     default:
-      return unsupportedAssertionSource(assertion.source, 'TCP')
+      return unsupportedAssertionSource(source, 'TCP')
   }
 }
 

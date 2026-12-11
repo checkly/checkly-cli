@@ -3,6 +3,8 @@ import { Session } from './session.js'
 import { Diagnostics } from './diagnostics.js'
 import { validateResponseTimes } from './internal/common-diagnostics.js'
 import { validateTracerouteAssertion } from './traceroute-assertion-validation.js'
+import { validateNumericAssertion } from './internal/assertion-validation.js'
+import { numericBuilderForTracerouteAssertion } from './internal/numeric-assertion.js'
 import { TracerouteRequest } from './traceroute-request.js'
 import { responseTimeLimits } from './internal/account-features.js'
 
@@ -93,7 +95,11 @@ export class TracerouteMonitor extends Monitor {
     })
 
     for (const [index, assertion] of (this.request.assertions ?? []).entries()) {
-      validateTracerouteAssertion(diagnostics, assertion, index)
+      // One problem per assertion: the numeric check only runs when the traceroute
+      // validator accepted the assertion.
+      if (!validateTracerouteAssertion(diagnostics, assertion, index)) {
+        validateNumericAssertion(diagnostics, assertion, index, numericBuilderForTracerouteAssertion)
+      }
     }
   }
 

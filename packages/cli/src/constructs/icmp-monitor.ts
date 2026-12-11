@@ -4,6 +4,8 @@ import { Diagnostics } from './diagnostics.js'
 import { IcmpRequest } from './icmp-request.js'
 import { CheckIntent, CheckIntentProps } from './check.js'
 import { InvalidPropertyValueDiagnostic } from './construct-diagnostics.js'
+import { validateNumericAssertions } from './internal/assertion-validation.js'
+import { numericBuilderForIcmpAssertion } from './internal/numeric-assertion.js'
 
 // Sent for a threshold the code leaves unset. Must equal the default the API
 // applies to ICMP monitors: a change of the API default has to be made here
@@ -125,6 +127,8 @@ export class IcmpMonitor extends Monitor {
         ))
       }
     }
+
+    validateNumericAssertions(diagnostics, this.request?.assertions, numericBuilderForIcmpAssertion)
   }
 
   synthesize () {

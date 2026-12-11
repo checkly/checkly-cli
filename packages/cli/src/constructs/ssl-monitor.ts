@@ -4,6 +4,8 @@ import { Diagnostics } from './diagnostics.js'
 import { SslRequest } from './ssl-request.js'
 import { validateResponseTimes } from './internal/common-diagnostics.js'
 import { validateSslAssertion } from './ssl-assertion-validation.js'
+import { validateNumericAssertion } from './internal/assertion-validation.js'
+import { numericBuilderForSslAssertion } from './ssl-assertion-grammar.js'
 import { RequiredPropertyDiagnostic } from './construct-diagnostics.js'
 import { responseTimeLimits } from './internal/account-features.js'
 
@@ -93,7 +95,11 @@ export class SslMonitor extends Monitor {
     })
 
     for (const [index, assertion] of (this.request.assertions ?? []).entries()) {
-      validateSslAssertion(diagnostics, assertion, index)
+      // One problem per assertion: the numeric check runs only when the SSL validator
+      // accepted the assertion.
+      if (!validateSslAssertion(diagnostics, assertion, index)) {
+        validateNumericAssertion(diagnostics, assertion, index, numericBuilderForSslAssertion)
+      }
     }
   }
 

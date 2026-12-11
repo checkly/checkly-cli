@@ -3,8 +3,9 @@ import {
   unsupportedAssertionSource,
   valueForGeneralAssertion,
   valueForNumericAssertion,
-  withWireDefaults,
 } from './internal/assertion-codegen.js'
+import { withWireDefaults } from './internal/assertion.js'
+import { GrpcNumericSource, numericBuilderForGrpcAssertion } from './internal/numeric-assertion.js'
 import { GrpcAssertion, GrpcHealthStatus, grpcHealthStatusTargetByLabel } from './grpc-assertion.js'
 
 // Reverse of grpcHealthStatusTargetByLabel: numeric wire target -> friendly label.
@@ -74,11 +75,14 @@ function valueForGrpcHealthCheckStatusAssertion (assertion: GrpcAssertion): Valu
 export function valueForGrpcAssertion (genfile: GeneratedFile, assertion: GrpcAssertion): Value {
   genfile.namedImport('GrpcAssertionBuilder', 'checkly/constructs')
 
-  switch (assertion.source) {
-    case 'RESPONSE_TIME':
-      return valueForNumericAssertion('GrpcAssertionBuilder', 'responseTime', assertion)
-    case 'GRPC_STATUS_CODE':
-      return valueForNumericAssertion('GrpcAssertionBuilder', 'statusCode', assertion)
+  const numericBuilder = numericBuilderForGrpcAssertion(assertion)
+  if (numericBuilder !== undefined) {
+    return valueForNumericAssertion(numericBuilder, assertion)
+  }
+
+  // The resolver handles every GrpcNumericSource, so the switch covers the rest.
+  const source = assertion.source as Exclude<GrpcAssertion['source'], GrpcNumericSource>
+  switch (source) {
     case 'GRPC_HEALTHCHECK_STATUS':
       return valueForGrpcHealthCheckStatusAssertion(assertion)
     case 'GRPC_RESPONSE':
@@ -97,6 +101,6 @@ export function valueForGrpcAssertion (genfile: GeneratedFile, assertion: GrpcAs
         hasRegex: false,
       })
     default:
-      return unsupportedAssertionSource(assertion.source, 'gRPC')
+      return unsupportedAssertionSource(source, 'gRPC')
   }
 }

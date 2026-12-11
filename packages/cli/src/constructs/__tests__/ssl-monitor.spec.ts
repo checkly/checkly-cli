@@ -338,42 +338,69 @@ describe('SslMonitor', () => {
       ]))
     })
 
-    it('should error on a numeric property with a non-numeric target', async () => {
+    it('should error on a numeric property whose target the builder cannot write', async () => {
       // The builder types these targets as numbers, but an object literal bypasses it and
-      // the backend accepts the string — it just never matches, so the assertion would
-      // silently never fire.
+      // the backend accepts the string. Codegen can write back only the plain spelling
+      // of a number, so deploy refuses anything else with the same message.
+      const needsNumber = 'SslAssertionBuilder.certificate() needs a numeric target'
+      const plainForm = 'SslAssertionBuilder.certificate() writes numbers in their plain form'
       const cases: Array<{ target: string, expected: string }> = [
-        { target: '30 days', expected: 'must compare against a number, but got "30 days".' },
-        { target: '', expected: 'must compare against a number, but got (none).' },
-        { target: 'abc', expected: 'must compare against a number, but got "abc".' },
+        { target: '30 days', expected: `"30 days" (${needsNumber})` },
+        { target: '', expected: `"" (${needsNumber})` },
+        { target: 'abc', expected: `"abc" (${needsNumber})` },
+        { target: ' 30 ', expected: `" 30 " (write the target as 30; ${plainForm})` },
+        { target: '1e3', expected: `"1e3" (write the target as 1000; ${plainForm})` },
+        { target: '30.50', expected: `"30.50" (write the target as 30.5; ${plainForm})` },
       ]
       for (const { target, expected } of cases) {
         const diags = await validateWith([
           { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'GREATER_THAN', target, regex: null },
         ])
         expect(diags.isFatal()).toEqual(true)
-        expect(diags.observations).toEqual(expect.arrayContaining([
-          expect.objectContaining({
-            message: expect.stringContaining(
-              `The CERTIFICATE "daysUntilExpiry" assertion at "request.assertions[0]" ${expected}`,
-            ),
-          }),
-        ]))
+        expect(diags.observations).toHaveLength(1)
+        expect(diags.observations[0].message).toContain(
+          `The assertion at "request.assertions[0]" is not supported: CERTIFICATE daysUntilExpiry GREATER_THAN ${expected}`,
+        )
       }
     })
 
-    it('should error on a non-numeric RESPONSE_TIME target', async () => {
+    it('should error on a RESPONSE_TIME target the builder cannot write', async () => {
       const diags = await validateWith([
         { source: 'RESPONSE_TIME', property: '', comparison: 'LESS_THAN', target: '1s', regex: null },
       ])
       expect(diags.isFatal()).toEqual(true)
-      expect(diags.observations).toEqual(expect.arrayContaining([
-        expect.objectContaining({
-          message: expect.stringContaining(
-            'The RESPONSE_TIME assertion at "request.assertions[0]" must compare against a number, but got "1s".',
-          ),
-        }),
-      ]))
+      expect(diags.observations).toHaveLength(1)
+      expect(diags.observations[0].message).toContain(
+        'The assertion at "request.assertions[0]" is not supported:'
+        + ' RESPONSE_TIME LESS_THAN "1s" (SslAssertionBuilder.responseTime() needs a numeric target)',
+      )
+    })
+
+    it('should accept numeric targets the builder writes and leave string properties alone', async () => {
+      const diags = await validateWith([
+        { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'GREATER_THAN', target: '30', regex: null },
+        { source: 'CERTIFICATE', property: 'keySizeBits', comparison: 'EQUALS', target: '2048', regex: null },
+        { source: 'RESPONSE_TIME', property: '', comparison: 'LESS_THAN', target: '12.5', regex: null },
+        { source: 'CERTIFICATE', property: 'subjectCN', comparison: 'CONTAINS', target: 'x', regex: null },
+        { source: 'CONNECTION', property: 'tlsVersion', comparison: 'GREATER_THAN', target: 'TLS 1.2', regex: null },
+      ])
+      expect(diags.observations).toEqual([])
+    })
+
+    it('should report an assertion once when the SSL check already refuses it', async () => {
+      const diags = await validateWith([
+        // CONTAINS is not a RESPONSE_TIME comparison, and '1e3' is not a target the
+        // builder writes; only the SSL check's message is kept.
+        { source: 'RESPONSE_TIME', property: '', comparison: 'CONTAINS', target: '1e3', regex: null },
+        // A non-string target is reported by the SSL check alone.
+        { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'EQUALS', target: 30, regex: null },
+      ] as SslRequest['assertions'])
+      expect(diags.observations).toHaveLength(2)
+      expect(diags.observations[0].message).toContain(
+        'The RESPONSE_TIME assertion at "request.assertions[0]" has an unsupported comparison "CONTAINS".')
+      expect(diags.observations[1].message).toContain(
+        'The CERTIFICATE "daysUntilExpiry" assertion at "request.assertions[1]" must compare against a number'
+        + ' written as a string, but got 30.')
     })
 
     // Check files are loaded without typechecking, so an object-literal assertion can

@@ -12,6 +12,8 @@ import { ApiCheckBundle, ApiCheckBundleProps } from './api-check-bundle.js'
 import { Assertion } from './api-assertion.js'
 import { responseTimeLimits } from './internal/account-features.js'
 import { validateResponseTimes } from './internal/common-diagnostics.js'
+import { validateNumericAssertions } from './internal/assertion-validation.js'
+import { numericBuilderForApiAssertion } from './internal/numeric-assertion.js'
 import { Bundler } from '../services/check-parser/bundler.js'
 
 /**
@@ -262,6 +264,8 @@ export class ApiCheck extends RuntimeCheck {
     }
 
     await validateResponseTimes(diagnostics, this, responseTimeLimits(30_000))
+
+    validateNumericAssertions(diagnostics, this.request?.assertions, numericBuilderForApiAssertion)
   }
 
   async bundle (bundler: Bundler): Promise<ApiCheckBundle> {

@@ -395,6 +395,30 @@ describe('GrpcMonitor', () => {
       ]))
     })
 
+    it('should report an assertion once when the gRPC check already refuses it', async () => {
+      setupProject()
+      const check = new GrpcMonitor('test-check', {
+        name: 'Test Check',
+        request: {
+          ...request,
+          assertions: [
+            // GREATER_THAN_OR_EQUAL is not a gRPC comparison, and '1e3' is not a
+            // target the builder writes; only the gRPC check's message is kept.
+            { source: 'GRPC_STATUS_CODE', property: '', comparison: 'GREATER_THAN_OR_EQUAL', target: '1e3', regex: null },
+            { source: 'RESPONSE_TIME', property: '', comparison: 'LESS_THAN', target: '1e3', regex: null },
+          ],
+        },
+      })
+      const diags = new Diagnostics()
+      await check.validate(diags)
+      expect(diags.observations).toHaveLength(2)
+      expect(diags.observations[0].message).toContain(
+        'The assertion at "request.assertions[0]" has an unsupported comparison "GREATER_THAN_OR_EQUAL"')
+      expect(diags.observations[1].message).toContain(
+        'The assertion at "request.assertions[1]" is not supported: '
+        + 'RESPONSE_TIME LESS_THAN "1e3" (write the target as 1000;')
+    })
+
     it('should accept every comparison in the backend gRPC set', async () => {
       setupProject()
       // Pins the full accepted set so silently dropping one from the validator's list

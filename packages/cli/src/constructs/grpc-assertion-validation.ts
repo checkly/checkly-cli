@@ -50,22 +50,29 @@ const assertionComparisons: Record<string, true> = {
  * declared as plain strings; the backend rejects an unknown source or comparison
  * with a 400. Source and comparison are independent (the accepted comparison does
  * not depend on the source), so both are always checked.
+ *
+ * @returns whether a problem was reported.
  */
 export function validateGrpcAssertion (
   diagnostics: Diagnostics,
   assertion: GrpcAssertion,
   index: number,
-): void {
+): boolean {
   const location = `request.assertions[${index}]`
+  let reported = false
+  const report = (message: string) => {
+    addAssertionDiagnostic(diagnostics, message)
+    reported = true
+  }
 
   if (!Object.hasOwn(assertionSources, assertion.source)) {
-    addAssertionDiagnostic(diagnostics,
+    report(
       `The assertion at "${location}" has an unknown source "${assertion.source}". `
       + `Expected one of ${quotedKeys(assertionSources)}.`)
   }
 
   if (!Object.hasOwn(assertionComparisons, assertion.comparison)) {
-    addAssertionDiagnostic(diagnostics,
+    report(
       `The assertion at "${location}" has an unsupported comparison `
       + `${assertion.comparison === '' ? '(none)' : `"${assertion.comparison}"`}. `
       + `Expected one of ${quotedKeys(assertionComparisons)}.`)
@@ -76,10 +83,12 @@ export function validateGrpcAssertion (
   // pass. Use GrpcAssertionBuilder.healthCheckStatus() to emit the numeric value.
   if (assertion.source === 'GRPC_HEALTHCHECK_STATUS'
     && !Object.hasOwn(grpcHealthStatusTargets, assertion.target)) {
-    addAssertionDiagnostic(diagnostics,
+    report(
       `The assertion at "${location}" has an invalid health-check status target `
       + `${assertion.target === '' ? '(none)' : `"${assertion.target}"`}. `
       + `Expected a numeric serving-status value: one of ${quotedKeys(grpcHealthStatusTargets)}. `
       + `Use GrpcAssertionBuilder.healthCheckStatus().equals('SERVING') to emit it from a label.`)
   }
+
+  return reported
 }

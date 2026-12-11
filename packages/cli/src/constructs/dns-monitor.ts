@@ -2,6 +2,8 @@ import { Monitor, MonitorProps } from './monitor.js'
 import { Session } from './session.js'
 import { Diagnostics } from './diagnostics.js'
 import { validateResponseTimes } from './internal/common-diagnostics.js'
+import { validateNumericAssertions } from './internal/assertion-validation.js'
+import { numericBuilderForDnsAssertion } from './internal/numeric-assertion.js'
 import { DnsRequest } from './dns-request.js'
 import { RequiredPropertyDiagnostic } from './construct-diagnostics.js'
 import { responseTimeLimits } from './internal/account-features.js'
@@ -118,6 +120,8 @@ export class DnsMonitor extends Monitor {
     await validateResponseTimes(diagnostics, this, {
       ...responseTimeLimits(5_000),
     })
+
+    validateNumericAssertions(diagnostics, this.request.assertions, numericBuilderForDnsAssertion)
   }
 
   synthesize () {
