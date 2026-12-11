@@ -8,9 +8,8 @@ import {
   stringTarget,
   valueTypeForGrammar,
 } from './internal/assertion-grammar.js'
-import type { Assertion } from './internal/assertion.js'
 import type { NumericBuilder } from './internal/numeric-assertion.js'
-import type { SignatureAlgorithmValue, TlsVersionValue } from './ssl-assertion.js'
+import type { SignatureAlgorithmValue, SslAssertion, TlsVersionValue } from './ssl-assertion.js'
 
 // The single declaration of the SSL certificate/connection assertion grammar. Each row is
 // a property's entire contract — the operators it exposes and the type of its target. The
@@ -103,7 +102,7 @@ export function sslPropertyValueType (source: string, property: string): TargetV
 // codegen excludes only these keys from its switch over the remaining sources.
 const sslNumericBuilders = {
   RESPONSE_TIME: { klass: 'SslAssertionBuilder', method: 'responseTime' },
-} satisfies Record<string, NumericBuilder>
+} satisfies Partial<Record<SslAssertion['source'], NumericBuilder>>
 
 export type SslNumericSource = keyof typeof sslNumericBuilders
 
@@ -117,7 +116,7 @@ const sslPropertyScopedMethods: Record<string, string> = {
  * one. SSL's numeric assertions are RESPONSE_TIME and the CERTIFICATE / CONNECTION
  * properties whose grammar declares a number target (e.g. `daysUntilExpiry`).
  */
-export function numericBuilderForSslAssertion (assertion: Assertion<string>): NumericBuilder | undefined {
+export function numericBuilderForSslAssertion (assertion: SslAssertion): NumericBuilder | undefined {
   if (Object.hasOwn(sslNumericBuilders, assertion.source)) {
     return sslNumericBuilders[assertion.source as SslNumericSource]
   }

@@ -1,10 +1,18 @@
+import type { Assertion as ApiAssertion } from '../api-assertion.js'
+import type { DnsAssertion } from '../dns-assertion.js'
+import type { GrpcAssertion } from '../grpc-assertion.js'
+import type { IcmpAssertion } from '../icmp-assertion.js'
+import type { TcpAssertion } from '../tcp-monitor.js'
+import type { TracerouteAssertion } from '../traceroute-assertion.js'
+import type { UrlAssertion } from '../url-assertion.js'
 import { Assertion, withWireDefaults } from './assertion.js'
 
 // What a numeric-source assertion must look like for its builder to write it back
 // exactly, and which builder writes it for each check type (SSL's lives with its
 // grammar, in ssl-assertion-grammar.ts). Both codegen (which refuses anything else)
 // and deploy validation read this module, so the two cannot disagree. It must not
-// import sourcegen, codegen or check-type modules: constructs load it.
+// import sourcegen, codegen or check-type modules at runtime (type-only imports of
+// the assertion types are erased): constructs load it.
 
 /**
  * The comparisons a numeric assertion builder offers, and the builder method
@@ -99,58 +107,62 @@ export function numericAssertionProblem<Source extends string> (
  * Returns the builder that writes an assertion of one check type, or `undefined`
  * when the assertion's source (and property) is not numeric.
  */
-export type NumericBuilderResolver = (assertion: Assertion<string>) => NumericBuilder | undefined
+export type NumericBuilderResolver<Source extends string> = (assertion: Assertion<Source>) => NumericBuilder | undefined
 
-// Each table lists the sources whose assertions are always numeric. Codegen
-// excludes a table's keys (exported as `<Type>NumericSource`) from its switch over
-// the remaining sources, so the compiler checks that every source is handled by
-// either the resolver or the switch.
-function numericBuilderBySource (builders: Record<string, NumericBuilder>): NumericBuilderResolver {
+// Each table lists the sources whose assertions are always numeric; `satisfies`
+// rejects a key that is not one of the check type's sources. Codegen excludes a
+// table's keys (exported as `<Type>NumericSource`) from its switch over the
+// remaining sources, so the compiler checks that every source is handled by either
+// the resolver or the switch.
+function numericBuilderBySource<Source extends string> (
+  builders: Partial<Record<Source, NumericBuilder>>,
+): NumericBuilderResolver<Source> {
   return assertion => Object.hasOwn(builders, assertion.source) ? builders[assertion.source] : undefined
 }
 
 const apiNumericBuilders = {
   STATUS_CODE: { klass: 'AssertionBuilder', method: 'statusCode' },
   RESPONSE_TIME: { klass: 'AssertionBuilder', method: 'responseTime' },
-} satisfies Record<string, NumericBuilder>
+} satisfies Partial<Record<ApiAssertion['source'], NumericBuilder>>
 export type ApiNumericSource = keyof typeof apiNumericBuilders
-export const numericBuilderForApiAssertion = numericBuilderBySource(apiNumericBuilders)
+export const numericBuilderForApiAssertion = numericBuilderBySource<ApiAssertion['source']>(apiNumericBuilders)
 
 const urlNumericBuilders = {
   STATUS_CODE: { klass: 'UrlAssertionBuilder', method: 'statusCode' },
-} satisfies Record<string, NumericBuilder>
+} satisfies Partial<Record<UrlAssertion['source'], NumericBuilder>>
 export type UrlNumericSource = keyof typeof urlNumericBuilders
-export const numericBuilderForUrlAssertion = numericBuilderBySource(urlNumericBuilders)
+export const numericBuilderForUrlAssertion = numericBuilderBySource<UrlAssertion['source']>(urlNumericBuilders)
 
 const dnsNumericBuilders = {
   RESPONSE_TIME: { klass: 'DnsAssertionBuilder', method: 'responseTime' },
-} satisfies Record<string, NumericBuilder>
+} satisfies Partial<Record<DnsAssertion['source'], NumericBuilder>>
 export type DnsNumericSource = keyof typeof dnsNumericBuilders
-export const numericBuilderForDnsAssertion = numericBuilderBySource(dnsNumericBuilders)
+export const numericBuilderForDnsAssertion = numericBuilderBySource<DnsAssertion['source']>(dnsNumericBuilders)
 
 const tcpNumericBuilders = {
   RESPONSE_TIME: { klass: 'TcpAssertionBuilder', method: 'responseTime' },
-} satisfies Record<string, NumericBuilder>
+} satisfies Partial<Record<TcpAssertion['source'], NumericBuilder>>
 export type TcpNumericSource = keyof typeof tcpNumericBuilders
-export const numericBuilderForTcpAssertion = numericBuilderBySource(tcpNumericBuilders)
+export const numericBuilderForTcpAssertion = numericBuilderBySource<TcpAssertion['source']>(tcpNumericBuilders)
 
 const icmpNumericBuilders = {
   LATENCY: { klass: 'IcmpAssertionBuilder', method: 'latency', hasProperty: true },
-} satisfies Record<string, NumericBuilder>
+} satisfies Partial<Record<IcmpAssertion['source'], NumericBuilder>>
 export type IcmpNumericSource = keyof typeof icmpNumericBuilders
-export const numericBuilderForIcmpAssertion = numericBuilderBySource(icmpNumericBuilders)
+export const numericBuilderForIcmpAssertion = numericBuilderBySource<IcmpAssertion['source']>(icmpNumericBuilders)
 
 const grpcNumericBuilders = {
   RESPONSE_TIME: { klass: 'GrpcAssertionBuilder', method: 'responseTime' },
   GRPC_STATUS_CODE: { klass: 'GrpcAssertionBuilder', method: 'statusCode' },
-} satisfies Record<string, NumericBuilder>
+} satisfies Partial<Record<GrpcAssertion['source'], NumericBuilder>>
 export type GrpcNumericSource = keyof typeof grpcNumericBuilders
-export const numericBuilderForGrpcAssertion = numericBuilderBySource(grpcNumericBuilders)
+export const numericBuilderForGrpcAssertion = numericBuilderBySource<GrpcAssertion['source']>(grpcNumericBuilders)
 
 const tracerouteNumericBuilders = {
   RESPONSE_TIME: { klass: 'TracerouteAssertionBuilder', method: 'responseTime', hasProperty: true },
   HOP_COUNT: { klass: 'TracerouteAssertionBuilder', method: 'hopCount' },
   PACKET_LOSS: { klass: 'TracerouteAssertionBuilder', method: 'packetLoss' },
-} satisfies Record<string, NumericBuilder>
+} satisfies Partial<Record<TracerouteAssertion['source'], NumericBuilder>>
 export type TracerouteNumericSource = keyof typeof tracerouteNumericBuilders
-export const numericBuilderForTracerouteAssertion = numericBuilderBySource(tracerouteNumericBuilders)
+export const numericBuilderForTracerouteAssertion =
+  numericBuilderBySource<TracerouteAssertion['source']>(tracerouteNumericBuilders)
