@@ -32,6 +32,12 @@ export class UninitializedJitiFileLoaderState extends FileLoader {
         const jiti = jitiExports.createJiti(__filename, {
           tsx: true,
           tsconfigPaths: true,
+          // A `require('checkly/constructs')` in a file jiti compiles would
+          // otherwise have jiti compile the CLI's ES module build into a
+          // second copy, whose Session has no project, so every construct
+          // created through it is refused. Node's own require returns the
+          // copy the CLI imported.
+          nativeModules: ['checkly'],
         })
         debug(`Successfully initialized loader`)
         JitiFileLoader.state = new InitializedJitiFileLoaderState(jiti)
