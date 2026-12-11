@@ -18,6 +18,7 @@ export interface StatusPageV2Resource {
   cards: StatusPageCardResource[]
   customDomain?: string
   logo?: string
+  logoDark?: string
   redirectTo?: string
   favicon?: string
   defaultTheme?: StatusPageTheme
@@ -102,6 +103,10 @@ export class StatusPageCodegen extends Codegen<StatusPageResource> {
 
             if (resource.logo) {
               builder.string('logo', resource.logo)
+            }
+
+            if (resource.logoDark) {
+              builder.string('logoDark', resource.logoDark)
             }
 
             if (resource.redirectTo) {

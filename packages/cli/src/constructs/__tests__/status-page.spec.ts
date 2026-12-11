@@ -47,3 +47,28 @@ describe('StatusPage.fromId()', () => {
     expect(diagnostics.isFatal()).toBe(true)
   })
 })
+
+describe('StatusPage', () => {
+  beforeEach(() => {
+    newProject()
+  })
+
+  it('synthesizes the light and dark logos', () => {
+    const page = new StatusPage('page', {
+      name: 'Page',
+      url: 'page',
+      cards: [],
+      logo: 'https://example.com/logo.png',
+      logoDark: 'https://example.com/logo-dark.png',
+    })
+    expect(page.synthesize()).toEqual(expect.objectContaining({
+      logo: 'https://example.com/logo.png',
+      logoDark: 'https://example.com/logo-dark.png',
+    }))
+  })
+
+  it('leaves the dark logo unset when it is not given', () => {
+    const page = new StatusPage('page', { name: 'Page', url: 'page', cards: [] })
+    expect(page.synthesize().logoDark).toBeUndefined()
+  })
+})
