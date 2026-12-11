@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { IncidentioAlertChannelCodegen, type IncidentioAlertChannelResource } from '../incidentio-alert-channel-codegen.js'
+import { WebhookAlertChannelCodegen } from '../webhook-alert-channel-codegen.js'
 import { Context, ImportSafetyViolation, MASKED_VALUE } from '../internal/codegen/index.js'
 import { Program } from '../../sourcegen/index.js'
 
@@ -99,9 +100,37 @@ describe('IncidentioAlertChannelCodegen', () => {
       specFileSuffix: '.spec',
       language: 'typescript',
     }))
-    const context = new Context()
     const channel = resource({ headers: [{ key: 'authorization', value: MASKED_VALUE, locked: false }] })
+    expect(() => codegen.prepare('incidents', channel, new Context())).toThrow(ImportSafetyViolation)
+  })
+
+  // An authorization header that is not a bearer token cannot be expressed
+  // by the construct, so the channel is generated as a plain webhook alert
+  // channel that keeps the stored header.
+  it.each([
+    ['a non-bearer value', 'Token real-key'],
+    ['a bearer prefix without a key', 'Bearer '],
+  ])('falls back to WebhookAlertChannel for %s', async (_, value) => {
+    const program = new Program({
+      rootDirectory,
+      constructFileSuffix: '.check',
+      specFileSuffix: '.spec',
+      language: 'typescript',
+    })
+    const codegen = new WebhookAlertChannelCodegen(program)
+    const context = new Context()
+    const channel = resource({ headers: [{ key: 'authorization', value, locked: false }] })
+    expect(codegen.describe(channel)).toBe('Webhook Alert Channel: Incidents')
     codegen.prepare('incidents', channel, context)
-    expect(() => codegen.gencode('incidents', channel, context)).toThrow(/API Key/)
+    codegen.gencode('incidents', channel, context)
+    await program.realize()
+    const [filePath] = program.paths
+    if (filePath === undefined) {
+      throw new Error('Codegen did not register a generated file')
+    }
+    const source = await readFile(filePath, 'utf8')
+    expect(source).toContain('new WebhookAlertChannel(')
+    expect(source).not.toContain('IncidentioAlertChannel')
+    expect(source).toContain(`webhookType: 'WEBHOOK_INCIDENTIO'`)
   })
 })

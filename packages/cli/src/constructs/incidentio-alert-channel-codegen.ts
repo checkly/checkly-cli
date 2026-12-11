@@ -11,23 +11,33 @@ export interface IncidentioAlertChannelResource extends WebhookAlertChannelResou
   }
 }
 
-function apiKeyFromHeaders (headers: HttpHeader[], context: Context): string | undefined {
-  for (const header of headers) {
-    if (header.key.toLocaleLowerCase() !== 'authorization') {
-      continue
-    }
+const BEARER_PREFIX = 'Bearer '
 
-    // A masked header holds no key to extract; the mask stands in for it.
-    if (context.isMasked(header.value)) {
-      return header.value
-    }
-
-    if (!header.value.startsWith('Bearer ')) {
-      continue
-    }
-
-    return header.value.replace('Bearer ', '')
+/**
+ * Extracts the API key from the single authorization header the construct
+ * writes, or throws an `ImportSafetyViolation` when the headers are not that
+ * shape, so that the channel is generated as a plain webhook alert channel
+ * instead.
+ */
+function apiKeyFromHeaders (headers: HttpHeader[] | undefined, context?: Context): string {
+  if (headers?.length !== 1 || headers[0].key.toLowerCase() !== 'authorization') {
+    throw new ImportSafetyViolation(`Unsupported value for property 'headers' (expected a single 'authorization' header)`)
   }
+
+  const { value } = headers[0]
+
+  // A masked header holds no key to extract; the mask stands in for it.
+  if (context?.isMasked(value)) {
+    return value
+  }
+
+  if (!value.startsWith(BEARER_PREFIX) || value.length === BEARER_PREFIX.length) {
+    throw new ImportSafetyViolation(
+      `Unsupported value for property 'headers' (expected an 'authorization' header of 'Bearer <apiKey>')`,
+    )
+  }
+
+  return value.slice(BEARER_PREFIX.length)
 }
 
 const construct = 'IncidentioAlertChannel'
@@ -40,17 +50,7 @@ export class IncidentioAlertChannelCodegen extends Codegen<IncidentioAlertChanne
       throw new ImportSafetyViolation(`Unsupported value for property 'method' (expected 'POST')`)
     }
 
-    if (config.headers === undefined) {
-      throw new ImportSafetyViolation(`Unsupported value for property 'headers' (expected a single 'authorization' header)`)
-    }
-
-    if (config.headers.length !== 1) {
-      throw new ImportSafetyViolation(`Unsupported value for property 'headers' (expected a single 'authorization' header)`)
-    }
-
-    if (config.headers[0].key.toLowerCase() !== 'authorization') {
-      throw new ImportSafetyViolation(`Unsupported value for property 'headers' (expected a single 'authorization' header)`)
-    }
+    apiKeyFromHeaders(config.headers, context)
 
     if (config.queryParameters !== undefined && config.queryParameters.length !== 0) {
       throw new ImportSafetyViolation(`Unsupported value for property 'queryParameters' (expected no value or an empty array)`)
@@ -102,14 +102,7 @@ export class IncidentioAlertChannelCodegen extends Codegen<IncidentioAlertChanne
             builder.string('name', config.name)
             builder.string('url', config.url)
 
-            if (config.headers) {
-              const apiKey = apiKeyFromHeaders(config.headers, context)
-              if (apiKey) {
-                builder.string('apiKey', apiKey)
-              } else {
-                throw new Error(`Failed to extract incident.io API Key from webhook headers`)
-              }
-            }
+            builder.string('apiKey', apiKeyFromHeaders(config.headers, context))
 
             if (config.template) {
               if (config.template !== IncidentioAlertChannel.DEFAULT_PAYLOAD || context.spelledOut('payload')) {
