@@ -1,3 +1,4 @@
+import { CheckTypes } from '../constants.js'
 import { Monitor, MonitorProps } from './monitor.js'
 import { Session } from './session.js'
 import { Diagnostics } from './diagnostics.js'
@@ -55,6 +56,8 @@ export interface GrpcMonitorProps extends MonitorProps, CheckIntentProps {
  * Creates a gRPC Monitor
  */
 export class GrpcMonitor extends Monitor {
+  static readonly __checkType = CheckTypes.GRPC
+
   request: GrpcRequest
   degradedResponseTime?: number
   maxResponseTime?: number
@@ -147,7 +150,7 @@ export class GrpcMonitor extends Monitor {
   synthesize () {
     return {
       ...super.synthesize(),
-      checkType: 'GRPC',
+      checkType: GrpcMonitor.__checkType,
       request: this.request,
       degradedResponseTime: this.degradedResponseTime ?? DEFAULT_DEGRADED_RESPONSE_TIME,
       maxResponseTime: this.maxResponseTime ?? DEFAULT_MAX_RESPONSE_TIME,

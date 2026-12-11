@@ -11,6 +11,7 @@ import { valueForKeyValuePair } from './key-value-pair-codegen.js'
 import { MultiStepCheckCodegen, MultiStepCheckResource } from './multi-step-check-codegen.js'
 import { PlaywrightCheckCodegen, PlaywrightCheckResource } from './playwright-check-codegen.js'
 import { RetryStrategyResource, valueForRetryStrategy } from './retry-strategy-codegen.js'
+import { supportsOnlyOnNetworkError, withoutOnlyOn } from './internal/retry-only-on.js'
 import { TcpMonitorCodegen, TcpMonitorResource } from './tcp-monitor-codegen.js'
 import { UrlMonitorCodegen, UrlMonitorResource } from './url-monitor-codegen.js'
 import { valueForPrivateLocationReference } from './private-location-codegen.js'
@@ -368,9 +369,11 @@ export function buildCheckProps (
   }
 
   if (!omitted.has('retryStrategy')) {
+    // A check of a type that does not support `onlyOn` rejects it, while its
+    // row can still hold one Checkly ignores; it is generated without it.
     builder.value('retryStrategy', valueForRetryStrategy(
       genfile,
-      resource.retryStrategy,
+      supportsOnlyOnNetworkError(resource.checkType) ? resource.retryStrategy : withoutOnlyOn(resource.retryStrategy),
       context.spelledOutUnder('retryStrategy'),
     ))
   }

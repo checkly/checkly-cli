@@ -23,6 +23,8 @@ import { ConfigDefaultsGetter, makeConfigDefaultsGetter } from './check-config.j
 import { Diagnostics } from './diagnostics.js'
 import { validateRemovedDoubleCheck, validateRetiredLocations } from './internal/common-diagnostics.js'
 import { SINGLE_RETRY_ELSEWHERE } from './internal/default-retry-strategy.js'
+import { type CheckType } from '../constants.js'
+import { supportsOnlyOnNetworkError } from './internal/retry-only-on.js'
 import {
   InvalidPropertyValueDiagnostic,
   MissingRunLocationDiagnostic,
@@ -373,6 +375,14 @@ export interface CheckProps {
 }
 
 export abstract class Check extends Construct {
+  /**
+   * The `checkType` the class synthesizes, which decides what the check
+   * supports (`supportsOnlyOnNetworkError`). Every concrete check class sets
+   * it; a class without one supports nothing type-specific. Internal, like
+   * `__checklyType`.
+   */
+  static readonly __checkType?: CheckType
+
   name: string
   description?: string | null
   activated?: boolean
@@ -459,7 +469,7 @@ export abstract class Check extends Construct {
       const retryStrategy = this.retryStrategy as RetryStrategy
       if (retryStrategy.onlyOn) {
         if (retryStrategy.onlyOn === 'NETWORK_ERROR') {
-          if (!this.supportsOnlyOnNetworkErrorRetryStrategy()) {
+          if (!supportsOnlyOnNetworkError((this.constructor as typeof Check).__checkType)) {
             diagnostics.add(new InvalidPropertyValueDiagnostic(
               'retryStrategy',
               new Error(
@@ -478,10 +488,6 @@ export abstract class Check extends Construct {
         }
       }
     }
-  }
-
-  protected supportsOnlyOnNetworkErrorRetryStrategy (): boolean {
-    return false
   }
 
   protected supportsShouldFail (): boolean {

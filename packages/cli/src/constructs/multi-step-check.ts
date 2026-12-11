@@ -29,6 +29,8 @@ export interface MultiStepCheckProps extends RuntimeCheckProps, AutomaticCheckRe
  * This class make use of the multi-step checks endpoints.
  */
 export class MultiStepCheck extends RepairableRuntimeCheck {
+  static readonly __checkType = CheckTypes.MULTI_STEP
+
   readonly code: Content | Entrypoint
   readonly playwrightConfig?: PlaywrightConfig
 
@@ -167,7 +169,7 @@ export class MultiStepCheck extends RepairableRuntimeCheck {
   synthesize () {
     return {
       ...super.synthesize(),
-      checkType: CheckTypes.MULTI_STEP,
+      checkType: MultiStepCheck.__checkType,
       playwrightConfig: this.playwrightConfig,
     }
   }

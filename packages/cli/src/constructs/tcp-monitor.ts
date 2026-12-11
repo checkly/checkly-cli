@@ -1,3 +1,4 @@
+import { CheckTypes } from '../constants.js'
 import { Monitor, MonitorProps } from './monitor.js'
 import { IPFamily } from './ip.js'
 import { Session } from './session.js'
@@ -136,6 +137,8 @@ export interface TcpMonitorProps extends MonitorProps, CheckIntentProps, ShouldF
  * Creates a TCP Monitor
  */
 export class TcpMonitor extends Monitor {
+  static readonly __checkType = CheckTypes.TCP
+
   request: TcpRequest
   degradedResponseTime?: number
   maxResponseTime?: number
@@ -189,7 +192,7 @@ export class TcpMonitor extends Monitor {
   synthesize () {
     return {
       ...super.synthesize(),
-      checkType: 'TCP',
+      checkType: TcpMonitor.__checkType,
       request: this.request,
       degradedResponseTime: this.degradedResponseTime ?? DEFAULT_DEGRADED_RESPONSE_TIME,
       maxResponseTime: this.maxResponseTime ?? DEFAULT_MAX_RESPONSE_TIME,

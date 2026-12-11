@@ -1,3 +1,4 @@
+import { CheckTypes } from '../constants.js'
 import { Diagnostics } from './diagnostics.js'
 import { responseTimeLimits } from './internal/account-features.js'
 import { validateResponseTimes } from './internal/common-diagnostics.js'
@@ -113,6 +114,8 @@ export interface UrlMonitorProps extends MonitorProps, CheckIntentProps, ShouldF
  * @see {@link https://www.checklyhq.com/docs/detect/uptime-monitoring/url-monitors/overview/ | URL Monitors Documentation}
  */
 export class UrlMonitor extends Monitor {
+  static readonly __checkType = CheckTypes.URL
+
   readonly request: UrlRequest
   readonly degradedResponseTime?: number
   readonly maxResponseTime?: number
@@ -147,10 +150,6 @@ export class UrlMonitor extends Monitor {
     return `UrlMonitor:${this.logicalId}`
   }
 
-  protected supportsOnlyOnNetworkErrorRetryStrategy (): boolean {
-    return true
-  }
-
   protected supportsShouldFail (): boolean {
     return true
   }
@@ -166,7 +165,7 @@ export class UrlMonitor extends Monitor {
   synthesize () {
     return {
       ...super.synthesize(),
-      checkType: 'URL',
+      checkType: UrlMonitor.__checkType,
       request: {
         ...this.request,
         method: 'GET',

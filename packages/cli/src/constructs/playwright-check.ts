@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 
 import { shellQuote } from '../services/shell.js'
+import { CheckTypes } from '../constants.js'
 import { RuntimeCheck, RuntimeCheckProps } from './check.js'
 import {
   InvalidPropertyValueDiagnostic,
@@ -148,6 +149,8 @@ export interface PlaywrightCheckProps extends Omit<RuntimeCheckProps, Playwright
  * @see {@link https://playwright.dev/ | Playwright Documentation}
  */
 export class PlaywrightCheck extends RuntimeCheck {
+  static readonly __checkType = CheckTypes.PLAYWRIGHT
+
   installCommand?: string
   testCommand?: string
   playwrightConfigPath: string
@@ -512,7 +515,7 @@ export class PlaywrightCheck extends RuntimeCheck {
   synthesize () {
     return {
       ...super.synthesize(),
-      checkType: 'PLAYWRIGHT',
+      checkType: PlaywrightCheck.__checkType,
       ...this.engine ? { engine: this.engine.name, engineVersion: this.engine.version } : {},
     }
   }

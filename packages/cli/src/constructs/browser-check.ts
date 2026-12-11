@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 
+import { CheckTypes } from '../constants.js'
 import { AutomaticCheckRepairProps, CheckProps, RepairableRuntimeCheck, RuntimeCheckProps } from './check.js'
 import { Session, SharedFileRef } from './session.js'
 import { Content, Entrypoint, isContent, isEntrypoint } from './construct.js'
@@ -77,6 +78,8 @@ export interface BrowserCheckProps extends RuntimeCheckProps, AutomaticCheckRepa
  * @see {@link https://playwright.dev/ | Playwright Documentation}
  */
 export class BrowserCheck extends RepairableRuntimeCheck {
+  static readonly __checkType = CheckTypes.BROWSER
+
   readonly code: Content | Entrypoint
   readonly sslCheckDomain?: string
   readonly playwrightConfig?: PlaywrightConfig
@@ -223,7 +226,7 @@ export class BrowserCheck extends RepairableRuntimeCheck {
   synthesize () {
     return {
       ...super.synthesize(),
-      checkType: 'BROWSER',
+      checkType: BrowserCheck.__checkType,
       sslCheckDomain: this.sslCheckDomain || null, // empty string is converted to null
       playwrightConfig: this.playwrightConfig,
     }

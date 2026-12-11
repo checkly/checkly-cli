@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 
+import { CheckTypes } from '../constants.js'
 import { RuntimeCheck, RuntimeCheckProps, ShouldFailProps } from './check.js'
 import { HttpHeader } from './http-header.js'
 import { BasicAuth, Request } from './api-request.js'
@@ -140,6 +141,8 @@ export interface ApiCheckProps extends RuntimeCheckProps, ShouldFailProps {
  * @see {@link https://www.checklyhq.com/docs/detect/synthetic-monitoring/api-checks/overview/ | API Checks Documentation}
  */
 export class ApiCheck extends RuntimeCheck {
+  static readonly __checkType = CheckTypes.API
+
   readonly request: Request
   readonly setupScript?: Content | Entrypoint
   readonly tearDownScript?: Content | Entrypoint
@@ -178,10 +181,6 @@ export class ApiCheck extends RuntimeCheck {
 
   describe (): string {
     return `ApiCheck:${this.logicalId}`
-  }
-
-  protected supportsOnlyOnNetworkErrorRetryStrategy (): boolean {
-    return true
   }
 
   protected supportsShouldFail (): boolean {
@@ -330,7 +329,7 @@ export class ApiCheck extends RuntimeCheck {
   synthesize () {
     return {
       ...super.synthesize(),
-      checkType: 'API',
+      checkType: ApiCheck.__checkType,
       request: this.request,
       degradedResponseTime: this.degradedResponseTime ?? DEFAULT_DEGRADED_RESPONSE_TIME,
       maxResponseTime: this.maxResponseTime ?? DEFAULT_MAX_RESPONSE_TIME,
