@@ -6,7 +6,7 @@ import {
   valueForNumericAssertion,
   withWireDefaults,
 } from './internal/assertion-codegen.js'
-import { isSslNumericTarget, sslPropertyValueType } from './ssl-assertion-grammar.js'
+import { sslPropertyValueType } from './ssl-assertion-grammar.js'
 import { SslAssertion } from './ssl-assertion.js'
 
 // Every SSL source addresses its value through the property slot — CERTIFICATE /
@@ -14,15 +14,6 @@ import { SslAssertion } from './ssl-assertion.js'
 // regex (the backend and runner read the TEXT_RESPONSE pattern from `property`,
 // not `regex`). The regex slot is never emitted.
 const withProperty = { hasProperty: true, hasRegex: false }
-
-// The comparisons each typed helper can render. A comparison outside the set makes the
-// helper throw, which would abort the whole import over a single assertion, so the
-// dispatch below checks membership rather than relying on the throw. Exported so the
-// grammar consistency spec can assert numeric properties declare only operators this
-// renders, rather than restating the set.
-export const numericComparisons: Record<string, true> = {
-  EQUALS: true, NOT_EQUALS: true, GREATER_THAN: true, LESS_THAN: true,
-}
 
 // The boolean helper renders only EQUALS as a bare boolean literal; any other comparison
 // falls through to the quoted-string form, which would not compile against a boolean
@@ -35,30 +26,20 @@ export const booleanComparisons: Record<string, true> = {
 // targets must be emitted as bare literals rather than quoted strings — otherwise the
 // generated code does not compile.
 //
-// Each typed path is guarded on the assertion actually fitting it, because remote data is
-// not bound by the builder's types: the backend accepts any target string, so a monitor
-// created via the UI or API can carry `selfSigned = 'yes'` or `keySizeBits = ''`. Coercing
-// those would silently rewrite the assertion on the next deploy ('yes' would become
-// `false`), so they fall through to the string form, which round-trips the value untouched
-// and is reported by validateSslAssertion instead.
+// Remote data is not bound by the builder's types: the backend accepts any target string,
+// so a monitor created via the UI or API can carry `keySizeBits = ''` or `selfSigned = 'yes'`.
+// A numeric property always goes through the numeric helper, which refuses a comparison
+// or target its builder cannot write exactly (an `ImportSafetyViolation`) instead of
+// emitting code that does not compile or that changes the assertion on the next deploy.
+// A boolean property guards on the assertion fitting its typed path and otherwise falls
+// through to the string form, which round-trips the value untouched and is reported by
+// validateSslAssertion instead.
 function valueForPropertyScopedAssertion (method: string, assertion: SslAssertion): Value {
   assertion = withWireDefaults(assertion)
   const valueType = sslPropertyValueType(assertion.source, assertion.property)
 
-  // Rendered with Number, not the helper's default parseInt: isSslNumericTarget has
-  // already established the whole target is a number, and parseInt would truncate '30.5'
-  // to 30 — a silently different assertion on the next deploy. Sharing the predicate with
-  // validateSslAssertion is what keeps the two honest: every target validation accepts is
-  // rendered as a numeric literal the property's operators take, so no assertion the CLI
-  // calls valid is emitted as code that does not compile.
-  const isRenderableNumber = valueType === 'number'
-    && Object.hasOwn(numericComparisons, assertion.comparison)
-    && isSslNumericTarget(assertion.target)
-  if (isRenderableNumber) {
-    return valueForNumericAssertion('SslAssertionBuilder', method, assertion, {
-      hasProperty: true,
-      parse: Number,
-    })
+  if (valueType === 'number') {
+    return valueForNumericAssertion('SslAssertionBuilder', method, assertion, { hasProperty: true })
   }
 
   const isRenderableBoolean = valueType === 'boolean'

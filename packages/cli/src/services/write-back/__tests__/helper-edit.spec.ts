@@ -184,9 +184,12 @@ describe('buildHelperValue and renderExpression', () => {
     expect(() => buildHelperValue(retry({}))).toThrow('Checkly has no value for retryStrategy; edit the property by hand')
     expect(() => buildHelperValue(date(null))).toThrow('Checkly has no value for startsAt; edit the property by hand')
     expect(() => buildHelperValue(date('yesterday'))).toThrow('Checkly has no value for startsAt; edit the property by hand')
-    // A number the codegen cannot compute is refused before it reaches the file.
+    // A numeric assertion its builder cannot write exactly is refused while the value is built.
     const nan = assertions([{ source: 'STATUS_CODE', comparison: 'EQUALS', target: 'abc', property: '', regex: null }])
-    expect(() => renderExpression(buildHelperValue(nan).value, STYLE, LAYOUT)).toThrow('NaN cannot be written as a literal')
+    expect(() => buildHelperValue(nan)).toThrow(
+      'Checkly reported a value this CLI cannot spell: Unsupported assertion: STATUS_CODE EQUALS "abc" '
+      + '(AssertionBuilder.statusCode() only supports equals, notEquals, lessThan and greaterThan with a numeric target)',
+    )
   })
 
   it('builds the assertions of every monitor class with that class\'s own builder', () => {

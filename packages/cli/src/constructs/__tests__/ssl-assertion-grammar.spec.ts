@@ -3,7 +3,8 @@ import { describe, it, expect } from 'vitest'
 import { Diagnostics } from '../diagnostics.js'
 import { operatorComparisons } from '../internal/assertion-grammar.js'
 import { certificateGrammar, connectionGrammar } from '../ssl-assertion-grammar.js'
-import { booleanComparisons, numericComparisons, valueForSslAssertion } from '../ssl-assertion-codegen.js'
+import { numericAssertionMethods } from '../internal/assertion-codegen.js'
+import { booleanComparisons, valueForSslAssertion } from '../ssl-assertion-codegen.js'
 import { validateSslAssertion } from '../ssl-assertion-validation.js'
 import { SslAssertion, SslAssertionBuilder } from '../ssl-assertion.js'
 import { GeneratedFile, Output } from '../../sourcegen/index.js'
@@ -96,15 +97,16 @@ describe('SSL assertion grammar', () => {
 
   // Codegen renders a number target as a bare number literal and a boolean as a bare
   // boolean, both only for the comparisons it has typed paths for. A property of that kind
-  // declaring any other operator would fall through to the quoted-string form, which does
-  // not compile against the property's typed builder method — the drift this guards against.
+  // declaring any other operator could not be imported: codegen refuses it for a number and
+  // falls through to the quoted-string form, which does not compile against the property's
+  // typed builder method, for a boolean — the drift this guards against.
   //
-  // The renderable sets are codegen's own predicates (numericComparisons / booleanComparisons),
+  // The renderable sets are codegen's own (numericAssertionMethods / booleanComparisons),
   // not restated here, so this cannot fall out of step with what codegen actually renders.
   it('lets number and boolean properties declare only operators codegen renders as literals', () => {
-    const renderableFor: Record<string, Record<string, true>> = {
-      number: numericComparisons,
-      boolean: booleanComparisons,
+    const renderableFor: Record<string, (comparison: string) => boolean> = {
+      number: comparison => numericAssertionMethods.has(comparison),
+      boolean: comparison => Object.hasOwn(booleanComparisons, comparison),
     }
     for (const { grammar } of sources) {
       for (const [property, decl] of Object.entries(grammar)) {
@@ -114,7 +116,7 @@ describe('SSL assertion grammar', () => {
         }
         for (const operator of decl.operators) {
           const comparison = operatorComparisons[operator]
-          expect(Object.hasOwn(renderable, comparison), `${property}.${operator} is not rendered as a ${decl.target.kind} literal`).toBe(true)
+          expect(renderable(comparison), `${property}.${operator} is not rendered as a ${decl.target.kind} literal`).toBe(true)
         }
       }
     }

@@ -278,6 +278,34 @@ describe('generateConstructFiles', () => {
     expect(causeOfType(causes.unknown, ImportSafetyViolation)).toBeUndefined()
   })
 
+  // The builders take only a number for a numeric source; a stored assertion they cannot
+  // write exactly fails its resource with an ImportSafetyViolation on the cause chain.
+  it('refuses a check whose numeric assertion its builder cannot write exactly', () => {
+    const changes = fixture()
+    changes.resources = [
+      {
+        type: 'check',
+        logicalId: 'unit-latency',
+        payload: {
+          id: 'u',
+          checkType: 'API',
+          name: 'Unit latency',
+          request: {
+            url: 'https://example.com',
+            method: 'GET',
+            assertions: [{ source: 'RESPONSE_TIME', comparison: 'LESS_THAN', target: '1500ms', property: '', regex: null }],
+          },
+        },
+      },
+    ]
+    const { failures } = generateConstructFiles(changes)
+    expect(failures.map(({ resource }) => resource.logicalId)).toEqual(['unit-latency'])
+    expect(causeOfType(failures[0].cause, ImportSafetyViolation)?.message).toEqual(
+      'Unsupported assertion: RESPONSE_TIME LESS_THAN "1500ms" (AssertionBuilder.responseTime() only supports '
+      + 'equals, notEquals, lessThan and greaterThan with a numeric target)',
+    )
+  })
+
   it('leaves the caller\'s list of resources in its order', () => {
     const changes = fixture()
     const before = changes.resources.map(resource => resource.logicalId)

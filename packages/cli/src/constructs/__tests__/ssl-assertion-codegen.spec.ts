@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 
+import { ImportSafetyViolation } from '../internal/codegen/safety.js'
 import { valueForSslAssertion } from '../ssl-assertion-codegen.js'
 import { SslAssertion } from '../ssl-assertion.js'
 import { GeneratedFile, Output } from '../../sourcegen/index.js'
@@ -64,62 +65,64 @@ describe('SSL Assertion Codegen', () => {
   })
 
   // The backend accepts any target string, so a monitor created via the UI or API can
-  // carry a target the builder's typed operators cannot express. Rendering it as a typed
-  // literal anyway would rewrite the assertion on the next deploy ('yes' becoming false,
-  // '30.5' becoming 30), so these fall back to the string form, which preserves the value.
-  it('does not coerce a target its typed operators cannot express', () => {
-    const cases: { input: SslAssertion, expected: string }[] = [
-      {
-        input: { source: 'CERTIFICATE', property: 'selfSigned', comparison: 'EQUALS', target: 'yes', regex: null },
-        expected: 'SslAssertionBuilder.certificate(\'selfSigned\').equals(\'yes\')\n',
-      },
-      {
-        input: { source: 'CERTIFICATE', property: 'keySizeBits', comparison: 'EQUALS', target: '', regex: null },
-        expected: 'SslAssertionBuilder.certificate(\'keySizeBits\').equals(\'\')\n',
-      },
-      {
-        input: { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'GREATER_THAN', target: 'abc', regex: null },
-        expected: 'SslAssertionBuilder.certificate(\'daysUntilExpiry\').greaterThan(\'abc\')\n',
-      },
-      {
-        // parseInt would take the leading prefix and silently assert against 5.
-        input: { source: 'CERTIFICATE', property: 'keySizeBits', comparison: 'EQUALS', target: '5%', regex: null },
-        expected: 'SslAssertionBuilder.certificate(\'keySizeBits\').equals(\'5%\')\n',
-      },
-    ]
-    for (const test of cases) {
-      expect(render(test.input)).toEqual(test.expected)
-    }
-  })
-
-  // Codegen must render every target validateSslAssertion accepts as a numeric literal:
-  // the property's operators take a number, so a quoted target would not compile. parseInt
-  // would truncate the fractional and exponent forms.
-  it('renders every numeric target validation accepts as a number literal', () => {
-    const cases: { target: string, expected: string }[] = [
-      { target: '30', expected: '30' },
-      { target: '30.5', expected: '30.5' },
-      { target: '0.5', expected: '0.5' },
-      { target: '1e3', expected: '1000' },
-      { target: '-5', expected: '-5' },
-      { target: ' 30 ', expected: '30' },
-    ]
-    for (const { target, expected } of cases) {
-      expect(render(
-        { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'GREATER_THAN', target, regex: null },
-      )).toEqual(`SslAssertionBuilder.certificate('daysUntilExpiry').greaterThan(${expected})\n`)
-    }
-  })
-
-  // A comparison outside a typed helper's set makes the helper throw, which would abort
-  // the whole import over one assertion.
-  it('renders rather than throws on a comparison the property does not support', () => {
+  // carry a target the builder's typed operators cannot express. A boolean property keeps
+  // such a target in the string form, which preserves the value and is reported by
+  // validation.
+  it('keeps a boolean target its typed operator cannot express in the string form', () => {
     expect(render(
-      { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'CONTAINS', target: '30', regex: null },
-    )).toEqual('SslAssertionBuilder.certificate(\'daysUntilExpiry\').contains(\'30\')\n')
+      { source: 'CERTIFICATE', property: 'selfSigned', comparison: 'EQUALS', target: 'yes', regex: null },
+    )).toEqual('SslAssertionBuilder.certificate(\'selfSigned\').equals(\'yes\')\n')
     expect(render(
       { source: 'CERTIFICATE', property: 'selfSigned', comparison: 'NOT_EQUALS', target: 'true', regex: null },
     )).toEqual('SslAssertionBuilder.certificate(\'selfSigned\').notEquals(\'true\')\n')
+  })
+
+  // A numeric property's operators take a number, which the builder writes back with
+  // toString(): a quoted target would not compile, and a coerced one would change the
+  // assertion on the next deploy ('5%' becoming 5, '1e3' becoming '1000').
+  it('refuses a numeric property assertion its builder cannot write exactly', () => {
+    const supports = '(SslAssertionBuilder.certificate() only supports equals, notEquals, lessThan and greaterThan with a numeric target)'
+    const plain = (number: string) => `(write the target as ${number}; SslAssertionBuilder.certificate() writes numbers in their plain form)`
+    const cases: { input: SslAssertion, message: string }[] = [
+      {
+        input: { source: 'CERTIFICATE', property: 'keySizeBits', comparison: 'EQUALS', target: '', regex: null },
+        message: `CERTIFICATE keySizeBits EQUALS "" ${supports}`,
+      },
+      {
+        input: { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'GREATER_THAN', target: 'abc', regex: null },
+        message: `CERTIFICATE daysUntilExpiry GREATER_THAN "abc" ${supports}`,
+      },
+      {
+        input: { source: 'CERTIFICATE', property: 'keySizeBits', comparison: 'EQUALS', target: '5%', regex: null },
+        message: `CERTIFICATE keySizeBits EQUALS "5%" ${supports}`,
+      },
+      // Validation accepts these, since the runner parses them, but the builder cannot
+      // write them back unchanged.
+      {
+        input: { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'GREATER_THAN', target: '1e3', regex: null },
+        message: `CERTIFICATE daysUntilExpiry GREATER_THAN "1e3" ${plain('1000')}`,
+      },
+      {
+        input: { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'GREATER_THAN', target: ' 30 ', regex: null },
+        message: `CERTIFICATE daysUntilExpiry GREATER_THAN " 30 " ${plain('30')}`,
+      },
+      {
+        input: { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'CONTAINS', target: '30', regex: null },
+        message: `CERTIFICATE daysUntilExpiry CONTAINS "30" ${supports}`,
+      },
+    ]
+    for (const { input, message } of cases) {
+      expect(() => render(input)).toThrow(ImportSafetyViolation)
+      expect(() => render(input)).toThrow(`Unsupported assertion: ${message}`)
+    }
+  })
+
+  it('renders a canonical numeric target as a number literal', () => {
+    for (const target of ['30', '30.5', '0.5', '-5']) {
+      expect(render(
+        { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'GREATER_THAN', target, regex: null },
+      )).toEqual(`SslAssertionBuilder.certificate('daysUntilExpiry').greaterThan(${target})\n`)
+    }
   })
 
   // An unknown property reaches codegen from remote data; validation reports it.
