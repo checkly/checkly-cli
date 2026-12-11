@@ -5,7 +5,9 @@ import path from 'node:path'
 import type { TSESTree } from '@typescript-eslint/types'
 
 import type { Construct } from '../../constructs/construct.js'
-import { Context, type ContextOptions, formatVariable, VARIABLE_BASES } from '../../constructs/internal/codegen/index.js'
+import {
+  constructVariableName, Context, type ContextOptions, VARIABLE_BASES,
+} from '../../constructs/internal/codegen/index.js'
 import type { FriendVariableLocator } from '../../constructs/internal/codegen/context.js'
 import {
   type FriendRegistration, type FriendType, registerFriend, registerValidAuxiliaryStatusPages,
@@ -517,8 +519,7 @@ export class WriteBackReferences {
 
 /** The name `checkly import` would give a construct's variable, for one that has none. */
 function suggestedName (member: Member): string {
-  const name = (member.construct as { name?: unknown }).name
-  return formatVariable(VARIABLE_BASES[member.type], typeof name === 'string' && name !== '' ? name : member.logicalId)
+  return constructVariableName(member.type, (member.construct as { name?: unknown }).name, member.logicalId)
 }
 
 /**

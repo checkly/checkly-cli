@@ -233,6 +233,12 @@ export interface NamedImport {
   alias?: string
 }
 
+/** What a generated file imports from one module: its default export's local, and named imports. */
+interface ModuleImports {
+  default?: string
+  named: NamedImport[]
+}
+
 function sortNamedImports (imports: NamedImport[]): NamedImport[] {
   return Array.from(imports).sort((a, b) => {
     const valueA = [a.identifier, a.alias].join(', ')
@@ -242,15 +248,25 @@ function sortNamedImports (imports: NamedImport[]): NamedImport[] {
 }
 
 export class GeneratedFile extends ProgramFile {
-  #namedImports = new Map<string, NamedImport[]>()
+  /** The imports of each module, in the order the module was first asked for. */
+  #moduleImports = new Map<string, ModuleImports>()
   #plainImports = new Set<string>()
   #sections: Content[] = []
   #headers: Header[] = []
 
+  #importsOf (from: string): ModuleImports {
+    let imports = this.#moduleImports.get(from)
+    if (imports === undefined) {
+      imports = { named: [] }
+      this.#moduleImports.set(from, imports)
+    }
+    return imports
+  }
+
   namedImport (identifier: string, from: string, options?: ImportOptions) {
     from = this.#processImportFrom(from, options)
 
-    const namedImports = this.#namedImports.get(from) ?? []
+    const namedImports = this.#importsOf(from).named
 
     for (const namedImport of namedImports) {
       if (namedImport.identifier === identifier && namedImport.alias === options?.alias) {
@@ -263,8 +279,24 @@ export class GeneratedFile extends ProgramFile {
       identifier,
       alias: options?.alias,
     })
+  }
 
-    this.#namedImports.set(from, namedImports)
+  /**
+   * Imports the default export of `from` as `local`. It shares a line with
+   * the named imports of the same module (`import local, { a } from '…'`).
+   * A module has one default export, so it is bound once: a later call with
+   * another local for the same module keeps the first one.
+   * `options.alias` is ignored: `local` is the name the import binds.
+   *
+   * @returns The name the import binds, which callers must refer to the
+   * default export by.
+   */
+  defaultImport (local: string, from: string, options?: ImportOptions): string {
+    from = this.#processImportFrom(from, options)
+
+    const imports = this.#importsOf(from)
+    imports.default ??= local
+    return imports.default
   }
 
   plainImport (from: string, options?: ImportOptions) {
@@ -323,19 +355,25 @@ export class GeneratedFile extends ProgramFile {
       }
     }
 
-    if (scaffolding && this.#namedImports.size > 0) {
-      for (const [pkg, imports] of this.#namedImports.entries()) {
-        const items = sortNamedImports(imports).map(({ identifier, alias }) => {
+    if (scaffolding) {
+      for (const [pkg, imports] of this.#moduleImports) {
+        const items = sortNamedImports(imports.named).map(({ identifier, alias }) => {
           return alias === undefined ? identifier : `${identifier} as ${alias}`
         })
         const from = `from '${pkg}'`
-        const line = `import { ${items.join(', ')} } ${from}`
+        if (items.length === 0) {
+          output.append(`import ${imports.default} ${from}`)
+          output.endLine()
+          continue
+        }
+        const head = imports.default === undefined ? 'import {' : `import ${imports.default}, {`
+        const line = `${head} ${items.join(', ')} } ${from}`
         if (line.length <= maxLineLength) {
           output.append(line)
           output.endLine()
           continue
         }
-        output.append('import {')
+        output.append(head)
         output.increaseIndent()
         for (const item of items) {
           output.endLine()

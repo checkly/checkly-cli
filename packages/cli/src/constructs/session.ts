@@ -64,6 +64,11 @@ export interface ConstructExport {
   logicalId: string
   filePath: string
   exportName: string
+  /**
+   * The name generated code binds a default export (`exportName` is
+   * `'default'`) to. When unset, one is derived from the logical id.
+   */
+  local?: string
 }
 
 export type CheckFilter = (check: Check) => boolean

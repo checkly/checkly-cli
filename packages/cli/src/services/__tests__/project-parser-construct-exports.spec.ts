@@ -89,6 +89,19 @@ describe('parseProject() construct exports', () => {
     expect(exportsOf('cjs-ts')).toEqual(['src/cjs-ts.check.ts#default'])
   })
 
+  it('binds a default import to the construct exported by default', () => {
+    expect(exportsOf('ts-default')).toEqual(['src/shared/default-alert.ts#default'])
+    // The check subscribes to the constructs its default imports bound.
+    const subscribed = (output.payload?.resources ?? [])
+      .filter(r => r.type === 'alert-channel-subscription')
+      .map(r => r.payload as { checkId: unknown, alertChannelId: unknown })
+      .filter(p => JSON.stringify(p.checkId) === JSON.stringify({ ref: 'a' }))
+      .map(p => JSON.stringify(p.alertChannelId))
+    for (const logicalId of ['whole', 'esm-default', 'ts-default']) {
+      expect(subscribed).toContain(JSON.stringify({ ref: logicalId }))
+    }
+  })
+
   it('lists the default export of ES modules but not of CommonJS source (.cjs, .cts) setting exports.default', () => {
     expect(exportsOf('esm-default')).toEqual(['src/plain/esm.js#default'])
     expect(exportsOf('transpiled')).toEqual([])

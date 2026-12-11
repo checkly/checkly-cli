@@ -19,7 +19,7 @@ import { ChecklyConfig, ConfigNotFoundError, loadChecklyConfig } from '../../ser
 import { ImportPlan, ProjectNotFoundError, ImportPlanFilter, ImportPlanOptions, ResourceSync, ImportPlanFriend, FriendResourceSync, NoImportableResourcesFoundError } from '../../rest/projects.js'
 import { cased, Comment, docComment, Program } from '../../sourcegen/index.js'
 import { ConstructCodegen } from '../../constructs/construct-codegen.js'
-import { Context } from '../../constructs/internal/codegen/index.js'
+import { constructVariableName, Context } from '../../constructs/internal/codegen/index.js'
 import { generateIntoProgram } from '../../codegen/generate.js'
 import { ExitError } from '@oclif/core/errors'
 import { confirmCommit, performCommitAction } from './commit.js'
@@ -41,32 +41,48 @@ export type FriendExports = {
 }
 
 /**
- * The exports to pick friends from, in order: those of files inside the
- * project directory first, then those of files outside it (a workspace
- * package's build output, say), each nearest to the declaration first.
- * `filePath` is absolute.
+ * The exports to pick friends from, in order: named exports of files inside
+ * the project directory, default exports of files inside it, then named and
+ * default exports of files outside it (a workspace package's build output,
+ * say). Within each group the order is kept: nearest to the declaration
+ * first. `filePath` is absolute.
  */
 export function projectExportsFirst (
   constructExports: readonly ConstructExport[],
   projectDirectory: string,
 ): ConstructExport[] {
-  const inside = (e: ConstructExport) => isInside(projectDirectory, e.filePath)
-  return [...constructExports.filter(inside), ...constructExports.filter(e => !inside(e))]
+  const rank = (e: ConstructExport) =>
+    (isInside(projectDirectory, e.filePath) ? 0 : 2) + (e.exportName === 'default' ? 1 : 0)
+  // Array.prototype.sort is stable.
+  return [...constructExports].sort((a, b) => rank(a) - rank(b))
 }
 
 /**
  * Picks the export generated code imports each construct by: the first one
- * that can be imported by name, of exports ordered by `projectExportsFirst`.
+ * that can be imported, by name or as the default export, of exports ordered
+ * by `projectExportsFirst`. A picked default export is stored as a copy whose
+ * `local` is derived from the name of the construct as `project` holds it,
+ * else from its logical id.
  *
  * @returns Whether `constructExport` was picked.
  */
-export function addFriendExport (friendExports: FriendExports, constructExport: ConstructExport): boolean {
+export function addFriendExport (
+  friendExports: FriendExports,
+  constructExport: ConstructExport,
+  project?: Pick<Project, 'data'>,
+): boolean {
   const { type, logicalId, exportName } = constructExport
   const friendExport = friendExports[type as keyof FriendExports]
   if (friendExport === undefined || friendExport.has(logicalId)) {
     return false
   }
-  if (exportName === 'default' || !IDENTIFIER.test(exportName)) {
+  if (exportName === 'default') {
+    const construct = project?.data[type as keyof FriendExports][logicalId] as { name?: unknown } | undefined
+    const local = constructVariableName(type as keyof FriendExports, construct?.name, logicalId)
+    friendExport.set(logicalId, { ...constructExport, local })
+    return true
+  }
+  if (!IDENTIFIER.test(exportName)) {
     return false
   }
   friendExport.set(logicalId, constructExport)
@@ -282,7 +298,7 @@ future deployments include the imported resources.`
 
     await this.#initializeProject(checklyConfig, configDirectory)
 
-    const { constructExports, declaredPrivateLocationSlugs } = await this.#findExportedResources(
+    const { constructExports, declaredPrivateLocationSlugs, project } = await this.#findExportedResources(
       configDirectory,
       checklyConfig,
       rootDirectory,
@@ -293,7 +309,7 @@ future deployments include the imported resources.`
 
     const friends: ImportPlanFriend[] = []
     for (const constructExport of constructExports) {
-      if (addFriendExport(friendExports, constructExport)) {
+      if (addFriendExport(friendExports, constructExport, project)) {
         const { type, logicalId } = constructExport
         friends.push({
           type,
@@ -1069,7 +1085,7 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
       }
     }
 
-    return { constructExports, declaredPrivateLocationSlugs }
+    return { constructExports, declaredPrivateLocationSlugs, project }
   }
 
   async #confirmRetryWithoutFailed (): Promise<boolean> {
@@ -1437,6 +1453,8 @@ interface ExportedResources {
   constructExports: ConstructExport[]
   /** The slug names of every private location the project declares. */
   declaredPrivateLocationSlugs: Set<string>
+  /** The parsed project, whose constructs name the default exports picked as friends. */
+  project: Project
 }
 
 interface GenerateCodeResult {
