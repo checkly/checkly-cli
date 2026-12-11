@@ -1,6 +1,8 @@
 import { Diagnostics } from './diagnostics.js'
 import { responseTimeLimits } from './internal/account-features.js'
 import { validateResponseTimes } from './internal/common-diagnostics.js'
+import { validateNumericAssertions } from './internal/assertion-validation.js'
+import { numericBuilderForUrlAssertion } from './internal/numeric-assertion.js'
 import { Monitor, MonitorProps } from './monitor.js'
 import { CheckIntent, CheckIntentProps, ShouldFailProps } from './check.js'
 import { Session } from './session.js'
@@ -157,6 +159,8 @@ export class UrlMonitor extends Monitor {
     await super.validate(diagnostics)
 
     await validateResponseTimes(diagnostics, this, responseTimeLimits(30_000))
+
+    validateNumericAssertions(diagnostics, this.request?.assertions, numericBuilderForUrlAssertion)
   }
 
   synthesize () {

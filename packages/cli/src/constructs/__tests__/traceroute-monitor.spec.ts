@@ -476,6 +476,30 @@ describe('TracerouteMonitor', () => {
       ]))
     })
 
+    it('should report an assertion once when the traceroute check already refuses it', async () => {
+      setupProject()
+      const check = new TracerouteMonitor('test-check', {
+        name: 'Test Check',
+        request: {
+          ...request,
+          assertions: [
+            // NOT_EQUALS is not a hop-count comparison, and '1e3' is not a target
+            // the builder writes; only the traceroute check's message is kept.
+            { source: 'HOP_COUNT', property: '', comparison: 'NOT_EQUALS', target: '1e3', regex: null },
+            { source: 'HOP_COUNT', property: '', comparison: 'LESS_THAN', target: '1e3', regex: null },
+          ],
+        },
+      })
+      const diags = new Diagnostics()
+      await check.validate(diags)
+      expect(diags.observations).toHaveLength(2)
+      expect(diags.observations[0].message).toContain(
+        'The HOP_COUNT assertion at "request.assertions[0]" has an unsupported comparison "NOT_EQUALS"')
+      expect(diags.observations[1].message).toContain(
+        'The assertion at "request.assertions[1]" cannot be written back as code: '
+        + 'Unsupported assertion: HOP_COUNT LESS_THAN "1e3" (write the target as 1000;')
+    })
+
     it('should not error on assertions built with TracerouteAssertionBuilder', async () => {
       setupProject()
       const check = new TracerouteMonitor('test-check', {

@@ -56,3 +56,21 @@ export function validateNumericAssertion<Source extends string> (
   addAssertionDiagnostic(diagnostics,
     `The assertion at "${path}[${index}]" cannot be written back as code: ${problem}`, path)
 }
+
+/**
+ * Runs `validateNumericAssertion` on every assertion of an array. A value that is
+ * not an array is left to the deploy schema.
+ */
+export function validateNumericAssertions<Source extends string> (
+  diagnostics: Diagnostics,
+  assertions: ReadonlyArray<Assertion<Source>> | undefined,
+  resolve: NumericBuilderResolver<NoInfer<Source>>,
+  path = 'request.assertions',
+): void {
+  if (!Array.isArray(assertions)) {
+    return
+  }
+  for (const [index, assertion] of assertions.entries()) {
+    validateNumericAssertion<Source>(diagnostics, assertion, index, resolve, path)
+  }
+}

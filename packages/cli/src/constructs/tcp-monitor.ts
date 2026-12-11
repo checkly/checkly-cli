@@ -6,6 +6,8 @@ import { Diagnostics } from './diagnostics.js'
 import { responseTimeLimits } from './internal/account-features.js'
 import { CheckIntent, CheckIntentProps, ShouldFailProps } from './check.js'
 import { validateResponseTimes } from './internal/common-diagnostics.js'
+import { validateNumericAssertions } from './internal/assertion-validation.js'
+import { numericBuilderForTcpAssertion } from './internal/numeric-assertion.js'
 
 type TcpAssertionSource = 'RESPONSE_DATA' | 'RESPONSE_TIME'
 
@@ -180,6 +182,8 @@ export class TcpMonitor extends Monitor {
     await super.validate(diagnostics)
 
     await validateResponseTimes(diagnostics, this, responseTimeLimits(5_000))
+
+    validateNumericAssertions(diagnostics, this.request?.assertions, numericBuilderForTcpAssertion)
   }
 
   synthesize () {

@@ -3,6 +3,8 @@ import { Session } from './session.js'
 import { Diagnostics } from './diagnostics.js'
 import { validateResponseTimes } from './internal/common-diagnostics.js'
 import { validateGrpcAssertion } from './grpc-assertion-validation.js'
+import { validateNumericAssertion } from './internal/assertion-validation.js'
+import { numericBuilderForGrpcAssertion } from './internal/numeric-assertion.js'
 import { GrpcRequest } from './grpc-request.js'
 import { responseTimeLimits } from './internal/account-features.js'
 import { CheckIntent, CheckIntentProps } from './check.js'
@@ -102,7 +104,13 @@ export class GrpcMonitor extends Monitor {
     })
 
     for (const [index, assertion] of (this.request.assertions ?? []).entries()) {
+      // One problem per assertion: the numeric check only runs when the gRPC
+      // validator accepted the assertion.
+      const reported = diagnostics.observations.length
       validateGrpcAssertion(diagnostics, assertion, index)
+      if (diagnostics.observations.length === reported) {
+        validateNumericAssertion(diagnostics, assertion, index, numericBuilderForGrpcAssertion)
+      }
     }
 
     const config = this.request.grpcConfig

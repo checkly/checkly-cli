@@ -28,6 +28,8 @@ import { PrivateLocationGroupAssignment } from './private-location-group-assignm
 import { Ref } from './ref.js'
 import { Session } from './session.js'
 import { validateRemovedDoubleCheck, validateRetiredLocations } from './internal/common-diagnostics.js'
+import { validateNumericAssertions } from './internal/assertion-validation.js'
+import { numericBuilderForApiAssertion } from './internal/numeric-assertion.js'
 import { SINGLE_RETRY_ELSEWHERE } from './internal/default-retry-strategy.js'
 import { CheckRetryStrategy } from './check.js'
 import { MonitorRetryStrategy } from './monitor.js'
@@ -418,6 +420,9 @@ export class CheckGroupV1 extends Construct {
         ),
       ))
     }
+
+    validateNumericAssertions(diagnostics, this.apiCheckDefaults.assertions, numericBuilderForApiAssertion,
+      'apiCheckDefaults.assertions')
   }
 
   /**
