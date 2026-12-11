@@ -19,6 +19,7 @@ import {
 import { registerProjectStatusPageVersions } from '../deploy-diff/render.js'
 import { SourceIndex } from '../deploy-diff/source-index.js'
 import { ownExportName } from '../deploy-diff/variable-names.js'
+import { isCommonJs } from '../module-syntax.js'
 import { isRelative, loadedModules, moduleCandidates, resolvesTo } from './imports.js'
 import {
   exportedNamesOf,
@@ -243,20 +244,6 @@ function commonJsExportName (program: TSESTree.Program, variable: string): strin
     }
   }
   return undefined
-}
-
-/** Whether the file is a CommonJS module: a `.cjs` file, or one with no `import` or `export` outside an ES module extension. */
-function isCommonJs (source: ParsedSource): boolean {
-  const extension = path.extname(source.path)
-  if (extension === '.cjs' || extension === '.cts') {
-    return true
-  }
-  if (extension === '.mjs' || extension === '.mts') {
-    return false
-  }
-  return !source.program.body.some(statement => statement.type === 'ImportDeclaration'
-    || statement.type === 'ExportNamedDeclaration' || statement.type === 'ExportDefaultDeclaration'
-    || statement.type === 'ExportAllDeclaration')
 }
 
 export interface WriteBackReferencesOptions {
@@ -517,7 +504,7 @@ export class WriteBackReferences {
     const variable = source === undefined ? undefined : declarationOf(source, member.construct)?.variable
     const name = variable ?? suggestedName(member)
     let how: string
-    if (source !== undefined && isCommonJs(source)) {
+    if (source !== undefined && isCommonJs(source.path, source.program)) {
       how = variable === undefined
         ? `\`const ${name} = new ${member.className}(...)\` and \`module.exports.${name} = ${name}\``
         : `\`module.exports.${name} = ${name}\``

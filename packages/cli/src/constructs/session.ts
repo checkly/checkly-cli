@@ -24,6 +24,7 @@ import { Runtime } from '../runtimes/index.js'
 import { EmbeddedPackagesMaterializer } from '../services/embedded-packages/materializer.js'
 import { PlaywrightProjectBundler } from '../services/playwright-project-bundler.js'
 import { PROJECT_CONSTRUCT_TYPE } from '../constants.js'
+import { isCommonJsFile } from '../services/module-syntax.js'
 import { explainFromConstructSide, explainFromRunningSide, TWO_INSTALLS_MARKER } from '../services/two-installs.js'
 
 // Construct classes are imported as TYPES ONLY. Session lives in its own module
@@ -271,7 +272,7 @@ export class Session {
     // Stack frames and the caller may spell a path differently (separators
     // on Windows); they are compared and recorded resolved.
     const loadedPath = path.resolve(filePath)
-    const ownNames = exportNamesByValue(moduleExports)
+    const ownNames = exportNamesByValue(filePath, moduleExports)
     const namesByValue = new Map([[loadedPath, ownNames]])
 
     for (const { construct, files } of searches) {
@@ -322,7 +323,7 @@ export class Session {
       const exports = typeof loader.loadedFile === 'function'
         ? await loader.loadedFile<Record<string, unknown>>(file)
         : await loader.loadFile<Record<string, unknown>>(file)
-      return exportNamesByValue(exports)
+      return exportNamesByValue(file, exports)
     } catch (err) {
       debug(`Not looking for exported constructs in '${file}': ${err}`)
       return new Map()
@@ -527,13 +528,46 @@ export class Session {
   }
 }
 
-/** The names a module exports each value by. */
-function exportNamesByValue (moduleExports: Record<string, unknown> | undefined): Map<Construct, string[]> {
+/**
+ * The names the module `file` exports each construct by. A module whose
+ * exports are a construct (CommonJS `module.exports = construct`, read from
+ * `require.cache`) exports it as `default` only: an importer's default import
+ * binds it, and its own properties are no exports of the module.
+ */
+function exportNamesByValue (
+  file: string,
+  moduleExports: Record<string, unknown> | undefined,
+): Map<Construct, string[]> {
   const names = new Map<Construct, string[]>()
+  if (moduleExports instanceof Construct) {
+    names.set(moduleExports, ['default'])
+    return names
+  }
+  const dropDefault = moduleExports?.default instanceof Construct && !defaultExportIsBound(file, moduleExports)
   for (const [exportName, value] of Object.entries(moduleExports ?? {})) {
+    if (exportName === 'default' && dropDefault) {
+      continue
+    }
     if (value instanceof Construct) {
       names.set(value, [...names.get(value) ?? [], exportName])
     }
   }
   return names
+}
+
+/**
+ * Whether a default import of `file` binds the `default` of its exports
+ * under every loader, so that an import generated for it works whichever
+ * loader runs the importer. A Module namespace's `default` is what a default
+ * import binds. CommonJS source setting `exports.default` (a `.cjs` or `.cts`
+ * file, or a `.js` file with no top-level `import` or `export`, such as a
+ * package's transpiled `dist/`) is not: jiti binds `exports.default`, but a
+ * native ES-module importer (Node's own loader) gets the whole exports
+ * object. An ES module compiled to CommonJS by jiti keeps its `default`.
+ * `.ts`, `.mts` and `.tsx` files keep it without being parsed: jiti loads them
+ * by default, and its default import binds `exports.default`; a hand-written
+ * TypeScript file assigning `exports.default` is not told apart.
+ */
+function defaultExportIsBound (file: string, moduleExports: Record<string, unknown>): boolean {
+  return Object.prototype.toString.call(moduleExports) === '[object Module]' || !isCommonJsFile(file)
 }

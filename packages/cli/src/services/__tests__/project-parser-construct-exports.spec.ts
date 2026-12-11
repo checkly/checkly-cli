@@ -81,4 +81,19 @@ describe('parseProject() construct exports', () => {
     expect(exportsOf('voice').filter(e => !/#(default|module\.exports)$/.test(e)))
       .toEqual(['src/native/voice.cjs#voice'])
   })
+
+  it('lists a module whose exports are a construct as exporting it as default only', () => {
+    expect(exportsOf('whole')).toEqual(['src/native/whole.cjs#default'])
+    expect(exportsOf('whole-extra')).toEqual([])
+    // jiti hands back a check file's exports wrapped in a Proxy.
+    expect(exportsOf('cjs-ts')).toEqual(['src/cjs-ts.check.ts#default'])
+  })
+
+  it('lists the default export of ES modules but not of CommonJS source (.cjs, .cts) setting exports.default', () => {
+    expect(exportsOf('esm-default')).toEqual(['src/plain/esm.js#default'])
+    expect(exportsOf('transpiled')).toEqual([])
+    expect(exportsOf('typed')).toEqual([])
+    // A non-enumerable `default`, which the check file still loads with.
+    expect(exportsOf('hidden')).toEqual([])
+  })
 })
