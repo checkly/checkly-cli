@@ -1232,6 +1232,10 @@ describe('deploy with --fail-on-drift', () => {
       expect.stringContaining('- AlertChannel: ops was changed in Checkly (/config/address); '
         + 'this deploy would overwrite it'),
     )
+    // The way to keep the changes is named, as the command that pulls them.
+    expect(vi.mocked(ctx.style.longError).mock.calls[0][1]).toContain(
+      'To keep these changes, run `npx checkly pull`, which shows them and can add many of them to your code. '
+      + 'To discard them, deploy with --no-fail-on-drift.')
   })
 
   it('deploys a plan of code changes as usual', async () => {
