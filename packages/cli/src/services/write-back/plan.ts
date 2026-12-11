@@ -544,6 +544,7 @@ const FIXED = 'fixed by the construct; it cannot be changed in the code'
 const config = (keys: readonly string[]): Rule[] => keys.map(key => ({ pointer: ['config', key], target: [key] }))
 const ALERT_CHANNEL_KEYS = [
   'sendRecovery', 'sendFailure', 'sendDegraded', 'sslExpiry', 'sslExpiryThreshold',
+  'sendErrorGroupCreated', 'sendErrorGroupRegression', 'sendErrorGroupResolved',
 ] as const satisfies readonly (keyof AlertChannelProps)[]
 const ALERT_CHANNEL_RULES: Rule[] = [
   ...ALERT_CHANNEL_KEYS.map(key => identity(key)),

@@ -72,6 +72,35 @@ export interface AlertChannelProps {
    * ```
    */
   sslExpiryThreshold?: number
+
+  /**
+   * Determines if an Errors notification should be sent when a new error group
+   * is created. SMS and phone call channels never receive Errors notifications,
+   * so the setting has no effect on them.
+   *
+   * When unset, Checkly applies its default: on for every channel.
+   */
+  sendErrorGroupCreated?: boolean
+
+  /**
+   * Determines if an Errors notification should be sent when a resolved error
+   * group occurs again. SMS and phone call channels never receive Errors
+   * notifications, so the setting has no effect on them.
+   *
+   * When unset, Checkly applies its default: on for every channel.
+   */
+  sendErrorGroupRegression?: boolean
+
+  /**
+   * Determines if an Errors notification should be sent when an error group is
+   * resolved. SMS and phone call channels never receive Errors notifications,
+   * so the setting has no effect on them.
+   *
+   * When unset, Checkly applies its default: on for PagerDuty and Opsgenie
+   * channels, and for webhook channels whose Errors template reads
+   * `{{ALERT_STATUS}}`; off for every other channel.
+   */
+  sendErrorGroupResolved?: boolean
 }
 
 /**
@@ -144,6 +173,9 @@ export abstract class AlertChannel extends Construct {
   sendDegraded?: boolean
   sslExpiry?: boolean
   sslExpiryThreshold?: number
+  sendErrorGroupCreated?: boolean
+  sendErrorGroupRegression?: boolean
+  sendErrorGroupResolved?: boolean
 
   static readonly __checklyType = 'alert-channel'
 
@@ -160,6 +192,9 @@ export abstract class AlertChannel extends Construct {
     this.sendDegraded = props.sendDegraded
     this.sslExpiry = props.sslExpiry
     this.sslExpiryThreshold = props.sslExpiryThreshold
+    this.sendErrorGroupCreated = props.sendErrorGroupCreated
+    this.sendErrorGroupRegression = props.sendErrorGroupRegression
+    this.sendErrorGroupResolved = props.sendErrorGroupResolved
   }
 
   /**
@@ -262,6 +297,11 @@ export abstract class AlertChannel extends Construct {
       sendDegraded: this.sendDegraded ?? false,
       sslExpiry: this.sslExpiry ?? false,
       sslExpiryThreshold: this.sslExpiryThreshold ?? 30,
+      // The Errors defaults depend on the channel type and configuration, so
+      // an unset flag is sent as null, which Checkly resolves to its default.
+      sendErrorGroupCreated: this.sendErrorGroupCreated ?? null,
+      sendErrorGroupRegression: this.sendErrorGroupRegression ?? null,
+      sendErrorGroupResolved: this.sendErrorGroupResolved ?? null,
     }
   }
 }

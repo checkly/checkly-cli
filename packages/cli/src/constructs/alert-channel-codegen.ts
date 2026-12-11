@@ -28,6 +28,9 @@ export interface AlertChannelResource {
   sendDegraded: boolean
   sslExpiry: boolean
   sslExpiryThreshold: number
+  sendErrorGroupCreated?: boolean | null
+  sendErrorGroupRegression?: boolean | null
+  sendErrorGroupResolved?: boolean | null
 }
 
 /**
@@ -64,6 +67,15 @@ export function buildAlertChannelProps (
   if (resource.sslExpiryThreshold !== undefined
     && (resource.sslExpiryThreshold !== 30 || context.spelledOut('sslExpiryThreshold'))) {
     builder.number('sslExpiryThreshold', resource.sslExpiryThreshold)
+  }
+
+  // The Errors flags have no fixed default (null means Checkly's default),
+  // so only a stored value is included.
+  for (const key of ['sendErrorGroupCreated', 'sendErrorGroupRegression', 'sendErrorGroupResolved'] as const) {
+    const value = resource[key]
+    if (value !== undefined && value !== null) {
+      builder.boolean(key, value)
+    }
   }
 }
 

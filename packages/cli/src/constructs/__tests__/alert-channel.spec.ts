@@ -3,6 +3,9 @@ import { describe, it, expect } from 'vitest'
 import { AlertChannel, AlertChannelProps, Diagnostics, EmailAlertChannel } from '../index.js'
 import { Project } from '../project.js'
 import { Session } from '../session.js'
+import { EmailAlertChannelCodegen, type EmailAlertChannelResource } from '../email-alert-channel-codegen.js'
+import { Context, renderConstruct } from '../internal/codegen/index.js'
+import { Program } from '../../sourcegen/index.js'
 
 class TestAlertChannel extends AlertChannel {
   constructor (logicalId: string, props: AlertChannelProps) {
@@ -85,6 +88,9 @@ describe('AlertChannel', () => {
         sendDegraded: false,
         sslExpiry: false,
         sslExpiryThreshold: 30,
+        sendErrorGroupCreated: null,
+        sendErrorGroupRegression: null,
+        sendErrorGroupResolved: null,
       })
     })
 
@@ -96,6 +102,9 @@ describe('AlertChannel', () => {
         sendDegraded: true,
         sslExpiry: true,
         sslExpiryThreshold: 7,
+        sendErrorGroupCreated: false,
+        sendErrorGroupRegression: true,
+        sendErrorGroupResolved: false,
       })
       expect(channel.synthesize()).toMatchObject({
         sendRecovery: false,
@@ -103,7 +112,56 @@ describe('AlertChannel', () => {
         sendDegraded: true,
         sslExpiry: true,
         sslExpiryThreshold: 7,
+        sendErrorGroupCreated: false,
+        sendErrorGroupRegression: true,
+        sendErrorGroupResolved: false,
       })
+    })
+  })
+
+  describe('codegen', () => {
+    const render = (resource: EmailAlertChannelResource) => {
+      Session.reset()
+      Session.project = new Project('project-id', { name: 'Test Project' })
+      const program = new Program({
+        rootDirectory: '.',
+        constructFileSuffix: '.check',
+        specFileSuffix: '.spec',
+        language: 'typescript',
+      })
+      const context = new Context({ projectDefaults: {} })
+      return renderConstruct(new EmailAlertChannelCodegen(program), 'email', resource, { context })
+    }
+    const resource = (props: Partial<EmailAlertChannelResource>): EmailAlertChannelResource => ({
+      id: 7,
+      type: 'EMAIL',
+      config: { address: 'ops@example.com' },
+      sendRecovery: true,
+      sendFailure: true,
+      sendDegraded: false,
+      sslExpiry: false,
+      sslExpiryThreshold: 30,
+      ...props,
+    })
+
+    it('writes the Errors flags Checkly stores', () => {
+      const code = render(resource({
+        sendErrorGroupCreated: false,
+        sendErrorGroupRegression: true,
+        sendErrorGroupResolved: false,
+      }))
+      expect(code).toContain('sendErrorGroupCreated: false')
+      expect(code).toContain('sendErrorGroupRegression: true')
+      expect(code).toContain('sendErrorGroupResolved: false')
+    })
+
+    it('leaves out the Errors flags that hold Checkly\'s default', () => {
+      const code = render(resource({
+        sendErrorGroupCreated: null,
+        sendErrorGroupRegression: null,
+        sendErrorGroupResolved: null,
+      }))
+      expect(code).not.toContain('sendErrorGroup')
     })
   })
 })
