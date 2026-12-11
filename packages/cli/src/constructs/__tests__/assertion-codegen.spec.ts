@@ -78,6 +78,7 @@ describe('valueForNumericAssertion', () => {
   }
 
   const supports = '(AssertionBuilder.statusCode() only supports equals, notEquals, lessThan and greaterThan with a numeric target)'
+  const needsNumber = '(AssertionBuilder.statusCode() needs a numeric target)'
 
   it.each([
     ['EQUALS', '200', 'AssertionBuilder.statusCode().equals(200)\n'],
@@ -115,7 +116,7 @@ describe('valueForNumericAssertion', () => {
     ['Infinity', '"Infinity"'],
     [undefined, '<no target>'],
   ])('refuses the target %j', (target, quoted) => {
-    expect(refusal({ comparison: 'EQUALS', target })).toBe(`Unsupported assertion: STATUS_CODE EQUALS ${quoted} ${supports}`)
+    expect(refusal({ comparison: 'EQUALS', target })).toBe(`Unsupported assertion: STATUS_CODE EQUALS ${quoted} ${needsNumber}`)
   })
 
   // The builder writes its number back with toString(), so a number spelled any
@@ -140,12 +141,12 @@ describe('valueForNumericAssertion', () => {
 
   it('names the property of a property-scoped builder', () => {
     expect(refusal({ source: 'LATENCY', property: 'avg', comparison: 'LESS_THAN', target: 'x' }, { hasProperty: true }))
-      .toBe(`Unsupported assertion: LATENCY avg LESS_THAN "x" ${supports}`)
+      .toBe(`Unsupported assertion: LATENCY avg LESS_THAN "x" ${needsNumber}`)
   })
 
   it('quotes only the start of a long target, cut before it is escaped', () => {
     const target = `${'a'.repeat(39)}"${'b'.repeat(100)}`
     expect(refusal({ comparison: 'EQUALS', target }))
-      .toBe(`Unsupported assertion: STATUS_CODE EQUALS "${'a'.repeat(39)}\\""… ${supports}`)
+      .toBe(`Unsupported assertion: STATUS_CODE EQUALS "${'a'.repeat(39)}\\""… ${needsNumber}`)
   })
 })

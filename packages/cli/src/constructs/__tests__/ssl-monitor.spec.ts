@@ -342,13 +342,12 @@ describe('SslMonitor', () => {
       // The builder types these targets as numbers, but an object literal bypasses it and
       // the backend accepts the string. Codegen can write back only the plain spelling
       // of a number, so deploy refuses anything else with the same message.
-      const onlySupports = 'SslAssertionBuilder.certificate() only supports equals, notEquals, lessThan and'
-        + ' greaterThan with a numeric target'
+      const needsNumber = 'SslAssertionBuilder.certificate() needs a numeric target'
       const plainForm = 'SslAssertionBuilder.certificate() writes numbers in their plain form'
       const cases: Array<{ target: string, expected: string }> = [
-        { target: '30 days', expected: `"30 days" (${onlySupports})` },
-        { target: '', expected: `"" (${onlySupports})` },
-        { target: 'abc', expected: `"abc" (${onlySupports})` },
+        { target: '30 days', expected: `"30 days" (${needsNumber})` },
+        { target: '', expected: `"" (${needsNumber})` },
+        { target: 'abc', expected: `"abc" (${needsNumber})` },
         { target: ' 30 ', expected: `" 30 " (write the target as 30; ${plainForm})` },
         { target: '1e3', expected: `"1e3" (write the target as 1000; ${plainForm})` },
         { target: '30.50', expected: `"30.50" (write the target as 30.5; ${plainForm})` },
@@ -374,8 +373,7 @@ describe('SslMonitor', () => {
       expect(diags.observations).toHaveLength(1)
       expect(diags.observations[0].message).toContain(
         'The assertion at "request.assertions[0]" cannot be written back as code: Unsupported assertion:'
-        + ' RESPONSE_TIME LESS_THAN "1s" (SslAssertionBuilder.responseTime() only supports equals, notEquals,'
-        + ' lessThan and greaterThan with a numeric target)',
+        + ' RESPONSE_TIME LESS_THAN "1s" (SslAssertionBuilder.responseTime() needs a numeric target)',
       )
     })
 

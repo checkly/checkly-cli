@@ -82,22 +82,23 @@ describe('SSL Assertion Codegen', () => {
   // assertion on the next deploy ('5%' becoming 5, '1e3' becoming '1000').
   it('refuses a numeric property assertion its builder cannot write exactly', () => {
     const supports = '(SslAssertionBuilder.certificate() only supports equals, notEquals, lessThan and greaterThan with a numeric target)'
+    const needsNumber = '(SslAssertionBuilder.certificate() needs a numeric target)'
     const plain = (number: string) => `(write the target as ${number}; SslAssertionBuilder.certificate() writes numbers in their plain form)`
     const cases: { input: SslAssertion, message: string }[] = [
       {
         input: { source: 'CERTIFICATE', property: 'keySizeBits', comparison: 'EQUALS', target: '', regex: null },
-        message: `CERTIFICATE keySizeBits EQUALS "" ${supports}`,
+        message: `CERTIFICATE keySizeBits EQUALS "" ${needsNumber}`,
       },
       {
         input: { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'GREATER_THAN', target: 'abc', regex: null },
-        message: `CERTIFICATE daysUntilExpiry GREATER_THAN "abc" ${supports}`,
+        message: `CERTIFICATE daysUntilExpiry GREATER_THAN "abc" ${needsNumber}`,
       },
       {
         input: { source: 'CERTIFICATE', property: 'keySizeBits', comparison: 'EQUALS', target: '5%', regex: null },
-        message: `CERTIFICATE keySizeBits EQUALS "5%" ${supports}`,
+        message: `CERTIFICATE keySizeBits EQUALS "5%" ${needsNumber}`,
       },
-      // Validation accepts these, since the runner parses them, but the builder cannot
-      // write them back unchanged.
+      // The runner parses these as numbers, but the builder cannot write them back
+      // unchanged.
       {
         input: { source: 'CERTIFICATE', property: 'daysUntilExpiry', comparison: 'GREATER_THAN', target: '1e3', regex: null },
         message: `CERTIFICATE daysUntilExpiry GREATER_THAN "1e3" ${plain('1000')}`,

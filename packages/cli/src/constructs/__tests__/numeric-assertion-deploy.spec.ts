@@ -96,8 +96,8 @@ const cases: Array<{
     }),
     valid: [TcpAssertionBuilder.responseTime().lessThan(1000), TcpAssertionBuilder.responseData().contains('SMTP')],
     invalid: { source: 'RESPONSE_TIME', property: '', comparison: 'LESS_THAN', target: '1500ms', regex: null },
-    message: 'Unsupported assertion: RESPONSE_TIME LESS_THAN "1500ms" (TcpAssertionBuilder.responseTime() only'
-      + ' supports equals, notEquals, lessThan and greaterThan with a numeric target)',
+    message: 'Unsupported assertion: RESPONSE_TIME LESS_THAN "1500ms" (TcpAssertionBuilder.responseTime() needs a'
+      + ' numeric target)',
   },
   {
     type: 'IcmpMonitor',

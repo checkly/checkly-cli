@@ -30,6 +30,7 @@ function icmpAssertion (fields: Record<string, unknown>): IcmpAssertion {
 
 const onlySupports = 'AssertionBuilder.statusCode() only supports equals, notEquals, lessThan and greaterThan'
   + ' with a numeric target'
+const needsNumber = 'AssertionBuilder.statusCode() needs a numeric target'
 
 describe('numericAssertionProblem', () => {
   it.each(['200', '12.5', '-1', '0'])('accepts the canonical target %j', target => {
@@ -41,9 +42,12 @@ describe('numericAssertionProblem', () => {
     [' 30 ', '" 30 "', 'write the target as 30; AssertionBuilder.statusCode() writes numbers in their plain form'],
     ['1e3', '"1e3"', 'write the target as 1000; AssertionBuilder.statusCode() writes numbers in their plain form'],
     ['30.50', '"30.50"', 'write the target as 30.5; AssertionBuilder.statusCode() writes numbers in their plain form'],
-    ['1500ms', '"1500ms"', onlySupports],
-    ['', '""', onlySupports],
-    [30, '30', onlySupports],
+    ['1500ms', '"1500ms"', needsNumber],
+    ['', '""', needsNumber],
+    [' ', '" "', needsNumber],
+    ['abc', '"abc"', needsNumber],
+    [30, '30', needsNumber],
+    [undefined, '<no target>', needsNumber],
   ])('refuses the target %j', (target, quoted, reason) => {
     expect(numericAssertionProblem(statusCode, apiAssertion({ comparison: 'LESS_THAN', target })))
       .toBe(`Unsupported assertion: STATUS_CODE LESS_THAN ${quoted} (${reason})`)

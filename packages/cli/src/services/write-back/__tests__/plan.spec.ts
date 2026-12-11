@@ -1017,8 +1017,7 @@ new CheckGroupV1('own', { name: 'Own', alertEscalationPolicy: AlertEscalationBui
     expect(plan.applied).toEqual([])
     expect(plan.skipped.map(describeSkip)).toEqual([
       'check api request.assertions: Checkly reported a value this CLI cannot spell: Unsupported assertion: '
-      + 'RESPONSE_TIME LESS_THAN "1500ms" (AssertionBuilder.responseTime() only supports equals, notEquals, '
-      + 'lessThan and greaterThan with a numeric target)',
+      + 'RESPONSE_TIME LESS_THAN "1500ms" (AssertionBuilder.responseTime() needs a numeric target)',
     ])
   })
 

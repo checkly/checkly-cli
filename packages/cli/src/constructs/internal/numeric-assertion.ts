@@ -97,9 +97,14 @@ export function numericAssertionProblem<Source extends string> (
   // be fixed by the user, so name the spelling the builder accepts. An empty or
   // blank target also reads as the number 0, but holds no number to suggest.
   const number = typeof target === 'string' && target.trim() !== '' ? Number(target) : NaN
-  const reason = comparisonMethod !== undefined && Number.isFinite(number)
-    ? `write the target as ${String(number)}; ${klass}.${method}() writes numbers in their plain form`
-    : `${klass}.${method}() only supports equals, notEquals, lessThan and greaterThan with a numeric target`
+  let reason: string
+  if (comparisonMethod === undefined) {
+    reason = `${klass}.${method}() only supports equals, notEquals, lessThan and greaterThan with a numeric target`
+  } else if (Number.isFinite(number)) {
+    reason = `write the target as ${String(number)}; ${klass}.${method}() writes numbers in their plain form`
+  } else {
+    reason = `${klass}.${method}() needs a numeric target`
+  }
   return `Unsupported assertion: ${subject} (${reason})`
 }
 
