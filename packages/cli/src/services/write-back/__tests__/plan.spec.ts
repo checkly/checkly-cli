@@ -2947,6 +2947,31 @@ new ApiCheck('api', {
 `)
   })
 
+  it('writes a group another file exports only as its default export, importing it', async () => {
+    const groups = path.join(dir, 'groups.ts')
+    await declare('groups.ts', `import { CheckGroupV2 } from 'checkly/constructs'
+
+export default new CheckGroupV2('backend', { name: 'Backend' })
+`, () => new CheckGroupV2('backend', { name: 'Backend' }))
+    Session.constructExports.push({ type: 'check-group', logicalId: 'backend', filePath: groups, exportName: 'default' })
+    await declareCheck(`\n  group: CheckGroupV2.fromId(1),`)
+    const plan = await planWriteBack({
+      diff: [checkEntry(42, { $ref: 'backend' }), known('check-group', 'backend', 42)],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([])
+    expect(plan.files[0].text).toBe(`import { ApiCheck, CheckGroupV2 } from 'checkly/constructs'
+import backendGroup from './groups'
+
+new ApiCheck('api', {
+  name: 'API',
+  request: { url: 'https://example.com', method: 'GET' },
+  group: backendGroup,
+})
+`)
+  })
+
   it('writes a group declared above in the same file, and refuses one declared below', async () => {
     const source = `import { ApiCheck, CheckGroupV2 } from 'checkly/constructs'
 

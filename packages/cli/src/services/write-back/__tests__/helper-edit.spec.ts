@@ -685,6 +685,63 @@ new ApiCheck('api', {
     expect(result.applied.every(edit => readsBack(reparsed, edit))).toBe(true)
   })
 
+  it('imports a construct its file exports as the default with a default import, and reads back', () => {
+    const backend = { ...friend('default'), local: 'backendGroup' }
+    const result = applyTo(SOURCE, [group(42, { 42: backend })])
+    expect(result.skipped).toEqual([])
+    expect(result.imports).toEqual([{ name: 'default as backendGroup', from: './groups' }])
+    expect(result.text).toBe(SOURCE
+      .replace('\'checkly/constructs\'\n', '\'checkly/constructs\'\nimport backendGroup from \'./groups\'\n')
+      .replace('group: null', 'group: backendGroup'))
+    const reparsed = findConstructOptions(parseSource(FILE, result.text), 'api', NAMES)
+    expect(result.applied.every(edit => readsBack(reparsed, edit))).toBe(true)
+    // The default import now holds the construct, so the code needs no edit.
+    expect(applyTo(result.text, [group(42, { 42: backend })]).applied).toEqual([])
+  })
+
+  it('skips an edit that binds a default export under another local than an edit written before it', () => {
+    const SERVICES = path.join(ROOT, 'src', 'services.ts')
+    const backend = { ...friend('default'), local: 'group' }
+    const named = friend('group', SERVICES, 'named')
+    // In this edit's context the default export of ./groups has to give way
+    // to the named export `group` of ./services, and is bound as `group2`.
+    const both = new Context()
+    both.registerFriendCheckGroup(2, named)
+    both.registerFriendCheckGroup(1, backend)
+    const list = (genfile: GeneratedFile, context: Context, value: unknown) => new ArrayValue((value as number[])
+      .map(id => context.importFriendVariable(context.lookupFriendCheckGroup(id), genfile)))
+    const first: HelperEdit = {
+      path: ['group'], value: [2, 1], helper: 'reference', reference: { context: both, friends: [named, backend], build: list },
+    }
+    // In this one's, it keeps its own local, `group`.
+    const alone = new Context()
+    alone.registerFriendCheckGroup(1, backend)
+    const second: HelperEdit = {
+      path: ['parent'], value: [1], helper: 'reference', reference: { context: alone, friends: [backend], build: list },
+    }
+    const result = applyTo(SOURCE, [first, second])
+    expect(result.applied.map(edit => [edit.path.join('.'), edit.rendered.replace(/\s+/g, '')]))
+      .toEqual([['group', '[group,group2,]']])
+    expect(result.skipped.map(skipped => [skipped.path.join('.'), skipped.reason])).toEqual([[
+      'parent', 'another edit imports the default export of \'./groups\' as group2; edit this reference by hand',
+    ]])
+    expect(result.text).toContain('import group2 from \'./groups\'\n')
+    expect(result.text).toContain('import { group } from \'./services\'\n')
+  })
+
+  it('binds the default export of a module once, to the local asked for first', () => {
+    const build = (genfile: GeneratedFile) => new ArrayValue([
+      ident(genfile.defaultImport('backendGroup', GROUPS)),
+      ident(genfile.defaultImport('other', GROUPS)),
+    ])
+    const built = buildHelperValue({
+      path: ['group'], value: 42, helper: 'reference', reference: { context: new Context(), friends: [], build },
+    })
+    expect(built.modules).toEqual([{ name: 'default', alias: 'backendGroup', from: GROUPS }])
+    expect((built.value as ArrayValue).value.map(member => (member as IdentifierValue).value))
+      .toEqual(['backendGroup', 'backendGroup'])
+  })
+
   it('uses the name the file imports the construct by, and imports nothing', () => {
     const text = SOURCE.replace('\'checkly/constructs\'\n', '\'checkly/constructs\'\nimport { backendGroup as backend } from \'./groups.js\'\n')
     const result = applyTo(text, [group(42, { 42: friend('backendGroup') })])

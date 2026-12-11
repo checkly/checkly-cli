@@ -596,6 +596,28 @@ describe('generateConstructFiles', () => {
       expect(source?.content.toString()).toContain('    officeLocation,\n    rackLocation,\n')
     })
 
+    it('refers to a friend exported by default by its default import', () => {
+      const changes: ImportChanges = {
+        ...without(withRack(), 'playwright-suite'),
+        friends: [{ type: 'private-location', logicalId: 'rack', physicalId: OUTSIDE }],
+      }
+      const program = new Program({
+        rootDirectory: '.',
+        constructFileSuffix: '.check',
+        specFileSuffix: '.spec',
+        language: 'typescript',
+      })
+      const failures = generateIntoProgram(changes, program, new ConstructCodegen(program), {
+        friendExport: (type, logicalId) => type === 'private-location' && logicalId === 'rack'
+          ? { type, logicalId, filePath: 'shared/locations.check.ts', exportName: 'default', local: 'rack2Location' }
+          : undefined,
+      })
+      expect(failures).toEqual([])
+      const content = program.render().find(({ path }) => path.replace(/\\/g, '/') === URL_MONITOR)?.content.toString()
+      expect(content).toContain(`import rack2Location from '../../shared/locations.check'\n`)
+      expect(content).toContain('    officeLocation,\n    rack2Location,\n')
+    })
+
     it('refers to one assigned to a group by slug name', () => {
       const { files, failures } = generateConstructFiles({
         resources: [

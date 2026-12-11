@@ -28,7 +28,18 @@ export class GeneratedVariableLocator extends VariableLocator {
   }
 }
 
+/**
+ * A construct another file of the project exports. `id` is the local name
+ * generated code binds it to; `imported` is the name the file exports it by,
+ * `'default'` for a default export.
+ */
 export class FriendVariableLocator extends VariableLocator {
+  imported: string
+
+  constructor (id: IdentifierValue, filePath: string, imported: string) {
+    super(id, filePath)
+    this.imported = imported
+  }
 }
 
 const CHECKLY_IMPORT_FILENAME_TAG_PREFIX = 'checkly-import-filename:'
@@ -152,6 +163,18 @@ export const VARIABLE_BASES = {
   'status-page-service': 'service',
   'status-page-component': 'component',
 } as const satisfies Readonly<Record<string, string>>
+
+/**
+ * The variable name `checkly import` gives a construct that has none in the
+ * user's code: derived from its name, else from its logical id.
+ */
+export function constructVariableName (
+  type: keyof typeof VARIABLE_BASES,
+  name: unknown,
+  logicalId: string,
+): string {
+  return formatVariable(VARIABLE_BASES[type], typeof name === 'string' && name !== '' ? name : logicalId)
+}
 
 /**
  * The name a registered construct's variable gets: a resource name to derive
@@ -558,12 +581,31 @@ export class Context {
   importFriendVariable (locator: FriendVariableLocator, file: GeneratedFile): IdentifierValue {
     const reservedVariable = this.#reserveIdentifierForLocator(file.path, locator)
 
-    file.namedImport(locator.id.value, locator.filePath, {
-      relativeTo: dirname(file.path),
-      alias: reservedVariable === locator.id ? undefined : reservedVariable.value,
-    })
+    if (locator.imported === 'default') {
+      const bound = file.defaultImport(reservedVariable.value, locator.filePath, {
+        relativeTo: dirname(file.path),
+      })
+      return bound === reservedVariable.value ? reservedVariable : new IdentifierValue(bound)
+    } else {
+      file.namedImport(locator.imported, locator.filePath, {
+        relativeTo: dirname(file.path),
+        alias: reservedVariable === locator.id ? undefined : reservedVariable.value,
+      })
+    }
 
     return reservedVariable
+  }
+
+  /**
+   * A locator for a friend `type` construct, bound under its export name, or
+   * for a default export under `friend.local`, else a name derived from its
+   * logical id.
+   */
+  #friendLocator (type: keyof typeof VARIABLE_BASES, friend: ConstructExport): FriendVariableLocator {
+    const local = friend.exportName === 'default'
+      ? friend.local ?? constructVariableName(type, undefined, friend.logicalId)
+      : friend.exportName
+    return new FriendVariableLocator(new IdentifierValue(local), friend.filePath, friend.exportName)
   }
 
   /**
@@ -595,8 +637,7 @@ export class Context {
   }
 
   registerFriendCheckGroup (physicalId: number, friend: ConstructExport): FriendVariableLocator {
-    const id = new IdentifierValue(friend.exportName)
-    const locator = new FriendVariableLocator(id, friend.filePath)
+    const locator = this.#friendLocator('check-group', friend)
     this.#checkGroupFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
   }
@@ -626,8 +667,7 @@ export class Context {
   }
 
   registerFriendAlertChannel (physicalId: number, friend: ConstructExport): FriendVariableLocator {
-    const id = new IdentifierValue(friend.exportName)
-    const locator = new FriendVariableLocator(id, friend.filePath)
+    const locator = this.#friendLocator('alert-channel', friend)
     this.#alertChannelFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
   }
@@ -657,8 +697,7 @@ export class Context {
   }
 
   registerFriendPrivateLocation (physicalId: string, friend: ConstructExport): FriendVariableLocator {
-    const id = new IdentifierValue(friend.exportName)
-    const locator = new FriendVariableLocator(id, friend.filePath)
+    const locator = this.#friendLocator('private-location', friend)
     this.#privateLocationFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
   }
@@ -769,8 +808,7 @@ export class Context {
   }
 
   registerFriendStatusPageService (physicalId: string, friend: ConstructExport): FriendVariableLocator {
-    const id = new IdentifierValue(friend.exportName)
-    const locator = new FriendVariableLocator(id, friend.filePath)
+    const locator = this.#friendLocator('status-page-service', friend)
     this.#statusPageServiceFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
   }
@@ -800,8 +838,7 @@ export class Context {
   }
 
   registerFriendStatusPage (physicalId: string, friend: ConstructExport): FriendVariableLocator {
-    const id = new IdentifierValue(friend.exportName)
-    const locator = new FriendVariableLocator(id, friend.filePath)
+    const locator = this.#friendLocator('status-page', friend)
     this.#statusPageFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
   }
@@ -849,8 +886,7 @@ export class Context {
   }
 
   registerFriendStatusPageComponent (physicalId: string, friend: ConstructExport): FriendVariableLocator {
-    const id = new IdentifierValue(friend.exportName)
-    const locator = new FriendVariableLocator(id, friend.filePath)
+    const locator = this.#friendLocator('status-page-component', friend)
     this.#statusPageComponentFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
   }

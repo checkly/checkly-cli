@@ -3,6 +3,7 @@ export {
   Context,
   MASKED_VALUE,
   type ContextOptions,
+  constructVariableName,
   formatVariable,
   MissingContextVariableMappingError,
   pathsUnder,

@@ -211,6 +211,24 @@ class ImportSink extends GeneratedFile {
     }
     super.namedImport(identifier, from, options)
   }
+
+  /**
+   * Records the default export of one of the user's files as the module
+   * request `default` bound to `local`. As in `GeneratedFile`, a module has
+   * one default export, bound once: a later call for the same module gets
+   * the local recorded first.
+   */
+  defaultImport (local: string, from: string): string {
+    if (!path.isAbsolute(from)) {
+      throw new WriteBackSkipped(`${from} is not a file of this project to import the default export of`)
+    }
+    const recorded = this.modules.find(other => other.name === 'default' && other.from === from)
+    if (recorded !== undefined) {
+      return recorded.alias as string
+    }
+    this.modules.push({ name: 'default', alias: local, from })
+    return local
+  }
 }
 
 /** The errors of a `cause` chain, outermost first: the codegen wraps each failure in another. */

@@ -93,3 +93,20 @@ export function ownExportName (
   const declared = variable()
   return declared !== undefined && own.includes(declared) ? declared : own[0]
 }
+
+/**
+ * Whether the file that declares a construct (`declaredIn`) exports it as
+ * its default export, among the exports loading the check files saw. A
+ * default export gives the construct no name of its own, so variable naming
+ * never uses it; another file can still import the construct by it.
+ */
+export function exportsAsDefault (
+  exports: readonly ConstructExport[],
+  type: string,
+  logicalId: string,
+  declaredIn: string | undefined,
+): boolean {
+  return declaredIn !== undefined && exports.some(candidate => candidate.type === type
+    && candidate.logicalId === logicalId && candidate.exportName === 'default'
+    && path.resolve(candidate.filePath) === path.resolve(declaredIn))
+}
