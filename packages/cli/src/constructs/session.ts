@@ -1,5 +1,7 @@
 import path from 'node:path'
 
+import Debug from 'debug'
+
 import * as api from '../rest/api.js'
 import { CheckConfigDefaults } from '../services/checkly-config-loader.js'
 import { type EngineDetectionResult } from '../services/engine-detector.js'
@@ -43,6 +45,19 @@ export class OutsideProjectError extends Error {}
 
 const OUTSIDE_PROJECT_MESSAGE = 'outside a Checkly CLI project.'
 
+const debug = Debug('checkly:cli:session')
+
+/** A construct created while a file loads, and the user files on its stack. */
+interface ExportSearch {
+  construct: Construct
+  /** Innermost first, as `captureDeclaringFiles` returns them. */
+  files: string[]
+}
+
+/**
+ * A name a file exports a construct by. `Session.constructExports` lists the
+ * exports of one construct nearest to its declaration first.
+ */
 export interface ConstructExport {
   type: string
   logicalId: string
@@ -114,6 +129,14 @@ export class Session {
   static playwrightProjectBundler?: PlaywrightProjectBundler
   static embeddedPackagesMaterializer?: EmbeddedPackagesMaterializer
   static constructExports: ConstructExport[] = []
+  /** Keys of the `constructExports` entries `loadFile` added, to add each once. */
+  static #constructExportKeys = new Set<string>()
+  /** Constructs created while `loadFile` runs, to look for among the exports of their stack's files. */
+  static #exportSearches: ExportSearch[] = []
+  /** How many `loadFile` calls are running. */
+  static #loadingFiles = 0
+  /** Whether `loadFile` is importing the files on construct stacks again. */
+  static #searchingExports = false
   static ignoreDirectoriesMatch: string[] = []
   static embeddedPackages?: string[]
   static warnOnWebServerConfig?: boolean
@@ -156,6 +179,8 @@ export class Session {
     this.playwrightProjectBundler = undefined
     this.embeddedPackagesMaterializer = undefined
     this.constructExports = []
+    this.#constructExportKeys = new Set()
+    this.#exportSearches = []
     this.ignoreDirectoriesMatch = []
     this.embeddedPackages = undefined
     this.warnOnWebServerConfig = false
@@ -177,27 +202,19 @@ export class Session {
       throw new Error(`Unable to find a compatible loader for file '${filePath}'`)
     }
 
+    const searchesFrom = this.#exportSearches.length
+    this.#loadingFiles++
     try {
       const moduleExports = await loader.loadFile<Record<string, any>>(filePath)
 
-      // Register all exported constructs we find.
-      for (const [exportName, value] of Object.entries(moduleExports ?? {})) {
-        if (value instanceof Construct) {
-          this.constructExports.push({
-            type: value.type,
-            logicalId: value.logicalId,
-            filePath,
-            exportName,
-          })
-        }
-      }
-
       const defaultExport = moduleExports?.default ?? moduleExports
-      if (typeof defaultExport === 'function') {
-        return await defaultExport()
-      }
+      const result = typeof defaultExport === 'function'
+        ? await defaultExport()
+        : defaultExport
 
-      return defaultExport
+      await this.#recordExports(filePath, moduleExports, this.#exportSearches.splice(searchesFrom))
+
+      return result
     } catch (err: any) {
       if (err instanceof UnsupportedFileLoaderError && /\.[cm]?ts$/.test(filePath)) {
         throw new Error(
@@ -215,7 +232,106 @@ export class Session {
       }
 
       throw new Error(`Error loading file '${filePath}'\n${err.stack}`, { cause: err })
+    } finally {
+      this.#loadingFiles--
+      this.#exportSearches.splice(searchesFrom)
     }
+  }
+
+  /**
+   * Notes the user files on the stack of a construct being created,
+   * innermost first, so that once the file being loaded has finished
+   * loading, `loadFile` can look for the construct among their exports.
+   * Constructs created while no file loads are not noted.
+   */
+  static noteDeclaringFiles (construct: Construct, files: string[]) {
+    if (this.#loadingFiles > 0 && files.length > 0) {
+      this.#exportSearches.push({ construct, files })
+    }
+  }
+
+  /**
+   * Adds to `constructExports` the exports, by any name, of each construct
+   * created while `filePath` loaded, from every file on its stack (the
+   * declaring module, a helper's caller, a barrel re-exporting it, the
+   * check file), nearest to the declaration first; then the exported
+   * constructs of `filePath` itself not listed yet.
+   *
+   * Every file on such a stack has finished evaluating by now, so importing
+   * it again through the loader that loaded `filePath` is served from that
+   * loader's module cache. Looking for exports is best effort: a file that
+   * fails to import again is skipped.
+   */
+  static async #recordExports (
+    filePath: string,
+    moduleExports: Record<string, unknown> | undefined,
+    searches: ExportSearch[],
+  ) {
+    // A loader a config supplies may predate `loaderFor`.
+    const loader = typeof this.loader.loaderFor === 'function' ? this.loader.loaderFor(filePath) : undefined
+    const ownNames = exportNamesByValue(moduleExports)
+    const namesByValue = new Map([[filePath, ownNames]])
+
+    for (const { construct, files } of searches) {
+      // Only the files from the declaration out to `filePath` are its
+      // imports; any further out (a script running the CLI) were not loaded
+      // by its loader, and may still be running. Node's ESM loader evaluates
+      // a module apart from its importer, so there `filePath` is missing
+      // from the stack of a construct an imported module declares.
+      const loaded = files.indexOf(filePath)
+      for (const file of loaded === -1 ? files : files.slice(0, loaded + 1)) {
+        let names = namesByValue.get(file)
+        if (names === undefined) {
+          names = await this.#exportNamesAgain(loader, file)
+          namesByValue.set(file, names)
+        }
+        for (const exportName of names.get(construct) ?? []) {
+          this.#addConstructExport(construct, file, exportName)
+        }
+      }
+    }
+
+    // Constructs created before `filePath` loaded (in a module an earlier
+    // file loaded first) that it exports as well.
+    for (const [construct, exportNames] of ownNames) {
+      for (const exportName of exportNames) {
+        this.#addConstructExport(construct, filePath, exportName)
+      }
+    }
+  }
+
+  /**
+   * The names a file that has been evaluated already exports each construct
+   * by, importing it from the module cache of `loader`; none when it cannot
+   * be imported or its exports cannot be read, or when importing it would
+   * evaluate it again.
+   */
+  static async #exportNamesAgain (
+    loader: FileLoader | undefined,
+    file: string,
+  ): Promise<Map<Construct, string[]>> {
+    if (loader === undefined) {
+      return new Map()
+    }
+    this.#searchingExports = true
+    try {
+      return exportNamesByValue(await loader.loadFile<Record<string, unknown>>(file))
+    } catch (err) {
+      debug(`Not looking for exported constructs in '${file}': ${err}`)
+      return new Map()
+    } finally {
+      this.#searchingExports = false
+    }
+  }
+
+  static #addConstructExport (construct: Construct, filePath: string, exportName: string) {
+    const { type, logicalId } = construct
+    const key = JSON.stringify([type, logicalId, filePath, exportName])
+    if (this.#constructExportKeys.has(key)) {
+      return
+    }
+    this.#constructExportKeys.add(key)
+    this.constructExports.push({ type, logicalId, filePath, exportName })
   }
 
   /**
@@ -251,6 +367,13 @@ export class Session {
   }
 
   static validateCreateConstruct (construct: Construct) {
+    if (Session.#searchingExports) {
+      // A module evaluated a second time would declare its constructs again.
+      // Throwing stops that evaluation before it registers any (whatever the
+      // module did before its first construct has run again by then);
+      // `loadFile` then skips the module.
+      throw new Error(`Internal Error: a module was evaluated again while looking for its exported constructs.`)
+    }
     if (construct.type === PROJECT_CONSTRUCT_TYPE) {
       // Creating the construct is allowed - We're creating the project.
     } else if (Session.project) {
@@ -395,4 +518,15 @@ export class Session {
     Session.sharedFileRefs.clear()
     Session.sharedFiles.splice(0)
   }
+}
+
+/** The names a module exports each value by. */
+function exportNamesByValue (moduleExports: Record<string, unknown> | undefined): Map<Construct, string[]> {
+  const names = new Map<Construct, string[]>()
+  for (const [exportName, value] of Object.entries(moduleExports ?? {})) {
+    if (value instanceof Construct) {
+      names.set(value, [...names.get(value) ?? [], exportName])
+    }
+  }
+  return names
 }

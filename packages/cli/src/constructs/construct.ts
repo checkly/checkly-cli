@@ -7,7 +7,7 @@ import { Diagnostics } from './diagnostics.js'
 import { Session } from './session.js'
 import { Ref } from './ref.js'
 import { Bundler } from '../services/check-parser/bundler.js'
-import { captureDeclaringFile } from './internal/declaring-file.js'
+import { captureDeclaringFiles } from './internal/declaring-file.js'
 
 /**
  * Base interface for construct-like objects in the Checkly CLI system.
@@ -111,8 +111,10 @@ export abstract class Construct implements Validate, Bundle {
     for (let cls = new.target; cls && cls !== Construct; cls = Object.getPrototypeOf(cls)) {
       constructorChainLength++
     }
-    this.checkFileAbsolutePath = captureDeclaringFile(constructorChainLength) ?? this.loadingFileAbsolutePath
+    const declaringFiles = captureDeclaringFiles(constructorChainLength)
+    this.checkFileAbsolutePath = declaringFiles[0] ?? this.loadingFileAbsolutePath
     Session.validateCreateConstruct(this)
+    Session.noteDeclaringFiles(this, declaringFiles)
   }
 
   /**

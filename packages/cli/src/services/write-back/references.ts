@@ -264,7 +264,7 @@ export interface WriteBackReferencesOptions {
   project: Project
   /** The directory file names in reasons are relative to. */
   cwd: string
-  /** The exports of the project's check files; `Session.constructExports` by default. */
+  /** The exports loading the project found; `Session.constructExports` by default. */
   exports?: readonly ConstructExport[]
   sources?: SourceIndex
   /**
