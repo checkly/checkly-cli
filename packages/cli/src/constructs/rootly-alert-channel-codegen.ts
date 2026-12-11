@@ -39,6 +39,13 @@ export class RootlyAlertChannelCodegen extends Codegen<RootlyAlertChannelResourc
     if (config.webhookSecret && !context?.isMasked(config.webhookSecret)) {
       throw new ImportSafetyViolation(`Unsupported value for property 'webhookSecret' (expected no value)`)
     }
+
+    // The integration never sends a stored Errors template, but the template
+    // still sets the channel's resolved-error default. The construct cannot
+    // express it, so such a channel stays a plain webhook.
+    if (config.errorTemplate?.trim()) {
+      throw new ImportSafetyViolation(`Unsupported value for property 'errorTemplate' (expected no value)`)
+    }
   }
 
   describe (resource: RootlyAlertChannelResource): string {
