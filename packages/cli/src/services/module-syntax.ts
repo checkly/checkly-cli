@@ -34,27 +34,51 @@ export function isCommonJs (filePath: string, program: ProgramBody): boolean {
  * file with no top-level `import` or `export` (see `isCommonJs`), which is
  * read and parsed only then. A `.js` file that cannot be read or parsed is
  * taken to be CommonJS. Any other extension is not: TypeScript is not parsed
- * here.
+ * here. `isCommonJsFileSync` is the same for synchronous callers.
  */
-export function isCommonJsFile (filePath: string): boolean {
+export async function isCommonJsFile (filePath: string): Promise<boolean> {
+  const byExtension = commonJsByExtension(filePath)
+  if (byExtension !== undefined) {
+    return byExtension
+  }
+  try {
+    return isCommonJsText(filePath, await fs.promises.readFile(filePath, 'utf8'))
+  } catch {
+    return true
+  }
+}
+
+/** `isCommonJsFile`, reading the file synchronously. */
+export function isCommonJsFileSync (filePath: string): boolean {
+  const byExtension = commonJsByExtension(filePath)
+  if (byExtension !== undefined) {
+    return byExtension
+  }
+  try {
+    return isCommonJsText(filePath, fs.readFileSync(filePath, 'utf8'))
+  } catch {
+    return true
+  }
+}
+
+/** Whether the extension alone makes the file CommonJS or not; undefined for a `.js` file, whose source decides. */
+function commonJsByExtension (filePath: string): boolean | undefined {
   const extension = path.extname(filePath)
   if (extension === '.cjs' || extension === '.cts') {
     return true
   }
-  if (extension !== '.js') {
-    return false
-  }
-  try {
-    // The options the check dependency parser reads .js files with.
-    const program = acorn.parse(fs.readFileSync(filePath, 'utf8'), {
-      ecmaVersion: 'latest',
-      allowHashBang: true,
-      allowImportExportEverywhere: true,
-      allowReturnOutsideFunction: true,
-      allowAwaitOutsideFunction: true,
-    })
-    return isCommonJs(filePath, program)
-  } catch {
-    return true
-  }
+  return extension === '.js' ? undefined : false
+}
+
+/** Parses `.js` source; throws when it does not parse. */
+function isCommonJsText (filePath: string, text: string): boolean {
+  // The options the check dependency parser reads .js files with.
+  const program = acorn.parse(text, {
+    ecmaVersion: 'latest',
+    allowHashBang: true,
+    allowImportExportEverywhere: true,
+    allowReturnOutsideFunction: true,
+    allowAwaitOutsideFunction: true,
+  })
+  return isCommonJs(filePath, program)
 }

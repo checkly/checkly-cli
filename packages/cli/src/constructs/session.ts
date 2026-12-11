@@ -277,7 +277,7 @@ export class Session {
     // Stack frames and the caller may spell a path differently (separators
     // on Windows); they are compared and recorded resolved.
     const loadedPath = path.resolve(filePath)
-    const ownNames = exportNamesByValue(filePath, moduleExports)
+    const ownNames = await exportNamesByValue(filePath, moduleExports)
     const namesByValue = new Map([[loadedPath, ownNames]])
 
     for (const { construct, files } of searches) {
@@ -328,7 +328,7 @@ export class Session {
       const exports = typeof loader.loadedFile === 'function'
         ? await loader.loadedFile<Record<string, unknown>>(file)
         : await loader.loadFile<Record<string, unknown>>(file)
-      return exportNamesByValue(file, exports)
+      return await exportNamesByValue(file, exports)
     } catch (err) {
       debug(`Not looking for exported constructs in '${file}': ${err}`)
       return new Map()
@@ -539,16 +539,16 @@ export class Session {
  * `require.cache`) exports it as `default` only: an importer's default import
  * binds it, and its own properties are no exports of the module.
  */
-function exportNamesByValue (
+async function exportNamesByValue (
   file: string,
   moduleExports: Record<string, unknown> | undefined,
-): Map<Construct, string[]> {
+): Promise<Map<Construct, string[]>> {
   const names = new Map<Construct, string[]>()
   if (moduleExports instanceof Construct) {
     names.set(moduleExports, ['default'])
     return names
   }
-  const dropDefault = moduleExports?.default instanceof Construct && !defaultExportIsBound(file, moduleExports)
+  const dropDefault = moduleExports?.default instanceof Construct && !await defaultExportIsBound(file, moduleExports)
   for (const [exportName, value] of Object.entries(moduleExports ?? {})) {
     if (exportName === 'default' && dropDefault) {
       continue
@@ -573,6 +573,6 @@ function exportNamesByValue (
  * by default, and its default import binds `exports.default`; a hand-written
  * TypeScript file assigning `exports.default` is not told apart.
  */
-function defaultExportIsBound (file: string, moduleExports: Record<string, unknown>): boolean {
-  return Object.prototype.toString.call(moduleExports) === '[object Module]' || !isCommonJsFile(file)
+async function defaultExportIsBound (file: string, moduleExports: Record<string, unknown>): Promise<boolean> {
+  return Object.prototype.toString.call(moduleExports) === '[object Module]' || !await isCommonJsFile(file)
 }

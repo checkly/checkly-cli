@@ -4,7 +4,7 @@ import type { TSESTree } from '@typescript-eslint/types'
 
 import { Session } from '../../constructs/session.js'
 import { type FileLoader, JitiFileLoader, MixedFileLoader } from '../../loader/index.js'
-import { isCommonJsFile } from '../module-syntax.js'
+import { isCommonJsFileSync } from '../module-syntax.js'
 import { indentationAt, lineEndingOf, quoteString } from './literal-edit.js'
 import {
   appendAfterLast,
@@ -464,7 +464,7 @@ export function moduleBinding (source: ParsedSource, need: ModuleImport, before 
   // module that is not CommonJS itself can export the construct by name
   // too, which a `require` can destructure.
   if (need.name === 'default' && isCommonJsEdited(source)) {
-    const fix = isCommonJsFile(need.from)
+    const fix = isCommonJsFileSync(need.from)
       ? 'require it and edit the reference by hand'
       : `export it by name from '${specifier}' too and deploy again to write this change, or edit the reference by hand`
     return {
