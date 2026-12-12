@@ -42,6 +42,10 @@ export class SmsAlertChannel extends AlertChannel {
     return `SmsAlertChannel:${this.logicalId}`
   }
 
+  protected supportsErrorsNotifications (): boolean {
+    return false
+  }
+
   protected integration (): AlertChannelIntegration {
     return SMS_INTEGRATION
   }

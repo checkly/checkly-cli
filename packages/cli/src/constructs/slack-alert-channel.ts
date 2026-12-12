@@ -1,8 +1,8 @@
-import { AlertChannel, AlertChannelProps } from './alert-channel.js'
+import { AlertChannel, AlertChannelProps, ErrorsNotificationProps } from './alert-channel.js'
 import { AlertChannelIntegration, SLACK_INTEGRATION } from './internal/integrations.js'
 import { Session } from './session.js'
 
-export interface SlackAlertChannelProps extends AlertChannelProps {
+export interface SlackAlertChannelProps extends AlertChannelProps, ErrorsNotificationProps {
   url: URL | string
   channel?: string
 }
