@@ -80,8 +80,7 @@ import type { UrlRequest } from '../../constructs/url-request.js'
 import type { AuxiliaryResourceSync, DiffChange, DiffEntry, ResourceSync } from '../../rest/projects.js'
 import { hasEscalationPolicy } from '../../constructs/alert-escalation-policy-codegen.js'
 import { PLAYWRIGHT_CHECK_OMITTED_PROPS } from '../../constructs/playwright-check-codegen.js'
-import { supportsOnlyOnNetworkError, withoutOnlyOn } from '../../constructs/internal/retry-only-on.js'
-import type { CheckType } from '../../constants.js'
+import { withoutOnlyOn } from '../../constructs/retry-strategy-codegen.js'
 import {
   blankRedacted, idKey, nodeAt, NUMERIC_ID_TYPES, physicalIdsFromPlan, type PhysicalIds, pointerSegments,
   UnshapeableError,
@@ -377,10 +376,10 @@ const CHECK_WRITTEN = [
 ] as const
 // Every check class takes these; a class whose props omit some (as its
 // codegen's omitted props say) gets the rest. Whether its retry strategy
-// takes `onlyOn` follows from the type the class synthesizes.
-const checkRules = (checkClass: { __checkType?: CheckType }): Rule[] => [
+// takes `onlyOn` is the class's own `supportsOnlyOnNetworkError()`.
+const checkRules = (checkClass: { supportsOnlyOnNetworkError (): boolean }): Rule[] => [
   ...CHECK_KEYS.map(key => identity(key)), ...CHECK_SET_KEYS.map(set),
-  ...FREQUENCY_RULES, ...retryRules(supportsOnlyOnNetworkError(checkClass.__checkType)), ...alertRules('check'),
+  ...FREQUENCY_RULES, ...retryRules(checkClass.supportsOnlyOnNetworkError()), ...alertRules('check'),
   ...under('triggerIncident', INCIDENT_TRIGGER_KEYS), TRIGGER_SERVICE_RULE, GROUP_RULE,
 ]
 const omitting = (rules: readonly Rule[], props: readonly string[]): Rule[] =>

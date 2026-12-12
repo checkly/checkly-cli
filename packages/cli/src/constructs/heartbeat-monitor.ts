@@ -55,8 +55,6 @@ function _customPeriodGraceValidation (heartbeat: Heartbeat) {
  * Creates a Heartbeat Monitor
  */
 export class HeartbeatMonitor extends Monitor {
-  static readonly __checkType = CheckTypes.HEARTBEAT
-
   heartbeat: Heartbeat
 
   /**
@@ -91,7 +89,7 @@ export class HeartbeatMonitor extends Monitor {
   synthesize (): any | null {
     return {
       ...super.synthesize(),
-      checkType: HeartbeatMonitor.__checkType,
+      checkType: CheckTypes.HEARTBEAT,
       heartbeat: this.heartbeat,
     }
   }

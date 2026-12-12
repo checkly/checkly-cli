@@ -1048,38 +1048,6 @@ new CheckGroupV1('own', { name: 'Own', alertEscalationPolicy: AlertEscalationBui
     }
   })
 
-  it('gives every check class the check type its synthesize() sends', async () => {
-    // The static `__checkType` decides what a class supports (its retry
-    // strategy's `onlyOn` among them), so it has to be the type the class
-    // deploys as.
-    const instances = await declare('types.check.ts', '', () => [
-      new ApiCheck('api', { name: 'A', request: { url: 'https://example.com', method: 'GET' } }),
-      new BrowserCheck('browser', { name: 'B', code: { content: '' } }),
-      new MultiStepCheck('multi', { name: 'M', code: { content: '' } }),
-      new PlaywrightCheck('pw', { name: 'P', playwrightConfigPath: './playwright.config.ts' }),
-      new UrlMonitor('url', { name: 'U', request: { url: 'https://example.com' } }),
-      new TcpMonitor('tcp', { name: 'T', request: { hostname: 'example.com', port: 443 } }),
-      new DnsMonitor('dns', { name: 'D', request: { recordType: 'A', query: 'example.com' } }),
-      new GrpcMonitor('grpc', {
-        name: 'G',
-        request: { url: 'grpc.example.com', port: 50051, grpcConfig: { mode: 'BEHAVIOR', method: '/grpc.health.v1.Health/Check' } },
-      }),
-      new SslMonitor('ssl', { name: 'S', request: { hostname: 'example.com', port: 443, sslConfig: {} } }),
-      new TracerouteMonitor('trace', { name: 'R', request: { url: 'example.com' } }),
-      new IcmpMonitor('icmp', { name: 'I', request: { hostname: 'example.com' } }),
-      new HeartbeatMonitor('heartbeat', { name: 'H', periodUnit: 'hours', period: 1, grace: 1, graceUnit: 'hours' }),
-    ])
-    const checkClasses = [...RULES_BY_CLASS.keys()].filter(cls => cls.prototype instanceof Check)
-    expect(instances.map(instance => instance.constructor).sort((a, b) => a.name.localeCompare(b.name)))
-      .toEqual(checkClasses.sort((a, b) => a.name.localeCompare(b.name)))
-    for (const instance of instances) {
-      const checkType = (instance.constructor as typeof Check).__checkType
-      expect(checkType, instance.constructor.name).toBeDefined()
-      const synthesized = await instance.synthesize() as { checkType: string }
-      expect(synthesized.checkType, instance.constructor.name).toBe(checkType)
-    }
-  })
-
   it('writes exactly the top-level keys each class declares', () => {
     // The build-time assertion in plan.ts holds every props type to its
     // class's written list; this holds the rule table to the same list.

@@ -1,4 +1,3 @@
-import { CheckTypes } from '../constants.js'
 import { Monitor, MonitorProps } from './monitor.js'
 import { Session } from './session.js'
 import { Diagnostics } from './diagnostics.js'
@@ -56,8 +55,6 @@ export interface TracerouteMonitorProps extends MonitorProps {
  * Creates a Traceroute Monitor
  */
 export class TracerouteMonitor extends Monitor {
-  static readonly __checkType = CheckTypes.TRACEROUTE
-
   request: TracerouteRequest
   degradedResponseTime?: number
   maxResponseTime?: number
@@ -109,7 +106,7 @@ export class TracerouteMonitor extends Monitor {
   synthesize () {
     return {
       ...super.synthesize(),
-      checkType: TracerouteMonitor.__checkType,
+      checkType: 'TRACEROUTE',
       request: this.request,
       degradedResponseTime: this.degradedResponseTime ?? DEFAULT_DEGRADED_RESPONSE_TIME,
       maxResponseTime: this.maxResponseTime ?? DEFAULT_MAX_RESPONSE_TIME,

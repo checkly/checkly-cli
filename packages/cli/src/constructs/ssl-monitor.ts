@@ -1,4 +1,3 @@
-import { CheckTypes } from '../constants.js'
 import { Monitor, MonitorProps } from './monitor.js'
 import { Session } from './session.js'
 import { Diagnostics } from './diagnostics.js'
@@ -47,8 +46,6 @@ export interface SslMonitorProps extends MonitorProps {
  * Creates an SSL Monitor
  */
 export class SslMonitor extends Monitor {
-  static readonly __checkType = CheckTypes.SSL
-
   request: SslRequest
   degradedResponseTime?: number
   maxResponseTime?: number
@@ -109,7 +106,7 @@ export class SslMonitor extends Monitor {
   synthesize () {
     return {
       ...super.synthesize(),
-      checkType: SslMonitor.__checkType,
+      checkType: 'SSL',
       request: {
         sslConfig: {
           hostname: this.request.hostname,

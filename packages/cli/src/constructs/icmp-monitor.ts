@@ -1,4 +1,3 @@
-import { CheckTypes } from '../constants.js'
 import { Monitor, MonitorProps } from './monitor.js'
 import { Session } from './session.js'
 import { Diagnostics } from './diagnostics.js'
@@ -53,8 +52,6 @@ export interface IcmpMonitorProps extends MonitorProps, CheckIntentProps {
  * Creates an ICMP Monitor
  */
 export class IcmpMonitor extends Monitor {
-  static readonly __checkType = CheckTypes.ICMP
-
   request: IcmpRequest
   degradedPacketLossThreshold?: number
   maxPacketLossThreshold?: number
@@ -137,7 +134,7 @@ export class IcmpMonitor extends Monitor {
   synthesize () {
     return {
       ...super.synthesize(),
-      checkType: IcmpMonitor.__checkType,
+      checkType: 'ICMP',
       request: this.request,
       degradedPacketLossThreshold: this.degradedPacketLossThreshold ?? DEFAULT_DEGRADED_PACKET_LOSS_THRESHOLD,
       maxPacketLossThreshold: this.maxPacketLossThreshold ?? DEFAULT_MAX_PACKET_LOSS_THRESHOLD,

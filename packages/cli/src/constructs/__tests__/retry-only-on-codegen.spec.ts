@@ -4,21 +4,33 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { ApiCheckCodegen, ApiCheckResource } from '../api-check-codegen.js'
-import { BrowserCheckCodegen, BrowserCheckResource } from '../browser-check-codegen.js'
+import { ApiCheck } from '../api-check.js'
+import { BrowserCheck } from '../browser-check.js'
+import { Check } from '../check.js'
+import { CheckCodegen, CheckResource } from '../check-codegen.js'
 import { CheckGroupCodegen, CheckGroupResource } from '../check-group-codegen.js'
+import { DnsMonitor } from '../dns-monitor.js'
+import { GrpcMonitor } from '../grpc-monitor.js'
+import { HeartbeatMonitor } from '../heartbeat-monitor.js'
+import { IcmpMonitor } from '../icmp-monitor.js'
 import { Context } from '../internal/codegen/context.js'
-import { withoutOnlyOn } from '../internal/retry-only-on.js'
 import { Codegen } from '../internal/codegen/index.js'
-import { TcpMonitorCodegen, TcpMonitorResource } from '../tcp-monitor-codegen.js'
-import { UrlMonitorCodegen, UrlMonitorResource } from '../url-monitor-codegen.js'
+import { MultiStepCheck } from '../multi-step-check.js'
+import { PlaywrightCheck } from '../playwright-check.js'
+import { withoutOnlyOn } from '../retry-strategy-codegen.js'
+import { SslMonitor } from '../ssl-monitor.js'
+import { TcpMonitor } from '../tcp-monitor.js'
+import { TracerouteMonitor } from '../traceroute-monitor.js'
+import { UrlMonitor } from '../url-monitor.js'
 import { Program } from '../../sourcegen/index.js'
+import { allCheckTypes } from '../../constants.js'
 
 /**
  * A stored retry strategy can hold `onlyOn` for a check of any type, but only
- * the types that support it (`supportsOnlyOnNetworkError`) accept it in
- * code; for the others the generated code leaves it out, so that it passes
- * validation. Groups keep it: a group's condition applies to its API checks.
+ * the constructs that support it (`Check.supportsOnlyOnNetworkError()`)
+ * accept it in code; for the others the generated code leaves it out, so
+ * that it passes validation. Groups keep it: a group's condition applies to
+ * its API checks.
  */
 
 const STRATEGY = {
@@ -58,50 +70,54 @@ async function render<T> (
   return readFile(filePath, 'utf8')
 }
 
+/**
+ * Every check type, the construct class its codegen writes, and the
+ * type-specific part of a row for it. Codegen does not import the construct
+ * classes, so this table is what holds the two to the same answer.
+ */
+const CHECK_TYPES: [checkType: string, construct: typeof Check, row: object][] = [
+  ['API', ApiCheck, { request: { url: 'https://example.com', method: 'GET' } }],
+  ['BROWSER', BrowserCheck, { script: 'console.log(1)' }],
+  ['MULTI_STEP', MultiStepCheck, { script: 'console.log(1)' }],
+  ['PLAYWRIGHT', PlaywrightCheck, { testCommand: 'npx playwright test' }],
+  ['URL', UrlMonitor, { request: { url: 'https://example.com' } }],
+  ['TCP', TcpMonitor, { request: { hostname: 'example.com', port: 443 } }],
+  ['DNS', DnsMonitor, { request: { query: 'example.com', recordType: 'A' } }],
+  ['ICMP', IcmpMonitor, { request: { hostname: 'example.com' } }],
+  ['GRPC', GrpcMonitor, {
+    request: { url: 'grpc.example.com', port: 50051, grpcConfig: { mode: 'BEHAVIOR', method: '/grpc.health.v1.Health/Check' } },
+  }],
+  ['SSL', SslMonitor, { request: { sslConfig: { hostname: 'example.com', port: 443 } } }],
+  ['TRACEROUTE', TracerouteMonitor, { request: { url: 'example.com' } }],
+  ['HEARTBEAT', HeartbeatMonitor, { heartbeat: { period: 1, periodUnit: 'hours', grace: 1, graceUnit: 'hours' } }],
+]
+
 describe('retryStrategy.onlyOn in generated code', () => {
-  it('is kept for an API check and a URL monitor', async () => {
-    const api: ApiCheckResource = {
-      id: 'api',
-      checkType: 'API',
-      name: 'API',
-      request: { url: 'https://example.com', method: 'GET' },
-      retryStrategy: STRATEGY,
-    }
-    const url: UrlMonitorResource = {
-      id: 'url',
-      checkType: 'URL',
-      name: 'URL',
-      request: { url: 'https://example.com' },
-      retryStrategy: STRATEGY,
-    } as UrlMonitorResource
-    expect(await render(program => new ApiCheckCodegen(program), 'api', api)).toContain('onlyOn: \'NETWORK_ERROR\'')
-    expect(await render(program => new UrlMonitorCodegen(program), 'url', url)).toContain('onlyOn: \'NETWORK_ERROR\'')
+  it('covers every check type', () => {
+    expect(CHECK_TYPES.map(([type]) => type).sort()).toEqual([...allCheckTypes].sort())
   })
 
-  it('is left out for a browser check and a TCP monitor, with the rest of the strategy', async () => {
-    const browser: BrowserCheckResource = {
-      id: 'browser',
-      checkType: 'BROWSER',
-      name: 'Browser',
-      script: 'console.log(1)',
-      retryStrategy: STRATEGY,
+  it.each(CHECK_TYPES)('is kept for a %s check exactly when its construct supports it', async (checkType, construct, row) => {
+    const resource: CheckResource = {
+      id: checkType.toLowerCase(), checkType, name: checkType, retryStrategy: STRATEGY, ...row,
     }
-    const tcp: TcpMonitorResource = {
-      id: 'tcp',
-      checkType: 'TCP',
-      name: 'TCP',
-      request: { hostname: 'example.com', port: 443 },
-      retryStrategy: STRATEGY,
-    } as TcpMonitorResource
-    for (const source of [
-      await render(program => new BrowserCheckCodegen(program), 'browser', browser),
-      await render(program => new TcpMonitorCodegen(program), 'tcp', tcp),
-    ]) {
-      expect(source).toContain('RetryStrategyBuilder.fixedStrategy({')
-      expect(source).toContain('baseBackoffSeconds: 30')
-      expect(source).toContain('maxRetries: 3')
-      expect(source).not.toContain('onlyOn')
-    }
+    const source = await render(program => new CheckCodegen(program), resource.id, resource)
+    expect(source).toContain(`new ${construct.name}(`)
+    expect(source.includes('onlyOn: \'NETWORK_ERROR\'')).toBe(construct.supportsOnlyOnNetworkError())
+  })
+
+  it('is supported by ApiCheck and UrlMonitor only', () => {
+    expect(CHECK_TYPES.filter(([, construct]) => construct.supportsOnlyOnNetworkError()).map(([type]) => type))
+      .toEqual(['API', 'URL'])
+  })
+
+  it('leaves the rest of the strategy in place where it is left out', async () => {
+    const resource: CheckResource = { id: 'tcp', checkType: 'TCP', name: 'TCP', retryStrategy: STRATEGY, ...CHECK_TYPES[5][2] }
+    const source = await render(program => new CheckCodegen(program), 'tcp', resource)
+    expect(source).toContain('RetryStrategyBuilder.fixedStrategy({')
+    expect(source).toContain('baseBackoffSeconds: 30')
+    expect(source).toContain('maxRetries: 3')
+    expect(source).not.toContain('onlyOn')
   })
 
   it('is kept for a group', async () => {
