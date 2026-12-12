@@ -283,9 +283,9 @@ export abstract class AlertChannel extends Construct {
     this.#validateErrorsNotificationProps(diagnostics)
   }
 
-  // The props types of the SMS and phone call channels leave the Errors
-  // notification flags out, but plain JavaScript, a type assertion or a
-  // loader that skips type checking can still set them.
+  // The props types of channels without Errors notifications leave the
+  // flags out, but plain JavaScript, a type assertion or a loader that skips
+  // type checking can still set them.
   #validateErrorsNotificationProps (diagnostics: Diagnostics): void {
     if (this.supportsErrorsNotifications()) {
       return
@@ -294,7 +294,7 @@ export abstract class AlertChannel extends Construct {
       if (this[property] !== undefined) {
         diagnostics.add(new UnsupportedPropertyDiagnostic(
           property,
-          new Error('SMS and phone call channels never receive Errors notifications.'),
+          new Error('This alert channel type does not receive Errors notifications.'),
         ))
       }
     }

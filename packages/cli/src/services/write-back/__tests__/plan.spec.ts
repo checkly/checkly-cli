@@ -1538,7 +1538,7 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
       'alert-channel webhook2 headers: contains a locked or secret value that Checkly does not return',
       'alert-channel opsgenie /config/apiKey: a secret changed; Checkly does not return its value',
       'alert-channel pagerduty serviceKey: contains a locked or secret value that Checkly does not return',
-      'alert-channel sms /sendErrorGroupCreated: SMS and phone call channels never receive Errors notifications',
+      'alert-channel sms /sendErrorGroupCreated: this alert channel type does not receive Errors notifications',
       'alert-channel teams /config/method: fixed by the construct; it cannot be changed in the code',
       'alert-channel teams /config/webhookType: fixed by the construct; it cannot be changed in the code',
       'alert-channel telegram /config/template: built from chatId, messageThreadId and payload; edit them by hand',

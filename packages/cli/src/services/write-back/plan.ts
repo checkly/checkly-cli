@@ -560,7 +560,7 @@ const ALERT_CHANNEL_RULES: Rule[] = [
 const NO_ERRORS_ALERT_CHANNEL_RULES: Rule[] = [
   ...ALERT_CHANNEL_KEYS.map(key => identity(key)),
   ...ERRORS_NOTIFICATION_KEYS.map(key =>
-    refusing([key], 'SMS and phone call channels never receive Errors notifications')),
+    refusing([key], 'this alert channel type does not receive Errors notifications')),
   TYPE_RULE,
 ]
 const EMAIL_KEYS = ['address'] as const satisfies readonly (keyof EmailAlertChannelProps)[]
