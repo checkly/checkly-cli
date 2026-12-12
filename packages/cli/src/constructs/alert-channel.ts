@@ -72,11 +72,17 @@ export interface AlertChannelProps {
    * ```
    */
   sslExpiryThreshold?: number
+}
 
+/**
+ * Which Errors events notify an alert channel. Every alert channel type
+ * accepts these except SMS and phone call, which never receive Errors
+ * notifications.
+ */
+export interface ErrorsNotificationProps {
   /**
    * Determines if an Errors notification should be sent when a new error group
-   * is created. SMS and phone call channels never receive Errors notifications,
-   * so the setting has no effect on them.
+   * is created.
    *
    * When unset, Checkly applies its default: on for every channel.
    */
@@ -84,8 +90,7 @@ export interface AlertChannelProps {
 
   /**
    * Determines if an Errors notification should be sent when a resolved error
-   * group occurs again. SMS and phone call channels never receive Errors
-   * notifications, so the setting has no effect on them.
+   * group occurs again.
    *
    * When unset, Checkly applies its default: on for every channel.
    */
@@ -93,8 +98,7 @@ export interface AlertChannelProps {
 
   /**
    * Determines if an Errors notification should be sent when an error group is
-   * resolved. SMS and phone call channels never receive Errors notifications,
-   * so the setting has no effect on them.
+   * resolved.
    *
    * When unset, Checkly applies its default: on for PagerDuty and Opsgenie
    * channels, and for webhook channels whose Errors template reads
@@ -185,7 +189,7 @@ export abstract class AlertChannel extends Construct {
    * @param logicalId unique project-scoped resource name identification
    * @param props alert channel configuration properties
    */
-  constructor (logicalId: string, props: AlertChannelProps) {
+  constructor (logicalId: string, props: AlertChannelProps & ErrorsNotificationProps) {
     super(AlertChannel.__checklyType, logicalId)
     this.sendRecovery = props.sendRecovery
     this.sendFailure = props.sendFailure

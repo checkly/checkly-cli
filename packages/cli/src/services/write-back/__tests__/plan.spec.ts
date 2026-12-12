@@ -1512,7 +1512,7 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
         channel('pagerduty', { account: 'acc2', serviceKey: '' }, [
           remote('/config/account', 'acc', 'acc2'), remote('/config/serviceKey', 'a', 'b'),
         ]),
-        channel('sms', { number: '+2' }, [remote('/config/number', '+1', '+2')]),
+        channel('sms', { number: '+2' }, [remote('/config/number', '+1', '+2'), remote('/sendErrorGroupCreated', null, true)]),
         channel('call', { number: '+2', name: 'Call' }, [remote('/config/number', '+1', '+2'), remote('/config/name', null, 'Call')]),
         channel('teams', { url: '', template: '{"x":1}', method: 'GET', webhookType: 'WEBHOOK_MSTEAMS' }, [
           remote('/config/template', '{}', '{"x":1}'), remote('/config/method', 'POST', 'GET'),
@@ -1538,6 +1538,7 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
       'alert-channel webhook2 headers: contains a locked or secret value that Checkly does not return',
       'alert-channel opsgenie /config/apiKey: a secret changed; Checkly does not return its value',
       'alert-channel pagerduty serviceKey: contains a locked or secret value that Checkly does not return',
+      'alert-channel sms /sendErrorGroupCreated: SMS and phone call channels never receive Errors notifications',
       'alert-channel teams /config/method: fixed by the construct; it cannot be changed in the code',
       'alert-channel teams /config/webhookType: fixed by the construct; it cannot be changed in the code',
       'alert-channel telegram /config/template: built from chatId, messageThreadId and payload; edit them by hand',

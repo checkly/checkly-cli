@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest'
 
-import { AlertChannel, AlertChannelProps, Diagnostics, EmailAlertChannel } from '../index.js'
+import { AlertChannel, AlertChannelProps, Diagnostics, EmailAlertChannel, SmsAlertChannel } from '../index.js'
 import { Project } from '../project.js'
 import { Session } from '../session.js'
 import { EmailAlertChannelCodegen, type EmailAlertChannelResource } from '../email-alert-channel-codegen.js'
+import { SmsAlertChannelCodegen, type SmsAlertChannelResource } from '../sms-alert-channel-codegen.js'
 import { Context, renderConstruct } from '../internal/codegen/index.js'
 import { Program } from '../../sourcegen/index.js'
 
@@ -117,6 +118,16 @@ describe('AlertChannel', () => {
         sendErrorGroupResolved: false,
       })
     })
+
+    it('sends no Errors flags for SMS and phone call channels, which have none', () => {
+      Session.project = new Project('project-id', { name: 'Test Project' })
+      const sms = new SmsAlertChannel('sms', { phoneNumber: '+1' })
+      expect(sms.synthesize()).toMatchObject({
+        sendErrorGroupCreated: null,
+        sendErrorGroupRegression: null,
+        sendErrorGroupResolved: null,
+      })
+    })
   })
 
   describe('codegen', () => {
@@ -161,6 +172,34 @@ describe('AlertChannel', () => {
         sendErrorGroupRegression: null,
         sendErrorGroupResolved: null,
       }))
+      expect(code).not.toContain('sendErrorGroup')
+    })
+
+    it('leaves out the Errors flags of an SMS channel, which has none', () => {
+      Session.reset()
+      Session.project = new Project('project-id', { name: 'Test Project' })
+      const program = new Program({
+        rootDirectory: '.',
+        constructFileSuffix: '.check',
+        specFileSuffix: '.spec',
+        language: 'typescript',
+      })
+      const context = new Context({ projectDefaults: {} })
+      const sms: SmsAlertChannelResource = {
+        id: 8,
+        type: 'SMS',
+        config: { number: '+1', name: 'On call' },
+        sendRecovery: true,
+        sendFailure: true,
+        sendDegraded: false,
+        sslExpiry: false,
+        sslExpiryThreshold: 30,
+        sendErrorGroupCreated: false,
+        sendErrorGroupRegression: true,
+        sendErrorGroupResolved: false,
+      }
+      const code = renderConstruct(new SmsAlertChannelCodegen(program), 'sms', sms, { context })
+      expect(code).toContain('phoneNumber')
       expect(code).not.toContain('sendErrorGroup')
     })
   })

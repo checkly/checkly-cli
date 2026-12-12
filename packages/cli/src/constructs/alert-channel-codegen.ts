@@ -69,6 +69,12 @@ export function buildAlertChannelProps (
     builder.number('sslExpiryThreshold', resource.sslExpiryThreshold)
   }
 
+  // SMS and phone call channels never receive Errors notifications, so their
+  // constructs have no Errors props; a value stored for one has no effect.
+  if (resource.type === 'SMS' || resource.type === 'CALL') {
+    return
+  }
+
   // The Errors flags have no fixed default (null means Checkly's default),
   // so only a stored value is included.
   for (const key of ['sendErrorGroupCreated', 'sendErrorGroupRegression', 'sendErrorGroupResolved'] as const) {

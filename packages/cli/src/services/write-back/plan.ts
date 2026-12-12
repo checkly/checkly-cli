@@ -15,7 +15,7 @@ import { CheckGroupV1, type CheckGroupV1Props } from '../../constructs/check-gro
 import { valueForCheckGroupReference } from '../../constructs/check-group-codegen.js'
 import { CheckGroupV2, type CheckGroupV2Props } from '../../constructs/check-group-v2.js'
 import type { Construct } from '../../constructs/construct.js'
-import type { AlertChannelProps } from '../../constructs/alert-channel.js'
+import type { AlertChannelProps, ErrorsNotificationProps } from '../../constructs/alert-channel.js'
 import { Dashboard, type DashboardProps } from '../../constructs/dashboard.js'
 import { EmailAlertChannel, type EmailAlertChannelProps } from '../../constructs/email-alert-channel.js'
 import { IncidentioAlertChannel, type IncidentioAlertChannelProps } from '../../constructs/incidentio-alert-channel.js'
@@ -544,11 +544,24 @@ const FIXED = 'fixed by the construct; it cannot be changed in the code'
 const config = (keys: readonly string[]): Rule[] => keys.map(key => ({ pointer: ['config', key], target: [key] }))
 const ALERT_CHANNEL_KEYS = [
   'sendRecovery', 'sendFailure', 'sendDegraded', 'sslExpiry', 'sslExpiryThreshold',
-  'sendErrorGroupCreated', 'sendErrorGroupRegression', 'sendErrorGroupResolved',
 ] as const satisfies readonly (keyof AlertChannelProps)[]
+const ERRORS_NOTIFICATION_KEYS = [
+  'sendErrorGroupCreated', 'sendErrorGroupRegression', 'sendErrorGroupResolved',
+] as const satisfies readonly (keyof ErrorsNotificationProps)[]
+// The keys of every alert channel except SMS and phone call.
+const ERRORS_ALERT_CHANNEL_KEYS = [...ALERT_CHANNEL_KEYS, ...ERRORS_NOTIFICATION_KEYS] as const
+const TYPE_RULE = refusing(['type'], 'the channel type is the construct\'s class; change the class by hand')
 const ALERT_CHANNEL_RULES: Rule[] = [
+  ...ERRORS_ALERT_CHANNEL_KEYS.map(key => identity(key)),
+  TYPE_RULE,
+]
+// SMS and phone call channels never receive Errors notifications, so their
+// constructs have no Errors props to write a value to.
+const NO_ERRORS_ALERT_CHANNEL_RULES: Rule[] = [
   ...ALERT_CHANNEL_KEYS.map(key => identity(key)),
-  refusing(['type'], 'the channel type is the construct\'s class; change the class by hand'),
+  ...ERRORS_NOTIFICATION_KEYS.map(key =>
+    refusing([key], 'SMS and phone call channels never receive Errors notifications')),
+  TYPE_RULE,
 ]
 const EMAIL_KEYS = ['address'] as const satisfies readonly (keyof EmailAlertChannelProps)[]
 const SLACK_KEYS = ['url', 'channel'] as const satisfies readonly (keyof SlackAlertChannelProps)[]
@@ -784,17 +797,17 @@ const SHOULD_FAIL_MONITOR_WRITTEN = [...INTENT_MONITOR_WRITTEN, ...SHOULD_FAIL_K
 const ICMP_WRITTEN = [...CHECK_WRITTEN, ...PACKET_LOSS_KEYS, ...INTENT_KEYS, 'request'] as const
 const HEARTBEAT_WRITTEN = [...CHECK_WRITTEN, ...HEARTBEAT_KEYS] as const
 const GROUP_WRITTEN = [...GROUP_KEYS, ...GROUP_SET_KEYS, ...GROUP_HELPER_KEYS] as const
-const EMAIL_WRITTEN = [...ALERT_CHANNEL_KEYS, ...EMAIL_KEYS] as const
-const SLACK_WRITTEN = [...ALERT_CHANNEL_KEYS, ...SLACK_KEYS] as const
-const SLACK_APP_WRITTEN = [...ALERT_CHANNEL_KEYS, ...SLACK_APP_KEYS] as const
-const WEBHOOK_WRITTEN = [...ALERT_CHANNEL_KEYS, ...WEBHOOK_KEYS] as const
-const OPSGENIE_WRITTEN = [...ALERT_CHANNEL_KEYS, ...OPSGENIE_KEYS] as const
-const PAGERDUTY_WRITTEN = [...ALERT_CHANNEL_KEYS, ...PAGERDUTY_KEYS] as const
+const EMAIL_WRITTEN = [...ERRORS_ALERT_CHANNEL_KEYS, ...EMAIL_KEYS] as const
+const SLACK_WRITTEN = [...ERRORS_ALERT_CHANNEL_KEYS, ...SLACK_KEYS] as const
+const SLACK_APP_WRITTEN = [...ERRORS_ALERT_CHANNEL_KEYS, ...SLACK_APP_KEYS] as const
+const WEBHOOK_WRITTEN = [...ERRORS_ALERT_CHANNEL_KEYS, ...WEBHOOK_KEYS] as const
+const OPSGENIE_WRITTEN = [...ERRORS_ALERT_CHANNEL_KEYS, ...OPSGENIE_KEYS] as const
+const PAGERDUTY_WRITTEN = [...ERRORS_ALERT_CHANNEL_KEYS, ...PAGERDUTY_KEYS] as const
 const PHONE_WRITTEN = [...ALERT_CHANNEL_KEYS, ...PHONE_KEYS, 'phoneNumber'] as const
-const MSTEAMS_WRITTEN = [...ALERT_CHANNEL_KEYS, ...MSTEAMS_KEYS, 'payload'] as const
-const TELEGRAM_WRITTEN = [...ALERT_CHANNEL_KEYS, ...TELEGRAM_KEYS] as const
-const INCIDENTIO_WRITTEN = [...ALERT_CHANNEL_KEYS, ...INCIDENTIO_KEYS, 'payload'] as const
-const ROOTLY_WRITTEN = [...ALERT_CHANNEL_KEYS, ...ROOTLY_KEYS, 'payload'] as const
+const MSTEAMS_WRITTEN = [...ERRORS_ALERT_CHANNEL_KEYS, ...MSTEAMS_KEYS, 'payload'] as const
+const TELEGRAM_WRITTEN = [...ERRORS_ALERT_CHANNEL_KEYS, ...TELEGRAM_KEYS] as const
+const INCIDENTIO_WRITTEN = [...ERRORS_ALERT_CHANNEL_KEYS, ...INCIDENTIO_KEYS, 'payload'] as const
+const ROOTLY_WRITTEN = [...ERRORS_ALERT_CHANNEL_KEYS, ...ROOTLY_KEYS, 'payload'] as const
 const DASHBOARD_WRITTEN = [...DASHBOARD_KEYS, ...DASHBOARD_SET_KEYS] as const
 const MAINTENANCE_WINDOW_WRITTEN = [
   ...MAINTENANCE_WINDOW_KEYS, ...MAINTENANCE_WINDOW_SET_KEYS, ...MAINTENANCE_WINDOW_DATE_KEYS,
@@ -877,6 +890,7 @@ const _everyPropIsListed: [
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const _everyResourcePropIsListed: [
   Exact<AlertChannelProps, typeof ALERT_CHANNEL_KEYS[number], never>,
+  Exact<ErrorsNotificationProps, typeof ERRORS_NOTIFICATION_KEYS[number], never>,
   Exact<EmailAlertChannelProps, typeof EMAIL_WRITTEN[number], never>,
   Exact<SlackAlertChannelProps, typeof SLACK_WRITTEN[number], never>,
   Exact<SlackAppAlertChannelProps, typeof SLACK_APP_WRITTEN[number], never>,
@@ -910,7 +924,7 @@ const _everyResourcePropIsListed: [
 ] = [
   true, true, true, true, true, true, true, true, true, true, true, true,
   true, true, true, true, true, true, true, true, true, true, true, true,
-  true, true,
+  true, true, true,
 ]
 
 /**
@@ -991,8 +1005,8 @@ export const RULES_BY_CLASS: ReadonlyMap<ConstructClass, readonly Rule[]> = new 
   [WebhookAlertChannel, [...ALERT_CHANNEL_RULES, ...config(WEBHOOK_KEYS)]],
   [OpsgenieAlertChannel, [...ALERT_CHANNEL_RULES, ...config(OPSGENIE_KEYS)]],
   [PagerdutyAlertChannel, [...ALERT_CHANNEL_RULES, ...config(PAGERDUTY_KEYS)]],
-  [SmsAlertChannel, [...ALERT_CHANNEL_RULES, ...PHONE_RULES]],
-  [PhoneCallAlertChannel, [...ALERT_CHANNEL_RULES, ...PHONE_RULES]],
+  [SmsAlertChannel, [...NO_ERRORS_ALERT_CHANNEL_RULES, ...PHONE_RULES]],
+  [PhoneCallAlertChannel, [...NO_ERRORS_ALERT_CHANNEL_RULES, ...PHONE_RULES]],
   [MSTeamsAlertChannel, [...ALERT_CHANNEL_RULES, ...MSTEAMS_RULES]],
   [TelegramAlertChannel, [...ALERT_CHANNEL_RULES, ...TELEGRAM_RULES]],
   [IncidentioAlertChannel, [...ALERT_CHANNEL_RULES, ...INCIDENTIO_RULES]],
