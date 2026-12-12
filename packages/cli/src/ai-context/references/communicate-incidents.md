@@ -6,13 +6,15 @@ Create, update, and resolve incidents on status pages. All write commands requir
 
 ```bash
 npx checkly incidents list
-npx checkly incidents list --status active --output json
+npx checkly incidents list --status open --output json
 npx checkly incidents list --status resolved --limit 5
 ```
 
 Flags:
-- `--status <status>` — `active` (default), `resolved`, or `all`
-- `--limit <n>` — max incidents to return
+- `--status <status>` — `open` (default), `resolved`, or `all`
+- `--status-page-id <id>` — filter by status page
+- `--limit <n>` — page size before filtering (1–100, default 25)
+- `--cursor <nextId>` — continue from the previous page. In JSON, follow `nextId` even when `data` is empty because filters apply per page.
 - `-o, --output <format>` — `table` (default), `json`, or `md`
 
 ## Create an incident
