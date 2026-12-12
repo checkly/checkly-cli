@@ -83,7 +83,7 @@ import { checklyBindings, memberName, type Node, type ParsedSource, WriteBackSki
  * kept.
  */
 
-export type HelperKind = 'frequency' | 'retryStrategy' | 'alertEscalation' | 'assertions' | 'date' | 'reference'
+export type HelperKind = 'frequency' | 'retryStrategy' | 'alertEscalation' | 'assertions' | 'date' | 'reference' | 'list'
 
 type AssertionCodegen = (genfile: GeneratedFile, assertion: any) => Value
 
@@ -138,19 +138,53 @@ export interface ReferenceBuilder {
 }
 
 /**
+ * An element of a list of references a list edit writes: a private location
+ * by its slug name, kept as the string the code spells it with, or a
+ * resource by its physical id, which the edit's builder spells.
+ */
+export type ListElement = { slug: string } | { id: string }
+
+/**
+ * What a list edit changes in a list of references (`alertChannels`,
+ * `privateLocations`): the elements naming a removed resource go, the added
+ * ones are appended, and every other element keeps its text and place.
+ * The elements of a literal array in the code are known by position: the
+ * construct was loaded from it, so element `i` of the array is element `i`
+ * of the list the construct holds, whose ids `held` gives.
+ */
+export interface ListChange {
+  /** What an element names, for a reason: `alert channel`. */
+  noun: string
+  /** The physical id of each element of the list the construct holds, in order; undefined where it is not known. */
+  held: readonly (string | undefined)[]
+  /** The ids whose elements are removed: every element naming one. */
+  remove: readonly string[]
+  /** The ids appended, in order, spelled by the edit's builder. */
+  add: readonly string[]
+  /**
+   * The whole list to write when the code has none (the construct took it
+   * from a default), or why it cannot be written.
+   */
+  missing: readonly ListElement[] | { refused: string }
+}
+
+/**
  * An edit of a helper-spelled property. The class the expression is built
  * on follows from the kind, except for assertions, where each monitor class
  * has its own builder, and references, which the codegen spells with a
- * variable or the `fromId` of the referenced class.
+ * variable or the `fromId` of the referenced class. A list edit is a
+ * reference edit of single elements of a list (`ListChange`); its builder
+ * takes `ListElement`s and returns an array of their expressions.
  */
 export type HelperEdit = HelperEditBase & (
   | { helper: 'frequency' | 'retryStrategy' | 'alertEscalation' | 'date', builder?: undefined, reference?: undefined }
   | { helper: 'assertions', builder: AssertionBuilderName, reference?: undefined }
   | { helper: 'reference', builder?: undefined, reference: ReferenceBuilder }
+  | { helper: 'list', builder?: undefined, reference: ReferenceBuilder, list: ListChange }
 )
 
 /** A helper edit whose expression is built on one class (or one of the assertion builders). */
-export type ClassHelperEdit = Exclude<HelperEdit, { helper: 'reference' }>
+export type ClassHelperEdit = Exclude<HelperEdit, { helper: 'reference' } | { helper: 'list' }>
 
 export type SourceEdit = LiteralEdit | HelperEdit
 
@@ -158,7 +192,7 @@ export function isHelperEdit (edit: SourceEdit): edit is HelperEdit {
   return edit.helper !== undefined
 }
 
-const HELPER_CLASSES: Readonly<Record<Exclude<HelperKind, 'assertions' | 'reference'>, string>> = {
+const HELPER_CLASSES: Readonly<Record<Exclude<HelperKind, 'assertions' | 'reference' | 'list'>, string>> = {
   frequency: 'Frequency',
   retryStrategy: 'RetryStrategyBuilder',
   alertEscalation: 'AlertEscalationBuilder',
@@ -337,7 +371,8 @@ export function buildHelperValue (
         value = new ArrayValue(edit.value.map(assertion => codegen(sink, assertion)))
         break
       }
-      case 'reference': {
+      case 'reference':
+      case 'list': {
         // A codegen that catches a refused lookup and writes `fromId` instead
         // has still been refused (`WriteBackContext`).
         const { context } = edit.reference

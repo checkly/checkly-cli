@@ -12,12 +12,16 @@ import {
   isReplaceableByHelper,
   isReplaceableReference,
   LeftAtDefault,
+  type ListElement,
   matchesValue,
   renderExpression,
   type SourceEdit,
 } from './helper-edit.js'
-import { appendImports, appendModuleImports, moduleBinding, resolveImports, specifierText } from './imports.js'
+import {
+  appendImports, appendModuleImports, moduleBinding, removeUnusedImports, resolveImports, specifierText,
+} from './imports.js'
 import { pathsUnder } from '../../constructs/internal/codegen/index.js'
+import { ArrayValue } from '../../sourcegen/index.js'
 import { isDeepStrictEqual } from 'node:util'
 
 import {
@@ -28,7 +32,9 @@ import {
   evaluateLiteral,
   indentationAt,
   insertionSplice,
+  describe,
   isMultiLine,
+  listText,
   isPlainLiteral,
   memberColumn,
   renderValue,
@@ -46,6 +52,7 @@ import {
   memberName,
   type Node,
   type ParsedSource,
+  parseSource,
   spelledOutPaths,
   type Splice,
   walk,
@@ -100,10 +107,29 @@ export function applyEdits (
 
   const replacements: (Rendered & { splice: Splice, previous: string })[] = []
   const insertions = new Map<TSESTree.ObjectExpression, (Rendered & { key: string })[]>()
+  // An object gets one member per key; a second edit of the same key is skipped.
+  const insert = (parent: TSESTree.ObjectExpression, entry: Rendered & { key: string }) => {
+    const pending = insertions.get(parent) ?? []
+    if (pending.some(other => other.key === entry.key)) {
+      skip(entry.edit, 'overlaps another edit')
+      return
+    }
+    pending.push(entry)
+    insertions.set(parent, pending)
+  }
 
   for (const edit of edits) {
     try {
       const helper = isHelperEdit(edit) ? edit : undefined
+      if (helper?.helper === 'list') {
+        const rendered = renderList(source, options.range[0], style, helper, spelledOut, options)
+        if (rendered.kind === 'replacement') {
+          replacements.push(rendered.entry)
+        } else {
+          insert(rendered.parent, rendered.entry)
+        }
+        continue
+      }
       const classed = helper?.helper === 'reference' ? undefined : helper
       // Any assertion builder spells the property; the other kinds have one class each.
       const classes = classed === undefined ? [] : classed.helper === 'assertions' ? ASSERTION_BUILDERS : [helperClass(classed)]
@@ -182,13 +208,7 @@ export function applyEdits (
         inline: !isMultiLine(text, parent),
         trailingComma: trailingCommaOf(source, parent) !== undefined,
       })
-      const pending = insertions.get(parent) ?? []
-      if (pending.some(other => other.key === key)) {
-        skip(edit, 'overlaps another edit')
-        continue
-      }
-      pending.push({ ...rendered, key })
-      insertions.set(parent, pending)
+      insert(parent, { ...rendered, key })
     } catch (err) {
       if (err instanceof LeftAtDefault) {
         leftAtDefault.push(edit)
@@ -225,6 +245,7 @@ export function applyEdits (
     return !clash
   }
   const used = new Set<string>()
+  const unbound = new Set<string>()
   const modules: Rendered['modules'][number][] = []
   const importing: SourceEdit[] = []
   // A file imports a module's default export under one local. Edits
@@ -251,9 +272,10 @@ export function applyEdits (
     }
   }
   const accept = (entry: Rendered, previous?: string) => {
-    const { edit, text: rendered, form, expected, expression } = entry
-    applied.push({ path: edit.path, value: edit.value, previous, rendered, form, expected, expression })
+    const { edit, text: rendered, form, expected, expression, list } = entry
+    applied.push({ path: edit.path, value: edit.value, previous, rendered, form, expected, expression, list })
     entry.needs.forEach(name => used.add(name))
+    entry.unbound?.forEach(name => unbound.add(name))
     chooseDefaults(entry, defaultLocals)
     if (entry.modules.length > 0) {
       importing.push(edit)
@@ -336,9 +358,15 @@ export function applyEdits (
   for (const splice of splices) {
     result = result.slice(0, splice.start) + splice.text + result.slice(splice.end)
   }
+  // An element removed from a list may have been the last reader of a class
+  // the file imports from `checkly/constructs`; the edited text decides
+  // which are left unread.
+  const pruned = unbound.size === 0
+    ? { text: result, removed: [] }
+    : removeUnusedImports(parseSource(source.path, result), [...unbound])
   const skipped = skips.sort((a, b) => a.index - b.index).map(entry => entry.skipped)
   return {
-    text: result,
+    text: pruned.text,
     applied,
     skipped,
     leftAtDefault,
@@ -346,17 +374,33 @@ export function applyEdits (
       ...names.map(name => ({ name, from: CONSTRUCTS_MODULE })),
       ...modules.map(need => ({ name: specifierText(need), from: need.specifier })),
     ],
+    unimported: pruned.removed,
   }
 }
 
 /**
  * Whether a re-parse of the edited text holds, at the edit's path, what the
  * edit meant: the value a literal evaluates to, or the expression a helper
- * edit was rendered from (its classes under the names it was rendered with).
- * A splice that produced anything else is a bug, and the user's source is
- * not the place to find out.
+ * edit was rendered from (its classes under the names it was rendered with);
+ * for a list edit of an array the code held, the text of the elements it
+ * kept followed by the elements it appended. `text` is the text `options`
+ * was parsed from. A splice that produced anything else is a bug, and the
+ * user's source is not the place to find out.
  */
-export function readsBack (options: TSESTree.ObjectExpression, edit: AppliedEdit): boolean {
+export function readsBack (options: TSESTree.ObjectExpression, edit: AppliedEdit, text: string): boolean {
+  if (edit.list !== undefined && edit.expression !== undefined) {
+    const resolution = resolvePath(options, edit.path, { replaceable: () => true })
+    const { kept } = edit.list
+    const added = edit.expression.value
+    if (resolution.kind !== 'found' || resolution.node.type !== 'ArrayExpression' || !(added instanceof ArrayValue)) {
+      return false
+    }
+    const elements = resolution.node.elements
+    return elements.length === kept.length + added.value.length
+      && elements.every((element, index) => element !== null && element.type !== 'SpreadElement' && (index < kept.length
+        ? text.slice(element.range[0], element.range[1]) === kept[index]
+        : matchesValue(element, added.value[index - kept.length], edit.expression!.locals)))
+  }
   if (edit.expression === undefined) {
     const resolution = resolvePath(options, edit.path)
     return resolution.kind === 'found' && isDeepStrictEqual(evaluateLiteral(resolution.node), edit.expected)
@@ -371,6 +415,9 @@ interface Rendered {
   form: AppliedEdit['form']
   expected?: unknown
   expression?: AppliedEdit['expression']
+  list?: AppliedEdit['list']
+  /** The names the text replaced read and the new text may not: their imports go if nothing else reads them. */
+  unbound?: string[]
   /** Classes the text references that the file does not bind yet. */
   needs: string[]
   /** Constructs of other files the text references that the file does not import yet, with the specifier to import them by. */
@@ -450,6 +497,136 @@ function render (
   }
   const rendered = renderExpression(built.value, style, { ...layout, locals })
   return { edit, text: rendered, form: 'helper', expression: { value: built.value, locals }, needs, modules }
+}
+
+/**
+ * The splice of a list edit (`ListChange`). An array literal the code holds is edited element by
+ * element (`listText`): its elements are known by position, so it has to be
+ * the array the construct was loaded from, with no spread or hole and as
+ * many elements as the construct's list. A list the code does not set is
+ * added whole, as the construct holds it with the changes made. The new
+ * elements are built by the edit's builder and bound like a reference
+ * edit's (`render`); anything else in the code's place (a variable, a
+ * spread, a call) is refused, naming what it is.
+ *
+ * @throws WriteBackSkipped with the reason a list cannot be edited.
+ */
+function renderList (
+  source: ParsedSource,
+  before: number,
+  style: SourceStyle,
+  edit: Extract<HelperEdit, { helper: 'list' }>,
+  spelledOut: ReadonlySet<string>,
+  options: TSESTree.ObjectExpression,
+):
+  | { kind: 'replacement', entry: Rendered & { splice: Splice, previous: string } }
+  | { kind: 'insertion', parent: TSESTree.ObjectExpression, entry: Rendered & { key: string } } {
+  const { text } = source
+  const at = edit.path.join('.')
+  const { list } = edit
+  // The elements are built as one reference edit of the list, so their
+  // classes and constructs are bound once.
+  const elements = (value: readonly ListElement[], layout: ValueLayout) => {
+    const reference: HelperEdit = { path: edit.path, value, helper: 'reference', reference: edit.reference }
+    return render(source, before, style, reference, reference, spelledOut, layout)
+  }
+  const resolution = resolvePath(options, edit.path, { replaceable: () => true, replaceNull: true, shorthand: true })
+  if (resolution.kind === 'unsupported') {
+    throw new WriteBackSkipped(resolution.reason)
+  }
+  if (resolution.kind === 'missing') {
+    if ('refused' in list.missing) {
+      throw new WriteBackSkipped(list.missing.refused)
+    }
+    const { parent, key } = resolution
+    const rendered = elements(list.missing, {
+      column: memberColumn(text, parent, style),
+      inline: !isMultiLine(text, parent),
+      trailingComma: trailingCommaOf(source, parent) !== undefined,
+    })
+    return { kind: 'insertion', parent, entry: { ...rendered, edit, key } }
+  }
+  const { node } = resolution
+  const spread = node.type === 'ArrayExpression' && node.elements.some(element => element?.type === 'SpreadElement')
+  if (resolution.shorthand !== undefined || node.type !== 'ArrayExpression' || spread
+    || node.elements.some(element => element === null)) {
+    const what = resolution.shorthand !== undefined
+      ? `the variable ${resolution.shorthand}`
+      : spread ? 'a spread' : describe(node)
+    throw new WriteBackSkipped(`${at} is not a literal list this tool can edit (${what}); edit it by hand`)
+  }
+  if (node.elements.length !== list.held.length) {
+    throw new WriteBackSkipped(`${at} in the code does not line up with the list the construct was loaded with; `
+      + 'edit it by hand')
+  }
+  // The planner removes only ids the list holds and adds only ids it does
+  // not, so there is always something to write.
+  const removed = new Set(list.held.flatMap((id, index) => id !== undefined && list.remove.includes(id) ? [index] : []))
+  for (const index of removed) {
+    const reason = unremovable(node.elements[index] as Node, list.noun, at)
+    if (reason !== undefined) {
+      throw new WriteBackSkipped(reason)
+    }
+  }
+  const column = memberColumn(text, node, style)
+  const built = list.add.length === 0
+    ? undefined
+    : elements(list.add.map(id => ({ id })), { column, inline: true, trailingComma: false })
+  const added = built?.expression?.value instanceof ArrayValue ? built.expression.value.value : []
+  const locals = built?.expression?.locals ?? new Map<string, string>()
+  const texts = added.map(value =>
+    renderExpression(value, style, { column, inline: true, trailingComma: false, locals }))
+  const previous = text.slice(node.range[0], node.range[1])
+  const rendered = listText(source, node, removed, texts, style, at)
+  const kept = node.elements.flatMap((element, index) =>
+    element === null || removed.has(index) ? [] : [text.slice(element.range[0], element.range[1])])
+  // The names the removed elements read, whose imports may now be unused.
+  const unbound = [...new Set(node.elements.flatMap((element, index) => element === null || !removed.has(index)
+    ? []
+    : [...walk(element)].flatMap(inner => inner.type === 'Identifier' ? [inner.name] : [])))]
+  return {
+    kind: 'replacement',
+    entry: {
+      edit,
+      text: rendered,
+      form: 'helper',
+      expression: { value: new ArrayValue(added), locals },
+      list: { kept },
+      unbound,
+      needs: built?.needs ?? [],
+      modules: built?.modules ?? [],
+      splice: { start: node.range[0], end: node.range[1], text: rendered },
+      previous,
+    },
+  }
+}
+
+/**
+ * Why a list element cannot simply be taken out, if it cannot: only a
+ * reference goes (a name, a member of one, a slug name or a `fromId()`
+ * call with literal arguments). An element that declares its construct in
+ * the list takes the construct with it, which the next deploy would then
+ * delete; any other call may do the same.
+ */
+function unremovable (element: Node, noun: string, at: string): string | undefined {
+  const name = (node: Node): boolean => node.type === 'Identifier'
+    || (node.type === 'MemberExpression' && !node.computed && name(node.object))
+  if (name(element) || (element.type === 'Literal' && typeof element.value === 'string')) {
+    return undefined
+  }
+  if (element.type === 'CallExpression' && element.callee.type === 'MemberExpression' && !element.callee.computed
+    && element.callee.property.type === 'Identifier' && element.callee.property.name === 'fromId'
+    && name(element.callee.object) && element.arguments.every(argument => argument.type === 'Literal')) {
+    return undefined
+  }
+  const declared = firstOf(element, (inner): inner is TSESTree.NewExpression => inner.type === 'NewExpression')
+  if (declared !== undefined) {
+    const [first] = declared.arguments
+    const label = first?.type === 'Literal' && typeof first.value === 'string' ? ` '${first.value}'` : ''
+    return `${at} declares the ${noun}${label} in the list; move it to its own variable or remove it by hand`
+  }
+  return `${at} spells the ${noun} to remove as ${describe(element)}, which this tool does not take out; `
+    + 'remove it by hand'
 }
 
 /** The first node in `node`, itself included, in source order, that `test` holds for. */

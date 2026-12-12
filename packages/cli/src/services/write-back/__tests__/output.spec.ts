@@ -91,6 +91,10 @@ describe('formatWriteBackUpdated', () => {
       applied: [
         { file: 'src/api.check.ts', type: 'check', logicalId: 'api', property: 'name', previous: '\'API\'', rendered: '\'API v2\'', replacesLocalEdit: false },
         { file: 'src/api.check.ts', type: 'check', logicalId: 'api', property: 'retryStrategy', previous: '…', rendered: '…', replacesLocalEdit: true },
+        {
+          file: 'src/api.check.ts', type: 'check', logicalId: 'api', property: 'alertChannels', previous: '…', rendered: '…',
+          replacesLocalEdit: false, note: 'email was switched off in Checkly',
+        },
       ],
       constructs: [{ file: 'src/api.check.ts', type: 'check', logicalId: 'api', before: source('API', 2), after: source('API v2', 3) }],
       imports: [{
@@ -118,6 +122,7 @@ describe('formatWriteBackUpdated', () => {
       '    })',
       // What a diff cannot say follows it.
       '  ~ retryStrategy: replaced a local edit',
+      '  ~ alertChannels: email was switched off in Checkly',
       '',
     ].join('\n'))
     // The file's imports come first, without a gap before them, and a gap
@@ -284,7 +289,7 @@ describe('formatWriteBackSkipped', () => {
         { type: 'check-group', logicalId: 'grp', property: '/runParallel', reason: 'not a property this tool can update' },
         { type: 'check', logicalId: 'api', property: 'tags', reason: 'your code also changed it since the last deploy; merge by hand' },
         // A refused reference is recorded as the construct spells it, not as Checkly reports it.
-        { type: 'check', logicalId: 'api', property: 'group', reason: 'references another resource' },
+        { type: 'check', logicalId: 'api', property: 'group', reason: 'Checkly reported two different current values' },
         { type: 'check-group', logicalId: 'grp', property: 'name', reason: 'name is the variable title, not a plain literal' },
         // A reason about the whole resource has no property.
         { type: 'check', logicalId: 'api', reason: 'src/api.check.ts: its options are not a plain object literal' },
@@ -302,7 +307,7 @@ describe('formatWriteBackSkipped', () => {
       '',
       '! ApiCheck api  src/api.check.ts',
       `    ${'tags'.padEnd(5)}  your code also changed it since the last deploy; merge by hand`,
-      '    group  references another resource',
+      '    group  Checkly reported two different current values',
       '    src/api.check.ts: its options are not a plain object literal',
       '',
       '! Dashboard gone',
@@ -360,6 +365,10 @@ describe('writeBackChangeLines and writeBackSkipLines', () => {
       applied: [
         { file: path.join('src', 'api.check.ts'), type: 'check', logicalId: 'api', property: 'name', previous: '\'API\'', rendered: '\'API v2\'', replacesLocalEdit: false },
         { file: path.join('src', 'api.check.ts'), type: 'check', logicalId: 'api', property: 'tags', rendered: '[\n  \'a\',\n]', replacesLocalEdit: true },
+        {
+          file: path.join('src', 'api.check.ts'), type: 'check', logicalId: 'api', property: 'alertChannels',
+          previous: '[email]', rendered: '[]', replacesLocalEdit: false, note: 'email was switched off in Checkly',
+        },
       ],
       skipped: [
         { type: 'check-group', logicalId: 'grp', property: '/runParallel', reason: 'not a property this tool can update' },
@@ -369,6 +378,7 @@ describe('writeBackChangeLines and writeBackSkipLines', () => {
     expect(writeBackChangeLines({ writeBack, project })).toEqual([
       'Update ApiCheck api name in src/api.check.ts: \'API\' → \'API v2\'',
       'Update ApiCheck api tags in src/api.check.ts: not set → [ \'a\', ] (replaces a local edit)',
+      'Update ApiCheck api alertChannels in src/api.check.ts: [email] → [] (email was switched off in Checkly)',
     ])
     expect(writeBackSkipLines({ writeBack, project })).toEqual([
       'Not updated CheckGroupV2 grp runParallel: not a property this tool can update',

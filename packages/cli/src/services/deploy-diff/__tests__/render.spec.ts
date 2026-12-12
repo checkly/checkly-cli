@@ -16,7 +16,7 @@ import { Session } from '../../../constructs/session.js'
 import { StatusPage } from '../../../constructs/status-page.js'
 import { StatusPageService } from '../../../constructs/status-page-service.js'
 import { StatusPageV3 } from '../../../constructs/status-page-v3.js'
-import type { AuxiliaryResourceSync, DiffEntry, ResourceSync } from '../../../rest/projects.js'
+import type { AuxiliaryResourceSync, DiffChange, DiffEntry, ResourceSync } from '../../../rest/projects.js'
 import { idKey, physicalIdsFromPlan } from '../import-shape.js'
 import { renderResourceDiff, type RenderedLine } from '../render.js'
 import { isShapeChangePath } from '../shape-changes.js'
@@ -1273,6 +1273,66 @@ describe('renderResourceDiff', () => {
       { type: 'alert-channel-subscription', logicalId: 'unmanaged/check/api/2', physicalId: 2, action: 'DELETE', origin: 'unmanaged', foldedInto: { type: 'check', logicalId: 'api' } },
     ], true).join('\n')
     expect(pruned).toContain('-    AlertChannel.fromId(99)')
+  })
+
+  describe('a relation changed in Checkly, folded onto its check', () => {
+    const subscribed = { alertChannel: { $ref: 'email' }, activated: true }
+    /** The check with one folded change of its own and the subscription rows Checkly holds. */
+    const folded = (change: DiffChange, rows: unknown[]): DiffEntry => ({
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UPDATE',
+      changes: [change],
+      before: deployed({ alertChannelSubscriptions: rows }),
+      redactions: [],
+    })
+    const changed = (lines: string[]) => lines.filter(line => line.startsWith('+') || line.startsWith('-'))
+    const restored = ['+  alertChannels: [', '+    emailAlert,', '+  ],']
+
+    it('shows a subscription removed in Checkly as the code adding it back', () => {
+      const { local } = scenario()
+      expect(changed(render(folded({ path: '/alertChannels/k1', origin: 'remote', before: subscribed }, []), local)))
+        .toEqual(restored)
+      expect(changed(render(folded({
+        path: '/alertChannels/k1', origin: 'both', after: subscribed, remote: { before: subscribed },
+      }, []), local))).toEqual(restored)
+    })
+
+    it('shows a subscription switched off in Checkly the same way, not as a listing', () => {
+      const { local } = scenario()
+      expect(changed(render(folded(
+        { path: '/alertChannels/k1', origin: 'remote', before: subscribed, after: { ...subscribed, activated: false } },
+        [{ id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: false }],
+      ), local))).toEqual(restored)
+    })
+
+    it('renders a subscription the code switches off as none', () => {
+      const { local } = scenario()
+      const switchedOff = local.map(resource => resource.type === 'alert-channel-subscription'
+        ? { ...resource, payload: { ...resource.payload as object, activated: false } }
+        : resource)
+      expect(changed(render(folded({ path: '/activated', origin: 'code' }, [
+        { id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true },
+      ]), switchedOff))).toEqual(['-  alertChannels: [', '-    emailAlert,', '-  ],'])
+    })
+
+    it('shows a private location removed in Checkly as the code assigning it again', () => {
+      const { local } = scenario()
+      const lines = render(folded(
+        { path: '/privateLocations/k2', origin: 'remote', before: { privateLocation: { $id: 'pl-1' } } },
+        [{ id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true }],
+      ), [
+        ...local,
+        {
+          type: 'private-location-check-assignment',
+          logicalId: 'assignment',
+          member: true,
+          payload: { privateLocationId: 'pl-1', checkId: { ref: 'api' } },
+        },
+      ])
+      expect(changed(lines)).toEqual(['+  privateLocations: [', '+    PrivateLocation.fromId(\'pl-1\'),', '+  ],'])
+    })
   })
 
   // The `alertSettings` column defaults to `{}`, which every check deployed

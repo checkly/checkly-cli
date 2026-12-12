@@ -56,6 +56,12 @@ export interface AppliedEdit extends LiteralEdit {
   expected?: unknown
   /** For the helper form, the expression the text was rendered from, and the local name of each class it references. */
   expression?: { value: Value, locals: ReadonlyMap<string, string> }
+  /**
+   * For a list edit of an array the code holds, the source text of the
+   * elements it kept, in order; the expression is then an array of the
+   * elements appended after them.
+   */
+  list?: { kept: string[] }
 }
 
 /** An edit of either kind that was not applied, with the reason. */
@@ -76,6 +82,8 @@ export interface EditResult {
    * list it, `group as group2` when renamed).
    */
   imports: { name: string, from: string }[]
+  /** The names taken out of the file's imports because no code reads them after the edits, each with its module. */
+  unimported?: { name: string, from: string }[]
 }
 
 export interface SourceStyle {
@@ -512,13 +520,14 @@ export function layoutList (
 }
 
 /**
- * The indentation a member added to `parent` gets: that of the last
- * member's line when it starts one, otherwise one unit past the object's
- * own line (which also covers an empty object).
+ * The indentation a member added to `parent` (an object, or an array without
+ * holes) gets: that of the last member's line when it starts one, otherwise
+ * one unit past the list's own line (which also covers an empty list).
  */
-export function memberColumn (text: string, parent: ObjectNode, style: SourceStyle): string {
-  const last = parent.properties[parent.properties.length - 1]
-  if (last !== undefined) {
+export function memberColumn (text: string, parent: ObjectNode | TSESTree.ArrayExpression, style: SourceStyle): string {
+  const members = parent.type === 'ObjectExpression' ? parent.properties : parent.elements
+  const last = members[members.length - 1]
+  if (last !== undefined && last !== null) {
     const indentation = indentationAt(text, last.range[0])
     if (lineStart(text, last.range[0]) + indentation.length === last.range[0]) {
       return indentation
@@ -576,3 +585,111 @@ export function insertionSplice (
 
 const afterMember = (last: Node, comma: SourceToken | undefined): number =>
   comma === undefined ? last.range[1] : comma.range[1]
+
+/**
+ * The text of the array literal `array` (no holes, no spreads) with the
+ * elements at the indices `removed` taken out and the rendered elements
+ * `added` appended after the last one; every element kept keeps its text and
+ * its place. Appending alone splices the new elements in like members added
+ * to an object (`insertionSplice`), so the rest of the array, comments
+ * included, stays as it is; in an empty array that holds a comment they go
+ * before it. Removing rewrites the array from the elements it
+ * keeps, laid out as it was: on one line with its padding inside the
+ * brackets, or one element per line at the indentation of its last element,
+ * with the trailing comma the array had. In a multi-line array a comment
+ * that starts on an element's line after it (the name `checkly import`
+ * writes behind a `fromId()`) belongs to that element: it stays with an
+ * element kept and goes with one removed.
+ *
+ * @throws WriteBackSkipped when elements are removed from an array that
+ * holds a comment no element owns (on a line of its own, or anywhere in a
+ * one-line array), which the rewrite would lose; `at` names the property in
+ * the reason.
+ */
+export function listText (
+  source: ParsedSource,
+  array: TSESTree.ArrayExpression,
+  removed: ReadonlySet<number>,
+  added: readonly string[],
+  style: SourceStyle,
+  at: string,
+): string {
+  const { text } = source
+  const [start, end] = array.range
+  const elements = array.elements as Node[]
+  const close = end - 1
+  const comma = trailingCommaOf(source, array)
+  const multiLine = isMultiLine(text, array)
+  const column = memberColumn(text, array, style)
+  const last = elements[elements.length - 1]
+  if (removed.size === 0 && last === undefined && gapTokens(source, start + 1, close).length > 0) {
+    // An empty array holding a comment: the new elements go right after
+    // the opening bracket, ahead of the comment, which stays.
+    if (!multiLine) {
+      return `[ ${added.join(', ')},${text.slice(start + 1, end)}`
+    }
+    const inner = indentationAt(text, start) + style.indentUnit
+    return `[${added.map(item => `${style.lineEnding}${inner}${item},`).join('')}${text.slice(start + 1, end)}`
+  }
+  if (removed.size === 0 && last !== undefined) {
+    const splice = multiLine
+      ? appendAfterLast(source, last, close, added, column, style.lineEnding)
+      : {
+          start: afterMember(last, comma),
+          end: afterMember(last, comma),
+          text: `${comma === undefined ? ',' : ''} ${added.join(', ')}${comma === undefined ? '' : ','}`,
+        }
+    return text.slice(start, splice.start) + splice.text + text.slice(splice.end, end)
+  }
+  // What follows each element on its line up to the next element: its
+  // comma, and the comments it owns, kept without the comma.
+  const owned = new Set<readonly [number, number]>()
+  const suffixes = elements.map((element, index) => {
+    const next = index + 1 < elements.length ? elements[index + 1].range[0] : close
+    const lineBreak = text.indexOf('\n', element.range[1])
+    const lineEnd = lineBreak === -1 ? next : Math.min(lineBreak, next)
+    const comments = multiLine
+      ? source.comments.filter(([from]) => from >= element.range[1] && from < lineEnd)
+      : []
+    comments.forEach(comment => owned.add(comment))
+    if (comments.length === 0) {
+      return ''
+    }
+    const to = Math.max(...comments.map(([, commentEnd]) => commentEnd))
+    const separator = gapTokens(source, element.range[1], next)
+      .find(token => token.kind === 'token' && token.value === ',')
+    const tail = text.slice(element.range[1], to)
+    return separator === undefined || separator.range[0] > to
+      ? tail
+      : text.slice(element.range[1], separator.range[0]) + text.slice(separator.range[1], to)
+  })
+  const stray = source.comments.some(comment => comment[0] > start && comment[1] < end && !owned.has(comment)
+    && !elements.some(element => comment[0] >= element.range[0] && comment[1] <= element.range[1]))
+  if (stray) {
+    throw new WriteBackSkipped(`${at} has comments between its elements, which this tool would lose; edit it by hand`)
+  }
+  const items = [
+    ...elements.flatMap((element, index) => removed.has(index)
+      ? []
+      : [{ text: text.slice(element.range[0], element.range[1]), suffix: suffixes[index] }]),
+    ...added.map(item => ({ text: item, suffix: '' })),
+  ]
+  if (items.length === 0) {
+    return '[]'
+  }
+  const trailing = comma === undefined ? '' : ','
+  if (!multiLine) {
+    // The padding inside the brackets is whitespace alone: the array holds no comment there.
+    const open = last === undefined ? '' : text.slice(start + 1, elements[0].range[0])
+    const closing = last === undefined ? '' : text.slice(afterMember(last, comma), close)
+    return `[${open}${items.map(item => item.text).join(', ')}${trailing}${closing}]`
+  }
+  // The closing bracket keeps its own line when it had one; a line comment
+  // behind the last element gives it one at the array's indentation.
+  const ownLine = text.slice(lineStart(text, close), close).trim() === ''
+  const closeColumn = ownLine ? indentationAt(text, close) : indentationAt(text, start)
+  const newLine = ownLine || items[items.length - 1].suffix !== ''
+  const body = items.map((item, index) =>
+    `${column}${item.text}${index < items.length - 1 ? ',' : trailing}${item.suffix}`).join(style.lineEnding)
+  return `[${style.lineEnding}${body}${newLine ? `${style.lineEnding}${closeColumn}` : ''}]`
+}

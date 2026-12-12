@@ -25,8 +25,8 @@ import { GrpcMonitor } from '../../../constructs/grpc-monitor.js'
 import { Monitor } from '../../../constructs/monitor.js'
 import * as literalEdit from '../literal-edit.js'
 import {
-  applyWriteBack, type ConstructClass, hasWritableChanges, planWriteBack, type Rule, RULES_BY_CLASS, setIdentityDigest,
-  type WriteBackSkip, WRITTEN_BY_CLASS,
+  applyWriteBack, type ConstructClass, hasWritableChanges, planWriteBack, RELATION_PROPERTIES, type Rule,
+  RULES_BY_CLASS, setIdentityDigest, type WriteBackSkip, WRITTEN_BY_CLASS,
 } from '../plan.js'
 
 /** A skip as one line: the resource, the property if any, and the reason. */
@@ -410,6 +410,7 @@ describe('planWriteBack', () => {
       'check api request.basicAuth: contains a locked or secret value that Checkly does not return',
       'check api request.url: Checkly reported two different current values',
       'check api activated: Checkly reported two different current values',
+      'check api alertChannels: Checkly did not report which alert channel it is; edit alertChannels by hand',
     ])
   })
 
@@ -1046,7 +1047,9 @@ new CheckGroupV1('own', { name: 'Own', alertEscalationPolicy: AlertEscalationBui
     // class's written list; this holds the rule table to the same list.
     for (const [cls, rules] of RULES_BY_CLASS) {
       const targets = new Set(rules.filter(rule => rule.companion === undefined).map(rule => rule.target[0]))
-      expect([...targets].sort(), cls.name).toEqual([...new Set(WRITTEN_BY_CLASS.get(cls))].sort())
+      // The relation lists are edited from the relations, not by rules.
+      const written = WRITTEN_BY_CLASS.get(cls)?.filter(key => !RELATION_PROPERTIES.includes(key))
+      expect([...targets].sort(), cls.name).toEqual([...new Set(written)].sort())
     }
     expect(WRITTEN_BY_CLASS.size).toBe(RULES_BY_CLASS.size)
   })

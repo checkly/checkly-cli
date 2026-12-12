@@ -84,6 +84,25 @@ export function valueForAlertChannelFromId (genfile: GeneratedFile, physicalId: 
   }), name)
 }
 
+/**
+ * A reference to the alert channel `physicalId` for an `alertChannels` list
+ * in `genfile`, in order of preference: the variable of the alert channel
+ * generated in this run, the project's own export of it (a friend), or
+ * `fromId()` with its name as a trailing comment. Any failed lookup falls
+ * through to the next.
+ */
+export function valueForAlertChannelReference (genfile: GeneratedFile, physicalId: number, context: Context): Value {
+  try {
+    return context.importVariable(context.lookupAlertChannel(physicalId), genfile)
+  } catch {
+    try {
+      return context.importFriendVariable(context.lookupFriendAlertChannel(physicalId), genfile)
+    } catch {
+      return valueForAlertChannelFromId(genfile, physicalId, context.referencedName('alert-channel', physicalId))
+    }
+  }
+}
+
 export class AlertChannelCodegen extends Codegen<AlertChannelResource> {
   phoneCallCodegen: PhoneCallAlertChannelCodegen
   emailCodegen: EmailAlertChannelCodegen

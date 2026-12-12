@@ -1551,10 +1551,10 @@ new ApiCheck('api', {
     expect(api.projects.deploy).not.toHaveBeenCalled()
   })
 
-  // An alert channel subscribed in Checkly: a reference this tool does not write.
+  // A setting changed in Checkly that this tool does not write.
   const withRefusedChange: DiffEntry = {
     ...remoteEdit,
-    changes: [...remoteEdit.changes!, { path: '/alertChannels/ops', origin: 'remote', after: { $ref: 'ops' } }],
+    changes: [...remoteEdit.changes!, { path: '/runParallel', origin: 'remote', before: false, after: true }],
   }
 
   it('writes a group Checkly moved the check to, importing the file that exports it', async () => {
@@ -1615,7 +1615,7 @@ new ApiCheck('api', {
     const notUpdated = printed.indexOf('Not updated · edit these by hand')
     expect(updated).toBeGreaterThan(-1)
     expect(notUpdated).toBeGreaterThan(updated)
-    expect(printed).toContain('\n    alertChannels.ops  references another resource\n')
+    expect(printed).toContain('\n    runParallel  not a property this tool can update\n')
     expect(printed.indexOf('Nothing was deployed.')).toBeGreaterThan(notUpdated)
   })
 

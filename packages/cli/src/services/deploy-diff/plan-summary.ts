@@ -1,5 +1,8 @@
 import { isDeepStrictEqual } from 'node:util'
 
+import { AlertChannelSubscription } from '../../constructs/alert-channel-subscription.js'
+import { PrivateLocationCheckAssignment } from '../../constructs/private-location-check-assignment.js'
+import { PrivateLocationGroupAssignment } from '../../constructs/private-location-group-assignment.js'
 import type { DiffChange, DiffEntry } from '../../rest/projects.js'
 
 /**
@@ -191,11 +194,31 @@ function overwritesRemoteChange (change: DiffChange): boolean {
 }
 
 /**
+ * The list of its check or group a relation is an element of: Checkly folds
+ * a relation's change onto that list as `/alertChannels/<key>`, besides
+ * reporting it on the relation's own entry.
+ */
+export const RELATION_LISTS: Readonly<Record<string, 'alertChannels' | 'privateLocations'>> = {
+  [AlertChannelSubscription.__checklyType]: 'alertChannels',
+  [PrivateLocationCheckAssignment.__checklyType]: 'privateLocations',
+  [PrivateLocationGroupAssignment.__checklyType]: 'privateLocations',
+}
+
+/** A path as a reader knows it: a relation folded onto its owner's list (`/alertChannels/<key>`) is the list. */
+function namedPath (path: string): string {
+  const list = Object.values(RELATION_LISTS).find(list => path.startsWith(`/${list}/`))
+  return list === undefined ? path : `/${list}`
+}
+
+/**
  * The resources the plan reports as changed in Checkly, one per check, group
  * or other declared resource: a relation's drift (an alert channel
  * subscription removed in Checkly, say) is reported on the resource it is
- * folded into. Relations the project does not manage are not drift: they are
- * left alone unless `--prune-unmanaged-relations` asks for them to be deleted.
+ * folded into, named by the owner's list (`/alertChannels`) once, however
+ * many of its elements changed and whether Checkly reported the change on
+ * the relation's entry, on the owner, or both. Relations the project does
+ * not manage are not drift: they are left alone unless
+ * `--prune-unmanaged-relations` asks for them to be deleted.
  *
  * Blind to a resource without a baseline (`basis: 'live'`): Checkly compares
  * it with what is deployed, so code changes and edits made in Checkly look
@@ -219,13 +242,15 @@ export function findDrift (diff: readonly DiffEntry[], { foldedTypes }: PlanSumm
     const resource = byResource.get(key)
       ?? { type: owner.type, logicalId: owner.logicalId, deleted: false, paths: [] }
     byResource.set(key, resource)
-    if (recreated && !isFolded(entry, foldedTypes)) {
-      resource.deleted = true
-    } else if (recreated) {
-      // A relation has no path on its owner; its type says what was removed.
-      resource.paths.push(entry.type)
+    if (!isFolded(entry, foldedTypes)) {
+      resource.deleted ||= recreated
+      resource.paths.push(...remotePaths.map(namedPath))
+    } else {
+      // A relation removed (`recreated`) or switched off in Checkly: its own
+      // paths mean nothing on the owner, whose list it belongs to.
+      const list = RELATION_LISTS[entry.type]
+      resource.paths.push(list === undefined ? entry.type : `/${list}`)
     }
-    resource.paths.push(...remotePaths)
   }
   return [...byResource.values()]
     .map(resource => ({ ...resource, paths: [...new Set(resource.paths)] }))

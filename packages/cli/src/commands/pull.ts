@@ -6,9 +6,7 @@ import * as api from '../rest/api.js'
 import { AuthCommand } from './authCommand.js'
 import { parseProject } from '../services/project-parser.js'
 import { loadChecklyConfig, resolveDependencyCacheVersion } from '../services/checkly-config-loader.js'
-import {
-  AlertChannelSubscription, PrivateLocationCheckAssignment, PrivateLocationGroupAssignment, Session,
-} from '../constructs/index.js'
+import { Session } from '../constructs/index.js'
 import { splitConfigFilePath, getGitInformation, getGitRepoRoot } from '../services/util.js'
 import commonMessages from '../messages/common-messages.js'
 import { dryRunFlag, forceFlag } from '../helpers/flags.js'
@@ -21,7 +19,7 @@ import {
 } from '../rest/projects.js'
 import { NON_REPORTED_TYPES, PRETTY_RESOURCE_TYPES } from '../services/deploy-diff/preview-output.js'
 import {
-  type DriftedResource, findDrift, unbaselinedResources,
+  type DriftedResource, findDrift, RELATION_LISTS, unbaselinedResources,
 } from '../services/deploy-diff/plan-summary.js'
 import {
   formatWriteBackPreview,
@@ -31,7 +29,9 @@ import {
   writeBackExtent,
   writeBackSkipLines,
 } from '../services/write-back/output.js'
-import { applyWriteBack, planWriteBack, type WriteBackPlan, type WriteBackSkip } from '../services/write-back/plan.js'
+import {
+  applyWriteBack, planWriteBack, type WriteBackPlan, type WriteBackSkip,
+} from '../services/write-back/plan.js'
 import { Bundler } from '../services/check-parser/bundler.js'
 import { Runtime } from '../runtimes/index.js'
 
@@ -194,8 +194,8 @@ export default class Pull extends AuthCommand {
     // What the write-back does not cover is listed with what has to be
     // edited by hand: a resource deleted in Checkly, which has no property to
     // write (the code decides whether it goes or is deployed again), and
-    // relations changed in Checkly (an alert channel subscription removed,
-    // say), which are folded into their check or group.
+    // relations changed in Checkly that the write-back neither wrote nor
+    // refused (`relationSkips`).
     const deleted = findDrift(plan.diff, summaryOptions).filter(resource => resource.deleted)
     const writeBack = {
       ...planned,
@@ -204,7 +204,7 @@ export default class Pull extends AuthCommand {
         ...deleted.map(({ type, logicalId }) => ({
           type, logicalId, reason: 'deleted in Checkly; remove it from your code, or deploy to create it again',
         })),
-        ...relationSkips(plan.diff, deleted),
+        ...relationSkips(plan.diff, deleted, planned),
       ],
     }
 
@@ -302,19 +302,30 @@ export default class Pull extends AuthCommand {
   }
 }
 
-/** What a relation the plan folds into its check or group is, as a reader knows it. */
+/** What the elements of a check's or group's relation list are, as a reader knows them. */
 const RELATION_NAMES: Record<string, string> = {
-  [AlertChannelSubscription.__checklyType]: 'alert channel subscriptions',
-  [PrivateLocationCheckAssignment.__checklyType]: 'private location assignments',
-  [PrivateLocationGroupAssignment.__checklyType]: 'private location assignments',
+  alertChannels: 'alert channel subscriptions',
+  privateLocations: 'private location assignments',
 }
 
 /**
  * One "not updated" entry per check or group whose relations were changed in
- * Checkly: the write-back edits no relation, and leaving them out would let
- * a pull report nothing changed while a deploy reports drift.
+ * Checkly in a way the write-back did not deal with. The write-back edits
+ * the owner's `alertChannels` or `privateLocations` list from the changes
+ * Checkly folds onto the owner, and says which it wrote, refused or found
+ * the code holding already (`WriteBackPlan.handledRelations`); a relation whose
+ * folded changes are all among those needs no second line. What remains is
+ * drift only the relation's own entry carries (an older Checkly reports a
+ * change made there on the owner as the code's), a relation the code
+ * declares outside the list, or an owner the write-back skipped as a whole;
+ * leaving it out would let a pull report nothing changed while a deploy
+ * reports drift.
  */
-function relationSkips (diff: readonly DiffEntry[], deleted: readonly DriftedResource[]): WriteBackSkip[] {
+function relationSkips (
+  diff: readonly DiffEntry[],
+  deleted: readonly DriftedResource[],
+  writeBack: Pick<WriteBackPlan, 'handledRelations'>,
+): WriteBackSkip[] {
   const skips = new Map<string, WriteBackSkip>()
   for (const entry of diff) {
     // A relation without the check or group it belongs to has nothing to
@@ -327,7 +338,13 @@ function relationSkips (diff: readonly DiffEntry[], deleted: readonly DriftedRes
     if (deleted.some(resource => resource.type === owner.type && resource.logicalId === owner.logicalId)) {
       continue
     }
-    const what = RELATION_NAMES[entry.type] ?? entry.type
+    const list = RELATION_LISTS[entry.type]
+    // The write-back wrote, refused or found in the code every change
+    // Checkly folded onto the owner for this element.
+    if (writeBack.handledRelations.has(`${entry.type}:${entry.logicalId}`)) {
+      continue
+    }
+    const what = (list !== undefined ? RELATION_NAMES[list] : undefined) ?? entry.type
     skips.set(`${owner.type}:${owner.logicalId}:${what}`, {
       type: owner.type,
       logicalId: owner.logicalId,
