@@ -3,7 +3,8 @@ import chalk from 'chalk'
 import { AuthCommand } from '../authCommand.js'
 import { outputFlag } from '../../helpers/flags.js'
 import * as api from '../../rest/api.js'
-import type { OutputFormat } from '../../formatters/render.js'
+import { shellJoin } from '../../services/shell.js'
+import { renderCommandHints, type OutputFormat } from '../../formatters/render.js'
 import { formatIncidentsList } from '../../formatters/incidents.js'
 import {
   filterIncidentsByStatus,
@@ -21,8 +22,11 @@ export default class IncidentsList extends AuthCommand {
   static flags = {
     'limit': Flags.integer({
       char: 'l',
-      description: 'Number of incidents to return (1-100).',
+      description: 'Number of incidents per page before filtering (1-100).',
       default: 25,
+    }),
+    'cursor': Flags.string({
+      description: 'Cursor for the next page (nextId from the previous JSON output).',
     }),
     'status-page-id': Flags.string({
       description: 'Filter incidents by status page ID.',
@@ -40,7 +44,7 @@ export default class IncidentsList extends AuthCommand {
     this.style.outputFormat = flags.output
 
     try {
-      const page = await api.incidents.getAll({ limit: flags.limit })
+      const page = await api.incidents.getAll({ limit: flags.limit, nextId: flags.cursor })
       let incidents = filterIncidentsByStatus(page.entries, flags.status as IncidentListStatusOption)
 
       if (flags['status-page-id']) {
@@ -60,30 +64,31 @@ export default class IncidentsList extends AuthCommand {
         return
       }
 
-      if (incidents.length === 0) {
-        this.log('No incidents found.')
-        return
-      }
-
       const fmt: OutputFormat = flags.output === 'md' ? 'md' : 'terminal'
-      if (fmt === 'md') {
-        this.log(formatIncidentsList(incidents, fmt))
-        return
+      const output: string[] = []
+      if (incidents.length === 0) {
+        output.push(page.nextId ? 'No incidents found on this page.' : 'No incidents found.')
+      } else {
+        output.push(formatIncidentsList(incidents, fmt))
+        if (fmt === 'terminal') {
+          const filters: string[] = []
+          if (flags.status !== 'all') filters.push(`status=${flags.status}`)
+          if (flags['status-page-id']) filters.push(`status-page-id=${flags['status-page-id']}`)
+
+          const summary = `${incidents.length} incident${incidents.length === 1 ? '' : 's'}`
+          const suffix = filters.length ? ` (${filters.join(', ')})` : ''
+          output.push('', chalk.dim(`Showing ${summary}${suffix}`))
+        }
       }
 
-      const output: string[] = []
-      output.push(formatIncidentsList(incidents, fmt))
-      output.push('')
-
-      const filters: string[] = []
-      if (flags.status !== 'all') filters.push(`status=${flags.status}`)
-      if (flags['status-page-id']) filters.push(`status-page-id=${flags['status-page-id']}`)
-
-      const summary = `${incidents.length} incident${incidents.length === 1 ? '' : 's'}`
-      if (filters.length > 0) {
-        output.push(chalk.dim(`Showing ${summary} (${filters.join(', ')})`))
-      } else {
-        output.push(chalk.dim(`Showing ${summary}`))
+      if (page.nextId) {
+        const args = ['checkly', 'incidents', 'list', '--cursor', page.nextId, '--limit', String(flags.limit), '--status', flags.status]
+        if (flags['status-page-id']) args.push('--status-page-id', flags['status-page-id'])
+        if (fmt === 'md') args.push('--output', 'md')
+        const command = shellJoin(args)
+        output.push('', fmt === 'md'
+          ? `Next page:\n\n    ${command}`
+          : renderCommandHints([{ label: 'Next page', command }]))
       }
 
       this.log(output.join('\n'))
