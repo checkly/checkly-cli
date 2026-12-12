@@ -3,6 +3,7 @@ import {
   IntegrationNotEntitledDiagnostic,
   InvalidPropertyValueDiagnostic,
   RequiredPropertyDiagnostic,
+  UnsupportedPropertyDiagnostic,
 } from './construct-diagnostics.js'
 import { Diagnostics } from './diagnostics.js'
 import type { AlertChannelIntegration } from './internal/integrations.js'
@@ -267,10 +268,36 @@ export abstract class AlertChannel extends Construct {
     return undefined
   }
 
+  /**
+   * @internal Overridden by the SMS and phone call channels, which never
+   * receive Errors notifications. Not part of the public constructs API.
+   */
+  protected supportsErrorsNotifications (): boolean {
+    return true
+  }
+
   async validate (diagnostics: Diagnostics): Promise<void> {
     await super.validate(diagnostics)
 
     this.#validateIntegrationEntitlement(diagnostics)
+    this.#validateErrorsNotificationProps(diagnostics)
+  }
+
+  // The props types of the SMS and phone call channels leave the Errors
+  // notification flags out, but plain JavaScript, a type assertion or a
+  // loader that skips type checking can still set them.
+  #validateErrorsNotificationProps (diagnostics: Diagnostics): void {
+    if (this.supportsErrorsNotifications()) {
+      return
+    }
+    for (const property of ['sendErrorGroupCreated', 'sendErrorGroupRegression', 'sendErrorGroupResolved'] as const) {
+      if (this[property] !== undefined) {
+        diagnostics.add(new UnsupportedPropertyDiagnostic(
+          property,
+          new Error('SMS and phone call channels never receive Errors notifications.'),
+        ))
+      }
+    }
   }
 
   /**

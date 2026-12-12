@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 
-import { AlertChannel, AlertChannelProps, Diagnostics, EmailAlertChannel, SmsAlertChannel } from '../index.js'
+import { AlertChannel, AlertChannelProps, Diagnostics, EmailAlertChannel, PhoneCallAlertChannel, SmsAlertChannel } from '../index.js'
 import { Project } from '../project.js'
 import { Session } from '../session.js'
 import { EmailAlertChannelCodegen, type EmailAlertChannelResource } from '../email-alert-channel-codegen.js'
@@ -77,6 +77,48 @@ describe('AlertChannel', () => {
         message: expect.stringContaining('Value must be a number.'),
       }),
     ]))
+  })
+
+  describe('Errors notification props', () => {
+    // Check files load without type checking, so the props types alone don't
+    // stop an SMS or phone call channel from setting the flags.
+    const validate = async (channel: AlertChannel) => {
+      const diagnostics = new Diagnostics()
+      await channel.validate(diagnostics)
+      return diagnostics
+    }
+
+    it('refuses them on SMS and phone call channels', async () => {
+      Session.project = new Project('project-id', { name: 'Test Project' })
+      const sms = await validate(new SmsAlertChannel('sms', {
+        phoneNumber: '+1',
+        sendErrorGroupCreated: false,
+        sendErrorGroupResolved: true,
+      } as any))
+      expect(sms.isFatal()).toBe(true)
+      expect(sms.observations.map(({ message }) => message)).toEqual([
+        expect.stringContaining('Property "sendErrorGroupCreated" is not supported'),
+        expect.stringContaining('Property "sendErrorGroupResolved" is not supported'),
+      ])
+      const call = await validate(new PhoneCallAlertChannel('call', {
+        phoneNumber: '+1',
+        sendErrorGroupRegression: true,
+      } as any))
+      expect(call.observations.map(({ message }) => message)).toEqual([
+        expect.stringContaining('Property "sendErrorGroupRegression" is not supported'),
+      ])
+    })
+
+    it('accepts them on other channels and accepts SMS channels without them', async () => {
+      Session.project = new Project('project-id', { name: 'Test Project' })
+      const email = await validate(new EmailAlertChannel('email', {
+        address: 'ops@example.com',
+        sendErrorGroupCreated: false,
+      }))
+      expect(email.observations).toEqual([])
+      const sms = await validate(new SmsAlertChannel('sms', { phoneNumber: '+1' }))
+      expect(sms.observations).toEqual([])
+    })
   })
 
   describe('synthesize', () => {
