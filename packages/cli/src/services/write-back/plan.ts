@@ -1501,9 +1501,7 @@ function relationWork (
       if (!(element instanceof Construct)) {
         return undefined
       }
-      const physicalId = element.member === false
-        ? element.physicalId
-        : ids.get(idKey(relation.type, element.logicalId))
+      const physicalId = ids.get(idKey(relation.type, element.logicalId))
       return physicalId === undefined ? undefined : String(physicalId)
     })
     return { key, relation, asked: asked.filter(one => !contested.has(one.id)), runtime, held }
