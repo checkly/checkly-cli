@@ -32,7 +32,10 @@ export class UrlMonitorCodegen extends Codegen<UrlMonitorResource> {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {
-          buildMonitorProps(this.program, file, builder, resource, context, { includeShouldFail: true })
+          buildMonitorProps(this.program, file, builder, resource, context, {
+            includeShouldFail: true,
+            includeRetryOnlyOn: true,
+          })
 
           if (resource.degradedResponseTime != null) {
             builder.number('degradedResponseTime', resource.degradedResponseTime)

@@ -1038,6 +1038,13 @@ new CheckGroupV1('own', { name: 'Own', alertEscalationPolicy: AlertEscalationBui
       expect(has(rules, 'alertEscalationPolicy'), `${cls.name} alertEscalationPolicy`).toBe(true)
       expect(has(rules, 'frequency'), `${cls.name} frequency`).toBe(!isGroup)
       expect(has(rules, 'runtimeId'), `${cls.name} runtimeId`).toBe(isGroup || cls.prototype instanceof RuntimeCheck)
+      // Only the check types that support it take a retry strategy's
+      // `onlyOn`; a group's applies to its API checks.
+      const retry = rules.find(rule => rule.target.join('.') === 'retryStrategy' && rule.companion === undefined)
+      if (retry !== undefined) {
+        expect(retry.helper, `${cls.name} retryStrategy.onlyOn`)
+          .toEqual({ kind: 'retryStrategy', onlyOn: isGroup || cls === ApiCheck || cls === UrlMonitor })
+      }
     }
   })
 
@@ -2296,6 +2303,73 @@ new ApiCheck('flag', { name: 'Flag' })
       'check flag /doubleCheck: replaced by retryStrategy; set the retry strategy in the code by hand',
       'check variable retryStrategy: retryStrategy is a function call, not a literal or a RetryStrategyBuilder expression',
     ])
+  })
+})
+
+describe('a retry strategy\'s onlyOn condition', () => {
+  const SOURCE = `import { ApiCheck, BrowserCheck, RetryStrategyBuilder } from 'checkly/constructs'
+new ApiCheck('api', { name: 'API', retryStrategy: RetryStrategyBuilder.fixedStrategy({ maxRetries: 2 }) })
+new BrowserCheck('browser', { name: 'Browser', retryStrategy: RetryStrategyBuilder.fixedStrategy({ maxRetries: 2 }) })
+`
+  const deployed = { type: 'FIXED', maxRetries: 2, onlyOn: null }
+
+  async function declareChecks () {
+    await declare('retries.check.ts', SOURCE, () => {
+      new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
+      new BrowserCheck('browser', { name: 'Browser', code: { content: '' } })
+    })
+  }
+
+  const browserEntry = (changes: DiffChange[], retryStrategy: unknown): DiffEntry =>
+    entry('check', 'browser', { checkType: 'BROWSER', name: 'Browser', retryStrategy }, changes)
+
+  it('is written for an API check and left out for a browser check, with the rest of a real change', async () => {
+    await declareChecks()
+    const current = { type: 'LINEAR', maxRetries: 3, onlyOn: 'NETWORK_ERROR' }
+    const change = remote('/retryStrategy', deployed, current)
+    const plan = await planWriteBack({
+      diff: [
+        apiEntry({ changes: [change], before: { checkType: 'API', name: 'API', retryStrategy: current } }),
+        browserEntry([change], current),
+      ],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([])
+    await applyWriteBack(plan)
+    expect(await read('retries.check.ts')).toBe(`import { ApiCheck, BrowserCheck, RetryStrategyBuilder } from 'checkly/constructs'
+new ApiCheck('api', { name: 'API', retryStrategy: RetryStrategyBuilder.linearStrategy({ maxRetries: 3, onlyOn: 'NETWORK_ERROR' }) })
+new BrowserCheck('browser', { name: 'Browser', retryStrategy: RetryStrategyBuilder.linearStrategy({ maxRetries: 3 }) })
+`)
+  })
+
+  it('changes nothing on a browser check when it is all Checkly changed', async () => {
+    // A literal strategy, which any edit would respell with the builder.
+    const literal = `import { BrowserCheck } from 'checkly/constructs'
+new BrowserCheck('browser', { name: 'Browser', retryStrategy: { type: 'FIXED', maxRetries: 2 } })
+`
+    await declare('literal.check.ts', literal, () => {
+      new BrowserCheck('browser', { name: 'Browser', code: { content: '' } })
+    })
+    const current = { ...deployed, onlyOn: 'NETWORK_ERROR' }
+    // Reported below the strategy, and as the whole strategy.
+    for (const change of [remote('/retryStrategy/onlyOn', null, 'NETWORK_ERROR'), remote('/retryStrategy', deployed, current)]) {
+      const plan = await planWriteBack({ diff: [browserEntry([change], current)], project, cwd: dir })
+      expect(plan.applied, change.path).toEqual([])
+      expect(plan.skipped.map(describeSkip), change.path).toEqual([])
+      expect(plan.files, change.path).toEqual([])
+    }
+    // The code changed the strategy too: nothing to merge, since the
+    // condition would be left out anyway.
+    const local: DiffChange = { path: '/retryStrategy/maxRetries', origin: 'code', before: 2, after: 4 }
+    const plan = await planWriteBack({
+      diff: [browserEntry([remote('/retryStrategy/onlyOn', null, 'NETWORK_ERROR'), local], current)],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied).toEqual([])
+    expect(plan.skipped.map(describeSkip)).toEqual([])
+    expect(plan.files).toEqual([])
   })
 })
 

@@ -10,7 +10,7 @@ import { HeartbeatMonitorCodegen, HeartbeatMonitorResource } from './heartbeat-m
 import { valueForKeyValuePair } from './key-value-pair-codegen.js'
 import { MultiStepCheckCodegen, MultiStepCheckResource } from './multi-step-check-codegen.js'
 import { PlaywrightCheckCodegen, PlaywrightCheckResource } from './playwright-check-codegen.js'
-import { RetryStrategyResource, valueForRetryStrategy } from './retry-strategy-codegen.js'
+import { RetryStrategyResource, valueForRetryStrategy, withoutOnlyOn } from './retry-strategy-codegen.js'
 import { TcpMonitorCodegen, TcpMonitorResource } from './tcp-monitor-codegen.js'
 import { UrlMonitorCodegen, UrlMonitorResource } from './url-monitor-codegen.js'
 import { valueForPrivateLocationReference } from './private-location-codegen.js'
@@ -119,6 +119,14 @@ export interface BuildCheckPropsOptions {
    * and TcpMonitor are the only current consumers.
    */
   includeShouldFail?: boolean
+
+  /**
+   * Emit the retry strategy's `onlyOn` for constructs that support it
+   * (`Check.supportsOnlyOnNetworkError()`); the others reject it, while
+   * their row can still hold one Checkly ignores. ApiCheck and UrlMonitor
+   * are the only current consumers.
+   */
+  includeRetryOnlyOn?: boolean
 
   /**
    * Shared props the construct's own props type omits, which are never
@@ -370,7 +378,7 @@ export function buildCheckProps (
   if (!omitted.has('retryStrategy')) {
     builder.value('retryStrategy', valueForRetryStrategy(
       genfile,
-      resource.retryStrategy,
+      options.includeRetryOnlyOn ? resource.retryStrategy : withoutOnlyOn(resource.retryStrategy),
       context.spelledOutUnder('retryStrategy'),
     ))
   }
