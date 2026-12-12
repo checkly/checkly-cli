@@ -228,6 +228,7 @@ export default class ParseProjectCommand extends Command {
           embeddedPackagesMaterializer: Session.getEmbeddedPackagesMaterializer(),
           packageManager: Session.packageManager,
           packagePrune: checklyConfig.bundle?.packages?.prune,
+          defaultPrune: checklyConfig.bundle?.packages?.defaultPrune,
           runnerRegistries: checklyConfig.runner?.registries,
         })
 

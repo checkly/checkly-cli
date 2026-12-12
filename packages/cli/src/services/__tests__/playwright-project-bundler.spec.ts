@@ -47,6 +47,7 @@ class CountingBundler extends PlaywrightProjectBundler {
       relativePlaywrightConfigPath: config,
       playwrightVersion: '1.0.0',
       files: [],
+      importedPackages: [],
     }
   }
 }

@@ -481,9 +481,16 @@ export class PlaywrightCheck extends RuntimeCheck {
       relativePlaywrightConfigPath,
       workingDir,
       files,
+      importedPackages,
     } = await Session.getPlaywrightProjectBundler().bundle(this.playwrightConfigPath, this.include ?? [])
 
     bundler.registerFiles(...files)
+
+    // Code that loads `checkly` at run time needs it installed on the
+    // runner, so it must not be pruned from the bundled manifests.
+    if (importedPackages.includes('checkly')) {
+      bundler.markChecklyUsed()
+    }
 
     const testCommand = PlaywrightCheck.buildTestCommand(
       this.testCommand ?? PlaywrightCheck.defaultTestCommand(),

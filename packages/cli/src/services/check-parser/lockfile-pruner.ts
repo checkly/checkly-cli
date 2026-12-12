@@ -190,6 +190,26 @@ function timeoutFromEnv (env: NodeJS.ProcessEnv): number | undefined {
   return Number(raw) * 1000
 }
 
+// The budget for a prune the CLI runs on its own initiative rather than
+// for a user-configured transformation (see Bundler's default removal of
+// `checkly`): a slow regeneration then falls back silently instead of
+// holding up every run for the full default budget.
+const OPTIONAL_PRUNE_MAX_TIMEOUT_MS = 10_000
+
+/**
+ * The time budget for an optional prune: capped at
+ * {@link OPTIONAL_PRUNE_MAX_TIMEOUT_MS}, or CHECKLY_LOCKFILE_PRUNE_TIMEOUT
+ * when that is set to a positive value below the cap. `0` ("no timeout")
+ * still gets the cap, since an optional prune must never block indefinitely.
+ */
+export function optionalPruneTimeoutMs (env: NodeJS.ProcessEnv = process.env): number {
+  const configured = timeoutFromEnv(env)
+  if (configured !== undefined && configured > 0 && configured < OPTIONAL_PRUNE_MAX_TIMEOUT_MS) {
+    return configured
+  }
+  return OPTIONAL_PRUNE_MAX_TIMEOUT_MS
+}
+
 /** Whole seconds where possible, so the reason matches the env var's unit. */
 function formatBudget (timeoutMs: number): string {
   return timeoutMs % 1000 === 0 ? `${timeoutMs / 1000}s` : `${timeoutMs}ms`

@@ -42,6 +42,11 @@ export interface PlaywrightProjectBundle {
   playwrightVersion: string
   workingDir?: string
   files: File[]
+  /**
+   * The packages the parsed project files import; see
+   * Parser.getFilesAndDependencies.
+   */
+  importedPackages: string[]
 }
 
 export class PlaywrightProjectBundler {
@@ -79,7 +84,7 @@ export class PlaywrightProjectBundler {
     const playwrightVersion = await resolvePlaywrightVersion(dir)
 
     const parser = Session.getPlaywrightParser()
-    const { files, errors } = await parser.getFilesAndDependencies(pwConfigParsed)
+    const { files, errors, importedPackages } = await parser.getFilesAndDependencies(pwConfigParsed)
     if (errors.length) {
       throw new Error(`Error loading playwright project files: ${errors.map((e: string) => e).join(', ')}`)
     }
@@ -154,6 +159,7 @@ export class PlaywrightProjectBundler {
       relativePlaywrightConfigPath: Session.contextRelativePosixPath(filePath),
       workingDir: Session.relativePosixPath(Session.contextPath!),
       files,
+      importedPackages,
     }
   }
 }

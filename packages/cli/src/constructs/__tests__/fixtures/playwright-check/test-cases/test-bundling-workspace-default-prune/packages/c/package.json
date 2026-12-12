@@ -1,0 +1,11 @@
+{
+  "name": "@fixture-default-prune/c",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@playwright/test": "^1.55.1"
+  },
+  "devDependencies": {
+    "checkly": "npm:ms@2.1.3"
+  }
+}

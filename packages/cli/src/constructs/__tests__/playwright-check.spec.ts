@@ -1587,6 +1587,59 @@ describe('PlaywrightCheck', () => {
     }, DEFAULT_TEST_TIMEOUT)
   })
 
+  describe('bundling a pnpm workspace whose member lists checkly', () => {
+    let fixt: FixtureSandbox
+
+    beforeAll(async () => {
+      fixt = await FixtureSandbox.create({
+        source: path.join(__dirname, 'fixtures', 'playwright-check', 'test-cases', 'test-bundling-workspace-default-prune'),
+      })
+    }, DEFAULT_TEST_TIMEOUT)
+
+    afterAll(async () => {
+      await fixt?.destroy()
+    })
+
+    it('removes checkly from the bundled manifest and lockfile when no bundled file imports it', async () => {
+      const output = await parseProject(fixt, '--config', 'packages/c/checkly.config.ts')
+      const { codeBundlePath } = output.payload.resources[0].payload as any
+
+      const manifest = JSON.parse(await readTarEntryContent(codeBundlePath, 'packages/c/package.json'))
+      expect(manifest.devDependencies).toBeUndefined()
+      expect(manifest.dependencies).toEqual({ '@playwright/test': '^1.55.1' })
+
+      // Real pnpm regenerated the lockfile without the removed entry, and
+      // without the package only it pulled in.
+      const lockfile = await readTarEntryContent(codeBundlePath, 'pnpm-lock.yaml')
+      expect(lockfile).toContain('@playwright/test')
+      expect(lockfile).not.toContain('checkly')
+      expect(lockfile).not.toContain('ms@2.1.3')
+
+      // A project that configures nothing sees no output from the removal.
+      expect(output.stderr).not.toMatch(/Warning|Note/)
+    }, DEFAULT_TEST_TIMEOUT)
+
+    it('keeps checkly when a bundled test file imports it', async () => {
+      const output = await parseProject(fixt, '--config', 'packages/c/checkly.using-checkly.config.ts')
+      const { codeBundlePath } = output.payload.resources[0].payload as any
+
+      const manifest = await readTarEntryContent(codeBundlePath, 'packages/c/package.json')
+      expect(manifest).toEqual(await fs.readFile(fixt.abspath('packages/c/package.json'), 'utf8'))
+      const lockfile = await readTarEntryContent(codeBundlePath, 'pnpm-lock.yaml')
+      expect(lockfile).toEqual(await fs.readFile(fixt.abspath('pnpm-lock.yaml'), 'utf8'))
+    }, DEFAULT_TEST_TIMEOUT)
+
+    it('keeps checkly with bundle.packages.defaultPrune: false', async () => {
+      const output = await parseProject(fixt, '--config', 'packages/c/checkly.default-prune-off.config.ts')
+      const { codeBundlePath } = output.payload.resources[0].payload as any
+
+      const manifest = await readTarEntryContent(codeBundlePath, 'packages/c/package.json')
+      expect(manifest).toEqual(await fs.readFile(fixt.abspath('packages/c/package.json'), 'utf8'))
+      const lockfile = await readTarEntryContent(codeBundlePath, 'pnpm-lock.yaml')
+      expect(lockfile).toEqual(await fs.readFile(fixt.abspath('pnpm-lock.yaml'), 'utf8'))
+    }, DEFAULT_TEST_TIMEOUT)
+  })
+
   describe('bundling a pnpm workspace with a pruned lockfile and embedded packages', () => {
     const MS_INTEGRITY = 'sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA=='
 

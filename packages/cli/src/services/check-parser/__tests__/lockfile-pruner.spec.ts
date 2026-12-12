@@ -10,6 +10,7 @@ import Debug from 'debug'
 import { describe, it, expect, afterAll, vi } from 'vitest'
 
 import {
+  optionalPruneTimeoutMs,
   pruneBundledLockfile,
   selectMaterializationEntries,
   shouldPruneLockfile,
@@ -205,6 +206,24 @@ describe('lockfile-pruner', () => {
   const makeBunScenario = (root: string = BUN_FIXTURE_ROOT) => makeScenario(root, 'bun.lock')
   const makeYarnScenario = (root: string = YARN_FIXTURE_ROOT) => makeScenario(root, 'yarn.lock')
   const makeYarn3Scenario = (root: string = YARN3_FIXTURE_ROOT) => makeScenario(root, 'yarn.lock')
+
+  describe('optionalPruneTimeoutMs()', () => {
+    it('caps the budget at 10 seconds by default', () => {
+      expect(optionalPruneTimeoutMs({})).toBe(10_000)
+    })
+
+    it('keeps the cap when the configured timeout is disabled', () => {
+      expect(optionalPruneTimeoutMs({ CHECKLY_LOCKFILE_PRUNE_TIMEOUT: '0' })).toBe(10_000)
+    })
+
+    it('follows a configured timeout below the cap', () => {
+      expect(optionalPruneTimeoutMs({ CHECKLY_LOCKFILE_PRUNE_TIMEOUT: '5' })).toBe(5_000)
+    })
+
+    it('keeps the cap when the configured timeout is above it', () => {
+      expect(optionalPruneTimeoutMs({ CHECKLY_LOCKFILE_PRUNE_TIMEOUT: '60' })).toBe(10_000)
+    })
+  })
 
   describe('shouldPruneLockfile()', () => {
     it('skips when disabled via CHECKLY_LOCKFILE_PRUNE=0', () => {
