@@ -38,7 +38,7 @@ export class TcpMonitorCodegen extends Codegen<TcpMonitorResource> {
   }
 
   gencode (logicalId: string, resource: TcpMonitorResource, context: Context): void {
-    const filePath = context.filePath('resources/tcp-monitors', resource.name, {
+    const filePath = context.constructFilePath('resources/tcp-monitors', resource.name, {
       tags: resource.tags,
       unique: true,
     })

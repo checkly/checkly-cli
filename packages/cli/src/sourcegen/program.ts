@@ -111,11 +111,13 @@ export class Program {
     return file
   }
 
+  /**
+   * A spec file at `path`, which has no extension yet: the spec suffix and
+   * extension are always added, since the name may hold dots of its own
+   * (`checks/api.v1/api.v1`).
+   */
   staticSpecFile (path: string, content: string | Buffer): StaticAuxiliaryFile {
-    if (this.#shouldModifyPath(path)) {
-      path += this.#options.specFileSuffix
-      path += this.#ext
-    }
+    path += this.#options.specFileSuffix + this.#ext
     const file = new StaticAuxiliaryFile(path, content)
     this.#staticAuxiliaryFiles.set(path, file)
     return file
@@ -165,7 +167,7 @@ export class Program {
     }
 
     for (const file of this.#staticAuxiliaryFiles.values()) {
-      files.push({ path: file.path, content: file.content })
+      files.push({ path: file.path, content: file.content, verbatim: true })
     }
 
     return files
@@ -192,6 +194,12 @@ export interface RenderedFile {
   /** Relative to the program's root directory. */
   path: string
   content: string | Buffer
+  /**
+   * Set on a static auxiliary file: content the program copies as it was
+   * given (a stored script, spec file, snippet or stylesheet) rather than
+   * code it generated.
+   */
+  verbatim?: true
 }
 
 export abstract class ProgramFile {

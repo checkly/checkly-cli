@@ -44,7 +44,7 @@ export class SslMonitorCodegen extends Codegen<SslMonitorResource> {
   }
 
   gencode (logicalId: string, resource: SslMonitorResource, context: Context): void {
-    const filePath = context.filePath('resources/ssl-monitors', resource.name, {
+    const filePath = context.constructFilePath('resources/ssl-monitors', resource.name, {
       tags: resource.tags,
       unique: true,
     })

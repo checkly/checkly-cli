@@ -1,5 +1,6 @@
 export { Codegen } from './codegen.js'
 export {
+  type CodegenResource,
   Context,
   MASKED_VALUE,
   type ContextOptions,

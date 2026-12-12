@@ -1,6 +1,6 @@
 import { Codegen, Context, ImportSafetyViolation } from './internal/codegen/index.js'
 import { decl, expr, ident } from '../sourcegen/index.js'
-import { buildAlertChannelProps } from './alert-channel-codegen.js'
+import { buildAlertChannelProps, valueForAlertChannelUrl } from './alert-channel-codegen.js'
 import { HttpHeader } from './http-header.js'
 import { WebhookAlertChannelResource, WebhookAlertChannelResourceConfig } from './webhook-alert-channel-codegen.js'
 import { IncidentioAlertChannel } from './incidentio-alert-channel.js'
@@ -74,7 +74,7 @@ export class IncidentioAlertChannelCodegen extends Codegen<IncidentioAlertChanne
 
     const { name } = resource.config
 
-    const filename = context.filePath('resources/alert-channels/incident-io', name, {
+    const filename = context.constructFilePath('resources/alert-channels/incident-io', name, {
       unique: true,
     })
 
@@ -100,7 +100,7 @@ export class IncidentioAlertChannelCodegen extends Codegen<IncidentioAlertChanne
           builder.string(logicalId)
           builder.object(builder => {
             builder.string('name', config.name)
-            builder.string('url', config.url)
+            builder.value('url', valueForAlertChannelUrl(context, resource.id, config.url))
 
             if (config.headers) {
               const apiKey = apiKeyFromHeaders(config.headers, context)

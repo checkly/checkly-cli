@@ -41,7 +41,7 @@ export class DashboardCodegen extends Codegen<DashboardResource> {
   }
 
   gencode (logicalId: string, resource: DashboardResource, context: Context): void {
-    const filePath = context.filePath('resources/dashboards', resource.header ?? logicalId, {
+    const filePath = context.constructFilePath('resources/dashboards', resource.header ?? logicalId, {
       isolate: true,
       unique: true,
     })
@@ -136,7 +136,7 @@ export class DashboardCodegen extends Codegen<DashboardResource> {
           if (resource.customCSS) {
             const content = resource.customCSS
             builder.object('customCSS', builder => {
-              const cssFile = this.program.staticStyleFile(`${file.dirname}/style`, content)
+              const cssFile = this.program.staticStyleFile(`${filePath.supportDirectory}/style`, content)
               builder.string('entrypoint', file.relativePath(cssFile))
             })
           }

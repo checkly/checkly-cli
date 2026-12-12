@@ -33,7 +33,7 @@ export class PagerdutyAlertChannelCodegen extends Codegen<PagerdutyAlertChannelR
     const last4Chars = serviceKey.slice(-4)
     const fallbackName = `pagerduty-${last4Chars}`
 
-    const filename = context.filePath('resources/alert-channels/pagerduty', prefix || fallbackName, {
+    const filename = context.constructFilePath('resources/alert-channels/pagerduty', prefix || fallbackName, {
       unique: true,
     })
 

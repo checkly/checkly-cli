@@ -56,7 +56,7 @@ export class MemberExpressionValue extends ExpressionValue {
   }
 }
 
-type BinaryOperator = '+' | '-' | '&&' | '||'
+type BinaryOperator = '+' | '-' | '&&' | '||' | '??'
 
 export class BinaryExpressionValue extends ExpressionValue {
   left: Value

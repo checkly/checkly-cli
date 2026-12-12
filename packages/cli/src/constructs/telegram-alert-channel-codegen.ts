@@ -2,7 +2,7 @@ import qs from 'node:querystring'
 
 import { Codegen, Context, ImportSafetyViolation } from './internal/codegen/index.js'
 import { decl, expr, ident } from '../sourcegen/index.js'
-import { buildAlertChannelProps } from './alert-channel-codegen.js'
+import { alertChannelVariable, buildAlertChannelProps, valueFromEnvironment } from './alert-channel-codegen.js'
 import { WebhookAlertChannelResource, WebhookAlertChannelResourceConfig } from './webhook-alert-channel-codegen.js'
 import { TelegramAlertChannel } from './telegram-alert-channel.js'
 
@@ -12,13 +12,15 @@ export interface TelegramAlertChannelResource extends WebhookAlertChannelResourc
   }
 }
 
+const BOT_URL = /https:\/\/api.telegram.org\/bot([^/]+)\/sendMessage/
+
 function apiKeyFromUrl (url: string, context: Context): string | undefined {
   // A masked URL holds no key to extract; the mask stands in for it.
   if (context.isMasked(url)) {
     return url
   }
 
-  const match = /https:\/\/api.telegram.org\/bot([^/]+)\/sendMessage/.exec(url)
+  const match = BOT_URL.exec(url)
   if (match) {
     return match[1]
   }
@@ -71,6 +73,18 @@ export class TelegramAlertChannelCodegen extends Codegen<TelegramAlertChannelRes
     if (config.webhookSecret && !context?.isMasked(config.webhookSecret)) {
       throw new ImportSafetyViolation(`Unsupported value for property 'webhookSecret' (expected no value)`)
     }
+
+    // With the API key read from the environment the construct builds the
+    // bot URL itself, so a stored URL that is not one would be replaced on
+    // deploy. Without a variable such a URL fails in `gencode` instead, as
+    // it always has.
+    if (context !== undefined
+      && config.url !== ''
+      && !context.isMasked(config.url)
+      && !BOT_URL.test(config.url)
+      && alertChannelVariable(context, resource.id, 'apiKey') !== undefined) {
+      throw new ImportSafetyViolation(`Unsupported value for property 'url' (expected a Telegram bot URL)`)
+    }
   }
 
   describe (resource: TelegramAlertChannelResource): string {
@@ -84,7 +98,7 @@ export class TelegramAlertChannelCodegen extends Codegen<TelegramAlertChannelRes
 
     const { name } = resource.config
 
-    const filename = context.filePath('resources/alert-channels/telegram', name, {
+    const filename = context.constructFilePath('resources/alert-channels/telegram', name, {
       unique: true,
     })
 
@@ -111,11 +125,17 @@ export class TelegramAlertChannelCodegen extends Codegen<TelegramAlertChannelRes
           builder.object(builder => {
             builder.string('name', config.name)
 
-            const apiKey = apiKeyFromUrl(config.url, context)
-            if (apiKey) {
-              builder.string('apiKey', apiKey)
+            // The bot URL carries the API key, which an export may read from
+            // the environment instead (`ContextOptions.secretEnvironmentVariables`).
+            const variable = alertChannelVariable(context, resource.id, 'apiKey')
+            if (variable !== undefined) {
+              builder.value('apiKey', valueFromEnvironment(variable))
             } else {
-              throw new Error(`Failed to extract Telegram API Key from webhook template: ${config.template}`)
+              const apiKey = apiKeyFromUrl(config.url, context)
+              if (!apiKey) {
+                throw new Error(`Failed to extract Telegram API Key from webhook template: ${config.template}`)
+              }
+              builder.string('apiKey', apiKey)
             }
 
             if (config.template) {

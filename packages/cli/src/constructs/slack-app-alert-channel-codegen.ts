@@ -21,7 +21,7 @@ export class SlackAppAlertChannelCodegen extends Codegen<SlackAppAlertChannelRes
 
     const name = slackChannels.join(',')
 
-    const filename = context.filePath('resources/alert-channels/slack-app', name, {
+    const filename = context.constructFilePath('resources/alert-channels/slack-app', name, {
       unique: true,
     })
 
