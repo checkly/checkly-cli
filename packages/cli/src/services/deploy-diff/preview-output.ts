@@ -10,9 +10,10 @@ import { padColumn, visWidth } from '../../formatters/render.js'
 import type { AuxiliaryResourceSync, DeployResourceSync, DiffEntry } from '../../rest/projects.js'
 import { physicalIdsFromPlan } from './import-shape.js'
 import { isPrunedRelation, onlyUnmanagedChanges, planHasNoChanges, writtenForBaseline } from './plan-summary.js'
+import { unmanagedRelations } from './relation-spelling.js'
 import { changedByCauseAlone, renderResourceDiff, type RenderedLine } from './render.js'
 import { SourceIndex } from './source-index.js'
-import { constructVariableNames } from './variable-names.js'
+import { constructVariableNames, type VariableNames } from './variable-names.js'
 
 /**
  * The text `checkly deploy` prints for a plan: what `--preview` shows, what
@@ -105,6 +106,10 @@ const compareEntries = (a: Listed, b: Listed): number =>
   a.resourceType.localeCompare(b.resourceType) || a.logicalId.localeCompare(b.logicalId)
 
 const GAP = chalk.dim('⋯')
+
+/** Printed once under the overview when it names relations the project does not manage. */
+export const UNMANAGED_HINT = 'Deploys keep these. `npx checkly pull` can add them to your code, '
+  + 'or pass --prune-unmanaged-relations to delete them.'
 
 export const MARKER = {
   create: chalk.green('+'),
@@ -265,9 +270,42 @@ export function formatPreview (input: PreviewOutputInput): string {
     sub: [],
   })
 
+  // Reading the variable names parses source files, so they are read once,
+  // and only for what needs them: a diff to render, or a relation to name.
+  // Without the rendering the deploy did not plan in full, so the relations
+  // are named without them.
+  const sources = new SourceIndex()
+  let variableNames: VariableNames | undefined
+  const namesOf = (): VariableNames => variableNames ??= constructVariableNames(project, undefined, sources)
+  // The relations the project does not manage that an entry reports, one line
+  // each, as the code would spell them. Under --prune-unmanaged-relations each
+  // has a `-` row of its own instead.
+  const relationLines = ({ resourceType, logicalId }: Listed): string[] => {
+    const entry = diff.find(other => other.type === resourceType && other.logicalId === logicalId)
+    if (pruneRelations || entry === undefined) {
+      return []
+    }
+    const relations = unmanagedRelations(entry, {
+      project,
+      diff: rendering !== undefined ? [...diff, ...rendering.plan] : diff,
+      variableNames: rendering !== undefined ? namesOf() : undefined,
+    })
+    return relations.map(({ list, spelling, switchedOff }) =>
+      `${chalk.dim(`${list}:`)} ${spelling}${switchedOff ? chalk.dim(' (switched off)') : ''}`)
+  }
+  let namesUnmanaged = false
+  const withRelations = (row: Row, lines: string[], prefix: string): Row => {
+    namesUnmanaged ||= lines.length > 0
+    return { ...row, sub: [...row.sub, ...lines.map(line => `${prefix}${line}`)] }
+  }
+
   const rows: Row[] = [
     ...sortedCreating.map(listed => withConstruct(MARKER.create, listed)),
-    ...sortedUpdating.map(listed => withConstruct(MARKER.update, listed)),
+    // An update can carry relations the project does not manage as well,
+    // marked as the `!` row's are.
+    ...sortedUpdating.map(listed => withRelations(
+      withConstruct(MARKER.update, listed), relationLines(listed), `${MARKER.warn} `,
+    )),
     ...sortedDeleting.map(listed => withNote(MARKER.delete, listed, chalk.red('permanently deleted, run history lost'))),
     ...sortedDetaching.map(listed => withNote(
       MARKER.detach, listed, chalk.yellow('kept in your Checkly account, now managed from the Checkly web app'),
@@ -279,9 +317,10 @@ export function formatPreview (input: PreviewOutputInput): string {
     )),
     // After what the deploy changes, so that the eye lands on that first.
     ...sortedBaselining.map(listed => withConstruct(MARKER.baseline, listed)),
-    ...sortedUnmanaged.map(listed => withNote(
-      MARKER.warn, listed,
-      chalk.yellow('has alert channels or private locations this project does not manage (pass --prune-unmanaged-relations to delete them)'),
+    ...sortedUnmanaged.map(listed => withRelations(
+      withNote(MARKER.warn, listed, chalk.yellow('has alert channels or private locations this project does not manage')),
+      relationLines(listed),
+      '',
     )),
     ...skipping.sort(compareEntries).map(listed => ({
       ...withConstruct(MARKER.skip, listed),
@@ -315,13 +354,20 @@ export function formatPreview (input: PreviewOutputInput): string {
       output.push(`      ${line}`)
     }
   }
+  // Said once for every row that names such a relation; the `!` row alone
+  // says so when no relation could be named. Not under
+  // --prune-unmanaged-relations, which deletes them.
+  const unmanagedHint = !pruneRelations && (sortedUnmanaged.length > 0 || namesUnmanaged)
+    ? [`${MARKER.warn} ${chalk.dim(UNMANAGED_HINT)}`, '']
+    : []
   if (nothingToApply) {
     if (rows.length > 0) {
       output.push('')
     }
-    // A resource with relations the project does not manage matches the code
-    // in everything the project does manage.
-    const matching = unchanged + sortedUnmanaged.length
+    output.push(...unmanagedHint)
+    // A resource with relations the project does not manage differs from
+    // the code by those relations, so it is not counted as matching it.
+    const matching = unchanged
     const where = heading?.accountName !== undefined ? ` in account "${heading.accountName}"` : ''
     const matches = matching === 1
       ? ` The 1 resource${where} matches your code.`
@@ -338,12 +384,11 @@ export function formatPreview (input: PreviewOutputInput): string {
   if (sortedBaselining.length > 0) {
     output.push(`${MARKER.baseline} ${chalk.dim(baselineNote(sortedBaselining.length, done))}`, '')
   }
+  output.push(...unmanagedHint)
 
   if (rendering !== undefined) {
     const ids = physicalIdsFromPlan(rendering.plan, rendering.local)
-    // Reading them parses source files, so only once a diff is to be rendered.
-    const sources = new SourceIndex()
-    const variableNames = sortedUpdating.length > 0 ? constructVariableNames(project, undefined, sources) : undefined
+    const variableNames = sortedUpdating.length > 0 ? namesOf() : undefined
     for (const listed of sortedUpdating) {
       const { resourceType, logicalId } = listed
       // The entry to render is the plan's, whether this listing is the plan

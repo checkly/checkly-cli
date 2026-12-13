@@ -8,10 +8,12 @@ import { ApiCheck } from '../../../constructs/api-check.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
 import { EmailAlertChannel } from '../../../constructs/email-alert-channel.js'
 import { MaintenanceWindow } from '../../../constructs/maintenance-window.js'
+import { PrivateLocation } from '../../../constructs/private-location.js'
 import { Project } from '../../../constructs/project.js'
 import { Session } from '../../../constructs/session.js'
 import { StatusPageService } from '../../../constructs/status-page-service.js'
 import type { DeployResourceSync, DiffEntry } from '../../../rest/projects.js'
+import { idKey, physicalIdsFromPlan } from '../import-shape.js'
 import { formatPreview } from '../preview-output.js'
 import { renderResourceDiff, type RenderedLine } from '../render.js'
 
@@ -176,7 +178,7 @@ describe('formatPreview', () => {
       logicalId: 'api-health',
       physicalId: 'a1',
       action: 'UNCHANGED',
-      changes: [{ path: '/alertChannels/7', origin: 'unmanaged', before: { ref: 'ops' } }],
+      changes: [{ path: '/alertChannels/k7', origin: 'unmanaged', before: { alertChannel: { $id: 77 }, activated: true } }],
     }
     const relation: DiffEntry = {
       type: 'alert-channel-subscription',
@@ -193,18 +195,160 @@ describe('formatPreview', () => {
     )
     // The check itself gets no row: its only change is the relation.
     expect(pruning).not.toContain('! Check')
+    expect(pruning).not.toContain('alertChannels:')
+    expect(pruning).not.toContain('Deploys keep these')
     expect(pruning).toContain('1 relation pruned, 0 unchanged')
 
     // Left alone, the relation is no change: the row still warns about it, and
     // the plan reads as having nothing to apply.
     const leaving = uncoloured(formatPreview({ diff: [check], project }))
+    // A resource that differs by such a relation does not match the code, so
+    // the sentence counts nothing.
     expect(leaving).toBe([
-      '  ! Check  api-health  has alert channels or private locations this project does not manage'
-      + ' (pass --prune-unmanaged-relations to delete them)',
+      '  ! Check  api-health  has alert channels or private locations this project does not manage',
+      '      alertChannels: AlertChannel.fromId(77)',
       '',
-      'No changes. The 1 resource matches your code.',
+      '! Deploys keep these. `npx checkly pull` can add them to your code, '
+      + 'or pass --prune-unmanaged-relations to delete them.',
+      '',
+      'No changes.',
       '',
     ].join('\n'))
+  })
+
+  describe('relations the project does not manage', () => {
+    const key = (n: number) => `k${n}`
+    const subscription = (n: number, alertChannel: unknown, activated = true) =>
+      ({ path: `/alertChannels/${key(n)}`, origin: 'unmanaged' as const, before: { alertChannel, activated } })
+    const assignment = (n: number, privateLocation: unknown) =>
+      ({ path: `/privateLocations/${key(n)}`, origin: 'unmanaged' as const, before: { privateLocation } })
+
+    /** The scenario with a private location of the project, its channel and location exported by name. */
+    function withExports () {
+      const { local } = scenario()
+      new PrivateLocation('office', { name: 'Office', slugName: 'office' })
+      Session.constructExports.push(
+        { type: 'alert-channel', logicalId: 'email', filePath: 'src/alerts.check.ts', exportName: 'onCall' },
+        { type: 'private-location', logicalId: 'office', filePath: 'src/locations.check.ts', exportName: 'officeLocation' },
+      )
+      return { local }
+    }
+
+    it('names each under its `!` row as the code would spell it', () => {
+      const { local } = withExports()
+      const check: DiffEntry = {
+        type: 'check',
+        logicalId: 'api-health',
+        physicalId: 'a1',
+        action: 'UNCHANGED',
+        changes: [
+          // A construct of the project, by its variable.
+          subscription(1, { $ref: 'email' }),
+          // Named by the id of a construct of the project (a string here,
+          // the number 7 in the plan), by its variable too.
+          subscription(2, { $id: '7' }),
+          // One the project does not declare.
+          subscription(3, { $id: 99 }),
+          subscription(4, { $id: 98 }, false),
+          assignment(5, { $ref: 'office' }),
+          assignment(6, { $id: 'pl-elsewhere' }),
+          // A value that names nothing gets no line.
+          subscription(7, {}),
+        ],
+      }
+      const diff = [...unchangedEntries, check]
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
+      expect(text).toBe([
+        '  ! Check  api-health  has alert channels or private locations this project does not manage',
+        '      alertChannels: onCall',
+        '      alertChannels: onCall',
+        '      alertChannels: AlertChannel.fromId(99)',
+        '      alertChannels: AlertChannel.fromId(98) (switched off)',
+        '      privateLocations: officeLocation',
+        '      privateLocations: PrivateLocation.fromId(\'pl-elsewhere\')',
+        '',
+        '! Deploys keep these. `npx checkly pull` can add them to your code, '
+        + 'or pass --prune-unmanaged-relations to delete them.',
+        '',
+        'No changes. All 2 resources match your code.',
+        '',
+      ].join('\n'))
+    })
+
+    it('never takes the id the rendering makes up for a resource not deployed yet for a construct\'s', () => {
+      const { local } = withExports()
+      const pager = new EmailAlertChannel('pager', { address: 'pager@example.com' })
+      Session.constructExports.push(
+        { type: 'alert-channel', logicalId: 'pager', filePath: 'src/alerts.check.ts', exportName: 'pagerChannel' },
+      )
+      const withPager = [...local, { type: 'alert-channel', logicalId: 'pager', member: true, payload: pager.synthesize() }]
+      const synthetic = physicalIdsFromPlan(unchangedEntries, withPager).get(idKey('alert-channel', 'pager'))!
+      const check: DiffEntry = {
+        type: 'check',
+        logicalId: 'api-health',
+        physicalId: 'a1',
+        action: 'UNCHANGED',
+        changes: [subscription(1, { $id: synthetic })],
+      }
+      const diff = [...unchangedEntries, check]
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local: withPager } }))
+      expect(text).toContain(`      alertChannels: AlertChannel.fromId(${synthetic})\n`)
+    })
+
+    it('names a construct of the project by its noun without the rendering', () => {
+      withExports()
+      const check: DiffEntry = {
+        type: 'check',
+        logicalId: 'api-health',
+        physicalId: 'a1',
+        action: 'UNCHANGED',
+        changes: [subscription(1, { $ref: 'email' }), assignment(2, { $ref: 'office' })],
+      }
+      // Without the plan in full the variable names are not read.
+      const text = uncoloured(formatPreview({ diff: [check], project }))
+      expect(text).toContain([
+        '      alertChannels: alert channel \'email\'',
+        '      privateLocations: private location \'office\'',
+      ].join('\n'))
+    })
+
+    it('marks them under an update that has other changes too, with the hint below the overview', () => {
+      const { local } = withExports()
+      const mixed: DiffEntry = { ...updateEntry, changes: [...updateEntry.changes!, subscription(1, { $id: 99 })] }
+      const diff = [...unchangedEntries, mixed]
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
+      expect(text).toContain([
+        '  ~ ApiCheck  api-health  src/api-health.check.ts',
+        '      ! alertChannels: AlertChannel.fromId(99)',
+        '    2 unchanged',
+        '',
+        '! Deploys keep these. `npx checkly pull` can add them to your code, '
+        + 'or pass --prune-unmanaged-relations to delete them.',
+        '',
+      ].join('\n'))
+      expect(text).toContain('1 to update, 2 unchanged')
+    })
+
+    it('names them once, with the hint once, after the deploy', () => {
+      const { local } = withExports()
+      const mixed: DiffEntry = { ...updateEntry, changes: [...updateEntry.changes!, subscription(1, { $id: 99 })] }
+      const diff = [...unchangedEntries, mixed]
+      const text = uncoloured(formatPreview({ done: true, diff, project, rendering: { plan: diff, local } }))
+      expect(text).toContain('  ~ ApiCheck  api-health  src/api-health.check.ts\n      ! alertChannels: AlertChannel.fromId(99)\n')
+      expect(text.split('AlertChannel.fromId(99)')).toHaveLength(2)
+      expect(text.split('Deploys keep these.')).toHaveLength(2)
+      expect(text).toContain('1 updated, 2 unchanged')
+    })
+
+    it('names none of them, and gives no hint, when the deploy prunes them', () => {
+      const { local } = withExports()
+      const mixed: DiffEntry = { ...updateEntry, changes: [...updateEntry.changes!, subscription(1, { $id: 99 })] }
+      const diff = [...unchangedEntries, mixed]
+      const text = uncoloured(formatPreview({ diff, project, pruneRelations: true, rendering: { plan: diff, local } }))
+      expect(text).toContain('  ~ ApiCheck  api-health  src/api-health.check.ts\n    2 unchanged')
+      expect(text).not.toContain('alertChannels:')
+      expect(text).not.toContain('Deploys keep these')
+    })
   })
 
   it('says in one sentence that a plan has nothing to apply, with no overview, totals or token', () => {

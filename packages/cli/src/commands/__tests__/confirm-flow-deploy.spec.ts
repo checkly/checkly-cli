@@ -85,7 +85,7 @@ import {
 import { Ok } from '../../services/check-parser/package-files/result.js'
 import { parseProject } from '../../services/project-parser.js'
 import { getGitRepoRoot } from '../../services/util.js'
-import { applyWriteBack } from '../../services/write-back/plan.js'
+import { applyWriteBack, setIdentityDigest } from '../../services/write-back/plan.js'
 import { ApiCheck } from '../../constructs/api-check.js'
 import { CheckGroupV2 } from '../../constructs/check-group-v2.js'
 import { Diagnostic } from '../../constructs/diagnostics.js'
@@ -1666,6 +1666,108 @@ new ApiCheck('api', {
     expect(prompts).not.toHaveBeenCalled()
     expect(api.projects.deploy).toHaveBeenCalledOnce()
   })
+
+  describe('of a channel added in Checkly to a plan with nothing to apply', () => {
+    /** The check, unchanged but for a channel the project does not manage, which Checkly holds as `activated`. */
+    const addedInCheckly = (activated = true): DiffEntry => ({
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'a1',
+      action: 'UNCHANGED',
+      changes: [{
+        path: `/alertChannels/${setIdentityDigest({ $id: '99' }).slice(0, 6)}`,
+        origin: 'unmanaged',
+        before: { alertChannel: { $id: 99 }, activated },
+      }],
+    })
+
+    function nothingToApply (diff: DiffEntry[]) {
+      planResolves(diff)
+      vi.mocked(api.projects.deploy).mockResolvedValue({ data: { project: {} as any, diff } })
+    }
+
+    it('asks whether to deploy, starting on the deploy, and records the deployment', async () => {
+      nothingToApply([addedInCheckly()])
+      vi.mocked(prompts).mockResolvedValue({ action: 'apply' })
+      const ctx = createCommandContext()
+
+      await Deploy.prototype.run.call(ctx as any)
+
+      expect(vi.mocked(prompts).mock.calls[0][0]).toMatchObject({
+        type: 'select',
+        message: 'Deploy?',
+        choices: [
+          { title: 'Yes, deploy (records the deployment, changes nothing in Checkly)', value: 'apply' },
+          { title: 'Update my code with the changes made in Checkly (deploys nothing)', value: 'alternative:0' },
+          { title: 'Cancel', value: 'cancel' },
+        ],
+        initial: 0,
+      })
+      // The plan is the question's context, so it goes to stderr with it.
+      const asked = ctx.loggedToStderr.join('\n')
+      expect(asked).toContain('      alertChannels: AlertChannel.fromId(99)')
+      expect(asked).toContain('No changes.')
+      expect(await fs.readFile(path.join(dir, 'api.check.ts'), 'utf8')).toBe(SOURCE)
+      expect(api.projects.deploy).toHaveBeenCalledOnce()
+      expect(vi.mocked(api.projects.deploy).mock.calls[0][1]).toMatchObject({ plan: true, planToken: PLAN_TOKEN })
+      expect(ctx.style.actionStart).toHaveBeenCalledWith('Recording the deployment')
+    })
+
+    it('updates the code instead, deploying nothing', async () => {
+      nothingToApply([addedInCheckly()])
+      vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+      const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
+      const ctx = createCommandContext()
+
+      try {
+        await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
+      } finally {
+        spy.mockRestore()
+      }
+
+      expect(await fs.readFile(path.join(dir, 'api.check.ts'), 'utf8')).toContain('AlertChannel.fromId(99)')
+      expect(storeBundle).not.toHaveBeenCalled()
+      expect(api.projects.deploy).not.toHaveBeenCalled()
+    })
+
+    it('asks nobody when the code cannot take it, an agent or a forced run, as before', async () => {
+      const runs: Array<[DiffEntry, Record<string, unknown>, 'interactive' | 'agent' | 'ci']> = [
+        // Added switched off: the code has no spelling for it.
+        [addedInCheckly(false), {}, 'interactive'],
+        [addedInCheckly(), {}, 'agent'],
+        [addedInCheckly(), {}, 'ci'],
+        [addedInCheckly(), { force: true }, 'interactive'],
+      ]
+      for (const [entry, flags, mode] of runs) {
+        vi.clearAllMocks()
+        vi.mocked(detectCliMode).mockReturnValue(mode)
+        vi.mocked(api.projects.deploy).mockResolvedValue({ data: { project: {} as any, diff: [entry] } })
+        planResolves([entry])
+        const ctx = createCommandContext(flags)
+
+        await Deploy.prototype.run.call(ctx as any)
+
+        expect(prompts).not.toHaveBeenCalled()
+        expect(ctx.exit).not.toHaveBeenCalled()
+        expect(ctx.logged.join('\n')).toContain('No changes.')
+        expect(ctx.logged.join('\n')).not.toContain('confirmation_required')
+        expect(api.projects.deploy).toHaveBeenCalledOnce()
+      }
+    })
+
+    it('keeps the dry_run envelope in a terminal, asking nothing', async () => {
+      nothingToApply([addedInCheckly()])
+      const ctx = createCommandContext({ 'dry-run': true })
+
+      await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
+
+      expect(prompts).not.toHaveBeenCalled()
+      const output = JSON.parse(ctx.logged[ctx.logged.length - 1])
+      expect(output.status).toBe('dry_run')
+      expect(output.preview.planToken).toBe(PLAN_TOKEN)
+      expect(api.projects.deploy).not.toHaveBeenCalled()
+    })
+  })
 })
 
 describe('deploy of a plan with nothing to apply', () => {
@@ -2068,21 +2170,27 @@ describe('deploy of a plan with nothing to apply', () => {
     })
   })
 
-  it('still warns about relations the project does not manage, without asking', async () => {
+  it('still warns about relations the project does not manage, naming them, without asking', async () => {
+    // In a terminal too: a check the project does not declare has no code to update.
+    vi.mocked(detectCliMode).mockReturnValue('interactive')
     nothingToApply([{
       type: 'check',
       logicalId: 'chk',
       physicalId: 1,
       action: 'UNCHANGED',
-      changes: [{ path: '/alertChannels/7', origin: 'unmanaged', before: { ref: 'ops' } }],
+      changes: [{ path: '/alertChannels/k7', origin: 'unmanaged', before: { alertChannel: { $id: 7 }, activated: true } }],
     }])
     const ctx = createCommandContext()
 
     await Deploy.prototype.run.call(ctx as any)
 
+    expect(prompts).not.toHaveBeenCalled()
     const printed = ctx.logged.join('\n')
     expect(printed).toMatch(/^ {2}! Check {2}chk {2}has alert channels or private locations this project does not/m)
-    expect(printed).toContain('No changes. The 1 resource in account "Test Account" matches your code.')
+    expect(printed).toContain('      alertChannels: AlertChannel.fromId(7)')
+    expect(printed).toContain('! Deploys keep these. `npx checkly pull` can add them to your code')
+    // The check differs from the code by the relation, so it is not counted as matching it.
+    expect(printed).toMatch(/^No changes\.$/m)
     expect(api.projects.deploy).toHaveBeenCalledOnce()
   })
 

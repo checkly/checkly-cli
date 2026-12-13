@@ -576,6 +576,16 @@ describe('what is refused or offered', () => {
     ], project)).toBe(false)
   })
 
+  it('offers a channel added in Checkly, and nothing for one added switched off', async () => {
+    await declareCheck('\n  alertChannels: [emailChannel],', { alertChannels: [email] })
+    expect(hasWritableChanges([
+      checkEntry([unmanaged('alertChannels', { $id: '99' }, channel({ $id: '99' }))]), ...KNOWN,
+    ], project)).toBe(true)
+    expect(hasWritableChanges([
+      checkEntry([unmanaged('alertChannels', { $id: '99' }, channel({ $id: '99' }, false))]), ...KNOWN,
+    ], project)).toBe(false)
+  })
+
   it('offers nothing for a refused change or one the list already holds', async () => {
     await declareCheck('\n  alertChannels: [emailChannel],', { alertChannels: [email] })
     expect(hasWritableChanges([

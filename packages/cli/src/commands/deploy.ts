@@ -44,6 +44,7 @@ import { nodeVersionLines, nodeVersionRequests } from '../services/deploy-diff/n
 import { formatWriteBackSkipped, formatWriteBackUpdated } from '../services/write-back/output.js'
 import { applyWriteBack, hasWritableChanges, planWriteBack } from '../services/write-back/plan.js'
 import type { CommandAlternative } from '../helpers/command-preview.js'
+import { detectCliMode } from '../helpers/cli-mode.js'
 import type { Project } from '../constructs/project.js'
 import { uploadSnapshots } from '../services/snapshot-service.js'
 import { BrowserCheckBundle } from '../constructs/browser-check-bundle.js'
@@ -778,8 +779,18 @@ export default class Deploy extends AuthCommand {
     // it), and schedules the checks unless told not to. --dry-run keeps its
     // envelope, which a script reads the same way whatever the plan holds.
     const nothingToApply = plan !== undefined && planHasNoChanges(plan.diff, summaryOptions)
+    // Except in a terminal, when the code can take something added in Checkly
+    // that the deploy keeps (an alert channel or private location the project
+    // does not manage): the deploy is then one of two things the user can do,
+    // so they are asked which. The deploy is the choice Enter picks, since
+    // such a relation is reported on every plan until the code or the account
+    // changes, and a user who leaves it be should get what they got unasked.
+    const nothingToApplyAlternatives = plan !== undefined && nothingToApply && !dryRun && !force
+      && detectCliMode() === 'interactive'
+      ? writeBackAlternatives(plan.diff, project, this, plan.auxiliary)
+      : []
 
-    if (nothingToApply && !dryRun) {
+    if (nothingToApply && !dryRun && nothingToApplyAlternatives.length === 0) {
       this.log(renderPlan())
     } else {
       // The one confirmation of the command: the plan is known by now, so the
@@ -788,6 +799,7 @@ export default class Deploy extends AuthCommand {
       // plan rendered as `--preview` prints it, with the options under it; the
       // plan lines are not repeated there since the overview names every
       // resource. No plan-token footer: this run pins the token itself.
+      const onlyRecords = nothingToApplyAlternatives.length > 0
       await this.confirmOrAbort({
         command: 'deploy',
         description: 'Deploy project to Checkly',
@@ -797,9 +809,15 @@ export default class Deploy extends AuthCommand {
               terminal: {
                 plan: renderPlan,
                 changes: optionLines,
-                alternatives: writeBackAlternatives(plan.diff, project, this, plan.auxiliary),
+                ...onlyRecords
+                  ? {
+                      alternatives: nothingToApplyAlternatives,
+                      applyTitle: 'Yes, deploy (records the deployment, changes nothing in Checkly)',
+                      initialChoice: 'apply' as const,
+                    }
+                  : { alternatives: writeBackAlternatives(plan.diff, project, this, plan.auxiliary) },
               },
-              question: 'Apply these changes?',
+              question: onlyRecords ? 'Deploy?' : 'Apply these changes?',
             }
           : {},
         // The token rides along in the echoed command, so the confirming run
