@@ -206,14 +206,13 @@ import { emailChannel } from './channels'`)
     expect(written(result)).toEqual([['alertChannels', '[AlertChannel.fromId(7), emailChannel]', '[emailChannel]', undefined]])
   })
 
-  it('creates a missing list from the config defaults, saying it now pins them', async () => {
+  it('creates a missing list from the config defaults', async () => {
     Session.checkDefaults = { alertChannels: [email] }
     await declareCheck('', {})
     const result = await plan([checkEntry([unmanaged('alertChannels', { $ref: 'pager' }, channel({ $ref: 'pager' }))])])
     expect(result.skipped.map(describeSkip)).toEqual([])
     expect(written(result)).toEqual([[
-      'alertChannels', undefined, '[\n    emailChannel,\n    pagerChannel,\n  ]',
-      'alertChannels is now set in the code, so a later change of its default no longer reaches this check',
+      'alertChannels', undefined, '[\n    emailChannel,\n    pagerChannel,\n  ]', undefined,
     ]])
   })
 
@@ -657,8 +656,7 @@ export const dc = new PrivateLocation('dc', { name: 'DC', slugName: 'dc', icon: 
     ])])
     expect(result.skipped.map(describeSkip)).toEqual([])
     expect(written(result)).toEqual([[
-      'privateLocations', undefined, '[\n    \'office\',\n    PrivateLocation.fromId(\'pl-new\'),\n  ]',
-      'privateLocations is now set in the code, so a later change of its default no longer reaches this check',
+      'privateLocations', undefined, '[\n    \'office\',\n    PrivateLocation.fromId(\'pl-new\'),\n  ]', undefined,
     ]])
   })
 
@@ -670,8 +668,7 @@ export const dc = new PrivateLocation('dc', { name: 'DC', slugName: 'dc', icon: 
     ], { locations: [] })])
     expect(result.skipped.map(describeSkip)).toEqual([])
     expect(written(result)).toEqual([[
-      'privateLocations', undefined, '[]',
-      'privateLocations is now set in the code, so a later change of its default no longer reaches this check',
+      'privateLocations', undefined, '[]', undefined,
     ]])
   })
 
@@ -697,7 +694,7 @@ new CheckGroupV2('group', {
 })
 
 describe('a group', () => {
-  it('adds a list it does not set, with no default to pin', async () => {
+  it('adds a list it does not set', async () => {
     await declare('group.ts', `import { CheckGroupV2 } from 'checkly/constructs'
 
 new CheckGroupV2('group', {

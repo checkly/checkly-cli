@@ -154,7 +154,7 @@ export interface WriteBackLine {
   rendered: string
   /** Whether the code had moved too (`origin: 'both'`), so a local edit is being replaced. */
   replacesLocalEdit: boolean
-  /** What the reader needs to know about the edit beyond its text: why an element went, what a new list pins. */
+  /** What the reader needs to know about the edit beyond its text: why an element went. */
   note?: string
 }
 
@@ -1589,11 +1589,6 @@ function relationEdits (
       list: { noun: relation.noun, held, remove, add, missing },
       replacesLocalEdit: [...removals, ...additions].some(one => one.both),
       notes,
-      // A check takes the list from the project config or its group when
-      // the code does not set it; a group has no default to pin.
-      ...owner === 'check'
-        ? { pinned: `${key} is now set in the code, so a later change of its default no longer reaches this check` }
-        : {},
     })
   }
   return edits
@@ -2060,8 +2055,6 @@ interface EditMeta {
   group?: string
   /** What the applied line says beside the edit (`WriteBackLine.note`). */
   notes?: string[]
-  /** What the line of a list edit says when it adds a list the code did not set. */
-  pinned?: string
 }
 
 interface FileWork {
@@ -2327,9 +2320,7 @@ export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBac
         added ||= result.imports.length > 0 || (result.unimported?.length ?? 0) > 0
         for (const edit of result.applied) {
           const meta = edits.find(e => e.path === edit.path)
-          // A list the code did not set was added whole, pinning the defaults it held.
-          const pinned = edit.previous === undefined ? meta?.pinned : undefined
-          const notes = [...meta?.notes ?? [], ...pinned === undefined ? [] : [pinned]]
+          const notes = meta?.notes ?? []
           lines.push({
             file,
             type: context.entry.type,
