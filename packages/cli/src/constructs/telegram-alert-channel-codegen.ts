@@ -5,22 +5,11 @@ import { decl, expr, ident } from '../sourcegen/index.js'
 import { buildAlertChannelProps } from './alert-channel-codegen.js'
 import { WebhookAlertChannelResource, WebhookAlertChannelResourceConfig } from './webhook-alert-channel-codegen.js'
 import { TelegramAlertChannel } from './telegram-alert-channel.js'
+import { telegramTemplate } from './internal/telegram-template.js'
 
 export interface TelegramAlertChannelResource extends WebhookAlertChannelResource {
   config: WebhookAlertChannelResourceConfig & {
     webhookType: 'WEBHOOK_TELEGRAM'
-  }
-}
-
-function apiKeyFromUrl (url: string, context: Context): string | undefined {
-  // A masked URL holds no key to extract; the mask stands in for it.
-  if (context.isMasked(url)) {
-    return url
-  }
-
-  const match = /https:\/\/api.telegram.org\/bot([^/]+)\/sendMessage/.exec(url)
-  if (match) {
-    return match[1]
   }
 }
 
@@ -48,6 +37,56 @@ function parseTemplate (template: string): TemplateValues {
   }
 }
 
+interface TelegramValues {
+  apiKey: string
+  chatId: string
+  messageThreadId?: string
+  text: string
+}
+
+/**
+ * Extracts the construct's props from a stored Telegram webhook, or throws
+ * an `ImportSafetyViolation` when the construct cannot reproduce the webhook
+ * exactly, so that it is generated as a plain webhook alert channel instead.
+ */
+function telegramValues (config: TelegramAlertChannelResource['config'], context?: Context): TelegramValues {
+  let apiKey: string
+  if (context?.isMasked(config.url)) {
+    // A masked URL holds no key to extract; the mask stands in for it.
+    apiKey = config.url
+  } else {
+    const match = /^https:\/\/api\.telegram\.org\/bot([^/]+)\/sendMessage$/.exec(config.url)
+    if (!match) {
+      throw new ImportSafetyViolation(
+        `Unsupported value for property 'url' (expected 'https://api.telegram.org/bot<apiKey>/sendMessage')`,
+      )
+    }
+    apiKey = match[1]
+  }
+
+  const template = config.template ?? ''
+  const { chatId, messageThreadId, text } = parseTemplate(template)
+  if (!chatId) {
+    throw new ImportSafetyViolation(`Unsupported value for property 'template' (expected a 'chat_id' parameter)`)
+  }
+  if (!text) {
+    throw new ImportSafetyViolation(`Unsupported value for property 'template' (expected a 'text' parameter)`)
+  }
+
+  // Rebuilding the template is the one check for everything the construct
+  // cannot express: other parameters, another parse mode, another parameter
+  // order, and a text that form decoding changes (one holding '&', '+' or
+  // '%XX').
+  if (telegramTemplate(chatId, messageThreadId, text) !== template) {
+    throw new ImportSafetyViolation(
+      `Unsupported value for property 'template' (expected 'chat_id', an optional 'message_thread_id', `
+      + `'parse_mode=HTML' and 'text', in that order, with a text that form decoding leaves unchanged)`,
+    )
+  }
+
+  return { apiKey, chatId, messageThreadId, text }
+}
+
 const construct = 'TelegramAlertChannel'
 
 export class TelegramAlertChannelCodegen extends Codegen<TelegramAlertChannelResource> {
@@ -71,6 +110,8 @@ export class TelegramAlertChannelCodegen extends Codegen<TelegramAlertChannelRes
     if (config.webhookSecret && !context?.isMasked(config.webhookSecret)) {
       throw new ImportSafetyViolation(`Unsupported value for property 'webhookSecret' (expected no value)`)
     }
+
+    telegramValues(config, context)
   }
 
   describe (resource: TelegramAlertChannelResource): string {
@@ -103,6 +144,7 @@ export class TelegramAlertChannelCodegen extends Codegen<TelegramAlertChannelRes
     file.namedImport(construct, 'checkly/constructs')
 
     const { config } = resource
+    const { apiKey, chatId, messageThreadId, text } = telegramValues(config, context)
 
     file.section(decl(id, builder => {
       builder.variable(expr(ident(construct), builder => {
@@ -110,33 +152,15 @@ export class TelegramAlertChannelCodegen extends Codegen<TelegramAlertChannelRes
           builder.string(logicalId)
           builder.object(builder => {
             builder.string('name', config.name)
+            builder.string('apiKey', apiKey)
+            builder.string('chatId', chatId)
 
-            const apiKey = apiKeyFromUrl(config.url, context)
-            if (apiKey) {
-              builder.string('apiKey', apiKey)
-            } else {
-              throw new Error(`Failed to extract Telegram API Key from webhook template: ${config.template}`)
+            if (messageThreadId) {
+              builder.string('messageThreadId', messageThreadId)
             }
 
-            if (config.template) {
-              const { chatId, messageThreadId, text } = parseTemplate(config.template)
-              if (chatId) {
-                builder.string('chatId', chatId)
-              } else {
-                throw new Error(`Failed to extract Telegram Chat ID from webhook template: ${config.template}`)
-              }
-
-              if (messageThreadId) {
-                builder.string('messageThreadId', messageThreadId)
-              }
-
-              if (text) {
-                if (text !== TelegramAlertChannel.DEFAULT_PAYLOAD || context.spelledOut('payload')) {
-                  builder.string('payload', text)
-                }
-              } else {
-                throw new Error(`Failed to extract Telegram payload from webhook template: ${config.template}`)
-              }
+            if (text !== TelegramAlertChannel.DEFAULT_PAYLOAD || context.spelledOut('payload')) {
+              builder.string('payload', text)
             }
 
             buildAlertChannelProps(builder, resource, context)
