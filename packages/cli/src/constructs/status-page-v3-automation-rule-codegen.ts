@@ -49,7 +49,7 @@ export class StatusPageV3AutomationRuleCodegen extends Codegen<StatusPageV3Autom
   }
 
   gencode (logicalId: string, resource: StatusPageV3AutomationRuleResource, context: Context): void {
-    const filePath = context.filePath('resources/status-pages/automation-rules', resource.name, {
+    const filePath = context.constructFilePath('resources/status-pages/automation-rules', resource.name, {
       unique: true,
     })
 

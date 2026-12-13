@@ -18,7 +18,7 @@ export class TracerouteMonitorCodegen extends Codegen<TracerouteMonitorResource>
   }
 
   gencode (logicalId: string, resource: TracerouteMonitorResource, context: Context): void {
-    const filePath = context.filePath('resources/traceroute-monitors', resource.name, {
+    const filePath = context.constructFilePath('resources/traceroute-monitors', resource.name, {
       tags: resource.tags,
       unique: true,
     })

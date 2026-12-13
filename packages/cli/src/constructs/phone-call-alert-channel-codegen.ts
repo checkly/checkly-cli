@@ -27,7 +27,7 @@ export class PhoneCallAlertChannelCodegen extends Codegen<PhoneCallAlertChannelR
     const last4Digits = number.slice(-4)
     const fallbackName = `phone-call-${last4Digits}`
 
-    const filename = context.filePath('resources/alert-channels/phone-call', name || fallbackName, {
+    const filename = context.constructFilePath('resources/alert-channels/phone-call', name || fallbackName, {
       unique: true,
     })
 

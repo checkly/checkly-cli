@@ -50,7 +50,14 @@ export function valueForKeyValuePair (
   return object(builder => {
     builder.string('key', kv.key)
 
-    if (kv.secret !== true && kv.locked === true && kv.value == null && context.maskedValues === undefined) {
+    if (context.blankSecrets && (kv.secret === true || (kv.locked === true && kv.value == null))) {
+      // The export entries' choice (`ContextOptions.blankSecrets`): a value
+      // the generated code must not carry is left blank for the reader to
+      // fill in, rather than read through `secret()`, which fails the load of
+      // every construct while its environment variable is unset. The flags
+      // below are written as for any other pair.
+      builder.string('value', '')
+    } else if (kv.secret !== true && kv.locked === true && kv.value == null && context.maskedValues === undefined) {
       // A locked value the reader may not see comes back as null. It is read
       // from the environment at deploy time, the way a secret is, so a
       // deploy does not overwrite the stored value with a blank; the pair
@@ -74,7 +81,7 @@ export function valueForKeyValuePair (
       builder.boolean('locked', kv.locked)
     }
 
-    if (kv.secret === true && context.maskedValues !== undefined) {
+    if (kv.secret === true && (context.maskedValues !== undefined || context.blankSecrets)) {
       builder.boolean('secret', true)
     } else if (kv.secret === false && spelledOut('secret')) {
       builder.boolean('secret', false)

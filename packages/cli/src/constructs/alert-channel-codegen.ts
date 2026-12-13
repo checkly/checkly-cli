@@ -1,5 +1,14 @@
 import { Codegen, Context, namedReference } from './internal/codegen/index.js'
-import { Program, GeneratedFile, ObjectValueBuilder, expr, ident, Value } from '../sourcegen/index.js'
+import {
+  BinaryExpressionValue,
+  expr,
+  GeneratedFile,
+  ident,
+  ObjectValueBuilder,
+  Program,
+  StringValue,
+  Value,
+} from '../sourcegen/index.js'
 
 import { EmailAlertChannelCodegen } from './email-alert-channel-codegen.js'
 import { OpsgenieAlertChannelCodegen } from './opsgenie-alert-channel-codegen.js'
@@ -83,6 +92,50 @@ export function buildAlertChannelProps (
       builder.boolean(key, value)
     }
   }
+}
+
+// An environment variable name that reads as `process.env.NAME`.
+const ENVIRONMENT_VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/**
+ * The environment variable `ContextOptions.secretEnvironmentVariables`
+ * names for an alert channel's credential `field` (`url`, or `apiKey` for a
+ * Telegram channel), if any: the field is then read from that variable
+ * instead of being written into the generated code.
+ *
+ * @throws Error if the name cannot be written as `process.env.NAME`.
+ */
+export function alertChannelVariable (context: Context, physicalId: number, field: 'url' | 'apiKey'): string | undefined {
+  const variable = context.secretEnvironmentVariable('alert-channel', physicalId, field)
+  if (variable !== undefined && !ENVIRONMENT_VARIABLE_NAME.test(variable)) {
+    throw new Error(`Invalid environment variable name '${variable}' for the ${field} of alert channel #${physicalId}`)
+  }
+  return variable
+}
+
+/**
+ * `process.env.NAME ?? ''`: the variable's value exactly as set, or a blank
+ * when it is not, which loads, and which `checkly deploy` and `checkly
+ * validate` report as an empty property of that channel alone
+ * (`AlertChannel.earlyValidateSecrets`), where a throwing expression such
+ * as `new URL(process.env.NAME!)` would fail the load of the whole project.
+ */
+export function valueFromEnvironment (variable: string): Value {
+  const read = expr(ident('process'), builder => {
+    builder.member(ident('env'))
+    builder.member(ident(variable))
+  })
+  return new BinaryExpressionValue(read, new StringValue(''), '??')
+}
+
+/**
+ * An alert channel's `url`: the literal, or `process.env.NAME ?? ''` when
+ * `ContextOptions.secretEnvironmentVariables` names a variable for it (see
+ * `alertChannelVariable`).
+ */
+export function valueForAlertChannelUrl (context: Context, physicalId: number, url: string): Value {
+  const variable = alertChannelVariable(context, physicalId, 'url')
+  return variable === undefined ? new StringValue(url) : valueFromEnvironment(variable)
 }
 
 const construct = 'AlertChannel'

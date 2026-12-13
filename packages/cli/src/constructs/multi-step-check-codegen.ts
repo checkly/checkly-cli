@@ -20,7 +20,7 @@ export class MultiStepCheckCodegen extends Codegen<MultiStepCheckResource> {
   }
 
   gencode (logicalId: string, resource: MultiStepCheckResource, context: Context): void {
-    const filePath = context.filePath('resources/multi-step-checks', resource.name, {
+    const filePath = context.constructFilePath('resources/multi-step-checks', resource.name, {
       tags: resource.tags,
       isolate: true,
       unique: true,
@@ -35,7 +35,7 @@ export class MultiStepCheckCodegen extends Codegen<MultiStepCheckResource> {
         builder.string(logicalId)
         builder.object(builder => {
           builder.object('code', builder => {
-            const scriptFile = this.program.staticSpecFile(filePath.extless, resource.script ?? MISSING_SCRIPT)
+            const scriptFile = this.program.staticSpecFile(filePath.specPath, resource.script ?? MISSING_SCRIPT)
             builder.string('entrypoint', file.relativePath(scriptFile))
           })
 

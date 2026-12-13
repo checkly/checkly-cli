@@ -21,7 +21,7 @@ export class EmailAlertChannelCodegen extends Codegen<EmailAlertChannelResource>
 
     const prefix = address.split('@')[0]
 
-    const filename = context.filePath('resources/alert-channels/email', prefix, {
+    const filename = context.constructFilePath('resources/alert-channels/email', prefix, {
       unique: true,
     })
 

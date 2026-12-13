@@ -236,7 +236,7 @@ const construct = 'PlaywrightCheck'
 
 /** The file a suite's construct is generated into, taken from `context`'s known paths. */
 function constructFilePath (context: Context, resource: PlaywrightCheckResource): FilePath {
-  return context.filePath('resources/playwright-check-suites', resource.name, {
+  return context.constructFilePath('resources/playwright-check-suites', resource.name, {
     tags: resource.tags,
     isolate: true,
     unique: true,
@@ -248,7 +248,9 @@ const posixDirname = (filePath: string): string => path.posix.dirname(filePath.r
 /**
  * The directory, with `/` separators, `generateConstructFiles` writes a lone
  * suite's construct to: a diff's `PlaywrightConfigRelativeTo` directory (see
- * {@link PlaywrightCheckCodegen}).
+ * {@link PlaywrightCheckCodegen}). It assumes the codegen's default layout,
+ * and ignores `GenerateOptions.constructFilePath`, which a diff does not
+ * take.
  */
 export function playwrightCheckDirectory (resource: PlaywrightCheckResource): string {
   return posixDirname(constructFilePath(new Context(), resource).fullPath)

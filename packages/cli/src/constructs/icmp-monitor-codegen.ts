@@ -18,7 +18,7 @@ export class IcmpMonitorCodegen extends Codegen<IcmpMonitorResource> {
   }
 
   gencode (logicalId: string, resource: IcmpMonitorResource, context: Context): void {
-    const filePath = context.filePath('resources/icmp-monitors', resource.name, {
+    const filePath = context.constructFilePath('resources/icmp-monitors', resource.name, {
       tags: resource.tags,
       unique: true,
     })

@@ -14,7 +14,7 @@ export class HeartbeatMonitorCodegen extends Codegen<HeartbeatMonitorResource> {
   }
 
   gencode (logicalId: string, resource: HeartbeatMonitorResource, context: Context): void {
-    const filePath = context.filePath('resources/heartbeat-monitors', resource.name, {
+    const filePath = context.constructFilePath('resources/heartbeat-monitors', resource.name, {
       tags: resource.tags,
       unique: true,
     })

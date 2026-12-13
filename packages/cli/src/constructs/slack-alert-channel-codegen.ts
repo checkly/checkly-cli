@@ -1,6 +1,11 @@
 import { Codegen, Context } from './internal/codegen/index.js'
 import { decl, expr, ident } from '../sourcegen/index.js'
-import { buildAlertChannelProps, AlertChannelResource } from './alert-channel-codegen.js'
+import {
+  alertChannelVariable,
+  AlertChannelResource,
+  buildAlertChannelProps,
+  valueForAlertChannelUrl,
+} from './alert-channel-codegen.js'
 
 export interface SlackAlertChannelResource extends AlertChannelResource {
   type: 'SLACK'
@@ -24,10 +29,13 @@ export class SlackAlertChannelCodegen extends Codegen<SlackAlertChannelResource>
   prepare (logicalId: string, resource: SlackAlertChannelResource, context: Context): void {
     const { channel, url } = resource.config
 
-    const last4Chars = url.slice(-4)
-    const fallbackName = `slack-${last4Chars}`
+    // A URL read from the environment is a credential the generated code
+    // does not carry, so not even part of it names the file or variable.
+    const fallbackName = alertChannelVariable(context, resource.id, 'url') === undefined
+      ? `slack-${url.slice(-4)}`
+      : `slack-${resource.id}`
 
-    const filename = context.filePath('resources/alert-channels/slack', channel || fallbackName, {
+    const filename = context.constructFilePath('resources/alert-channels/slack', channel || fallbackName, {
       unique: true,
     })
 
@@ -50,7 +58,7 @@ export class SlackAlertChannelCodegen extends Codegen<SlackAlertChannelResource>
         builder.new(builder => {
           builder.string(logicalId)
           builder.object(builder => {
-            builder.string('url', config.url)
+            builder.value('url', valueForAlertChannelUrl(context, resource.id, config.url))
 
             if (config.channel) {
               builder.string('channel', config.channel)

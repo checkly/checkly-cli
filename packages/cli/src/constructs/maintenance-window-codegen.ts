@@ -284,7 +284,7 @@ export class MaintenanceWindowCodegen extends Codegen<MaintenanceWindowResource>
       refuseUnaffectedStatusPages(resource.statusPageVisibility)
     }
 
-    const filePath = context.filePath('resources/maintenance-windows', resource.name, {
+    const filePath = context.constructFilePath('resources/maintenance-windows', resource.name, {
       unique: true,
     })
 

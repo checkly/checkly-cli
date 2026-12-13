@@ -25,7 +25,7 @@ export class ApiCheckCodegen extends Codegen<ApiCheckResource> {
   }
 
   gencode (logicalId: string, resource: ApiCheckResource, context: Context): void {
-    const filePath = context.filePath('resources/api-checks', resource.name, {
+    const filePath = context.constructFilePath('resources/api-checks', resource.name, {
       tags: resource.tags,
       isolate: true,
       unique: true,
@@ -45,12 +45,12 @@ export class ApiCheckCodegen extends Codegen<ApiCheckResource> {
 
             const snippetFiles = context.findScriptSnippetFiles(content)
             for (const snippetFile of snippetFiles) {
-              const localSnippetFile = this.program.generatedSupportFile(`${file.dirname}/snippets/${snippetFile.basename}`)
+              const localSnippetFile = this.program.generatedSupportFile(`${filePath.supportDirectory}/snippets/${snippetFile.basename}`)
               localSnippetFile.plainImport(localSnippetFile.relativePath(snippetFile))
             }
 
             builder.object('setupScript', builder => {
-              const scriptFile = this.program.staticSupportFile(`${file.dirname}/setup-script`, content)
+              const scriptFile = this.program.staticSupportFile(`${filePath.supportDirectory}/setup-script`, content)
               builder.string('entrypoint', file.relativePath(scriptFile))
             })
           } else if (resource.setupSnippetId) {
@@ -59,7 +59,7 @@ export class ApiCheckCodegen extends Codegen<ApiCheckResource> {
               throw new Error(`Setup script refers to snippet #${resource.setupSnippetId} which is missing`)
             }
 
-            const scriptFile = this.program.generatedSupportFile(`${file.dirname}/setup-script`)
+            const scriptFile = this.program.generatedSupportFile(`${filePath.supportDirectory}/setup-script`)
             scriptFile.plainImport(scriptFile.relativePath(snippetFile))
 
             builder.object('setupScript', builder => {
@@ -73,12 +73,12 @@ export class ApiCheckCodegen extends Codegen<ApiCheckResource> {
 
             const snippetFiles = context.findScriptSnippetFiles(content)
             for (const snippetFile of snippetFiles) {
-              const aliasFile = this.program.generatedSupportFile(`${file.dirname}/snippets/${snippetFile.basename}`)
+              const aliasFile = this.program.generatedSupportFile(`${filePath.supportDirectory}/snippets/${snippetFile.basename}`)
               aliasFile.plainImport(aliasFile.relativePath(snippetFile))
             }
 
             builder.object('tearDownScript', builder => {
-              const scriptFile = this.program.staticSupportFile(`${file.dirname}/teardown-script`, content)
+              const scriptFile = this.program.staticSupportFile(`${filePath.supportDirectory}/teardown-script`, content)
               builder.string('entrypoint', file.relativePath(scriptFile))
             })
           } else if (resource.tearDownSnippetId) {
@@ -87,7 +87,7 @@ export class ApiCheckCodegen extends Codegen<ApiCheckResource> {
               throw new Error(`Teardown script refers to snippet #${resource.tearDownSnippetId} which is missing`)
             }
 
-            const scriptFile = this.program.generatedSupportFile(`${file.dirname}/teardown-script`)
+            const scriptFile = this.program.generatedSupportFile(`${filePath.supportDirectory}/teardown-script`)
             scriptFile.plainImport(scriptFile.relativePath(snippetFile))
 
             builder.object('tearDownScript', builder => {
