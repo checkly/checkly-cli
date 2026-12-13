@@ -6,7 +6,9 @@ import { ApiCheck } from '../../../constructs/api-check.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
 import { Project } from '../../../constructs/project.js'
 import { Session } from '../../../constructs/session.js'
-import { formatWriteBackSkipped, formatWriteBackUpdated } from '../output.js'
+import {
+  formatWriteBackPreview, formatWriteBackSkipped, formatWriteBackUpdated, writeBackChangeLines, writeBackSkipLines,
+} from '../output.js'
 import type { WriteBackPlan } from '../plan.js'
 
 /**
@@ -307,5 +309,70 @@ describe('formatWriteBackSkipped', () => {
       '    not found in the project',
       '',
     ].join('\n'))
+  })
+})
+
+describe('formatWriteBackPreview', () => {
+  const file = path.join('src', 'api.check.ts')
+  const writeBack: WriteBackPlan = {
+    ...empty,
+    files: [{ path: path.join(cwd, 'src', 'api.check.ts'), text: '', original: '' }],
+    applied: [
+      { file, type: 'check', logicalId: 'api', property: 'name', previous: '\'API\'', rendered: '\'API renamed\'', replacesLocalEdit: true },
+    ],
+    constructs: [{
+      file,
+      type: 'check',
+      logicalId: 'api',
+      before: 'new ApiCheck(\'api\', {\n  name: \'API\',\n})',
+      after: 'new ApiCheck(\'api\', {\n  name: \'API renamed\',\n})',
+    }],
+  }
+
+  it('shows the code on the - side and the value from Checkly on the + side, with the legend once', () => {
+    expect(uncoloured(formatWriteBackPreview({ writeBack, project, cwd, accountName: 'Acme' }))).toBe([
+      'Pull preview · Website ← account Acme',
+      '',
+      '1 property in 1 file to update',
+      '  - in your code   replaced or removed by this pull',
+      '  + in Checkly     written to your code by this pull',
+      '',
+      '~ ApiCheck api  src/api.check.ts',
+      '    new ApiCheck(\'api\', {',
+      '  -   name: \'API\',',
+      '  +   name: \'API renamed\',',
+      '    })',
+      // Not done yet, so the note is in the present tense.
+      '  ~ name: replaces a local edit',
+      '',
+    ].join('\n'))
+  })
+
+  it('says a local edit was replaced once the code is updated', () => {
+    expect(uncoloured(formatWriteBackUpdated({ writeBack, project, cwd }))).toContain('  ~ name: replaced a local edit')
+  })
+})
+
+describe('writeBackChangeLines and writeBackSkipLines', () => {
+  it('names each property with its old and new source, and each refusal with its reason', () => {
+    const writeBack: WriteBackPlan = {
+      ...empty,
+      applied: [
+        { file: path.join('src', 'api.check.ts'), type: 'check', logicalId: 'api', property: 'name', previous: '\'API\'', rendered: '\'API v2\'', replacesLocalEdit: false },
+        { file: path.join('src', 'api.check.ts'), type: 'check', logicalId: 'api', property: 'tags', rendered: '[\n  \'a\',\n]', replacesLocalEdit: true },
+      ],
+      skipped: [
+        { type: 'check-group', logicalId: 'grp', property: '/runParallel', reason: 'not a property this tool can update' },
+        { type: 'dashboard', logicalId: 'gone', reason: 'not found in the project' },
+      ],
+    }
+    expect(writeBackChangeLines({ writeBack, project })).toEqual([
+      'Update ApiCheck api name in src/api.check.ts: \'API\' → \'API v2\'',
+      'Update ApiCheck api tags in src/api.check.ts: not set → [ \'a\', ] (replaces a local edit)',
+    ])
+    expect(writeBackSkipLines({ writeBack, project })).toEqual([
+      'Not updated CheckGroupV2 grp runParallel: not a property this tool can update',
+      'Not updated Dashboard gone: not found in the project',
+    ])
   })
 })
