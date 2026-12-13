@@ -32,6 +32,7 @@ import {
   CallExpressionValue,
   GeneratedFile,
   IdentifierValue,
+  LineComment,
   MemberExpressionValue,
   NewExpressionValue,
   NullValue,
@@ -592,6 +593,22 @@ export function isReplaceableReference (
 export interface ExpressionLayout extends ValueLayout {
   /** The local name of each class the expression references, where the file binds it under another. */
   locals: ReadonlyMap<string, string>
+  /**
+   * Whether the expression is a list of references whose elements keep the
+   * names they carry (`elementComment`) as line comments, where the list is
+   * laid out one element per line. Only the top-level list does.
+   */
+  listComments?: boolean
+}
+
+/**
+ * The name a reference written as `fromId()` carries as a trailing line
+ * comment (`namedReference`), if any.
+ */
+export function elementComment (value: Value): string | undefined {
+  return value instanceof TrailingCommentValue && value.comment instanceof LineComment
+    ? value.comment.comment
+    : undefined
 }
 
 /**
@@ -603,11 +620,17 @@ export interface ExpressionLayout extends ValueLayout {
  * @throws WriteBackSkipped for a value class the codegen never produces for
  * these properties and this renderer does not spell.
  */
-export function renderExpression (value: Value, style: SourceStyle, layout: ExpressionLayout): string {
+export function renderExpression (
+  value: Value,
+  style: SourceStyle,
+  { listComments = false, ...layout }: ExpressionLayout,
+): string {
   const inner = layout.column + style.indentUnit
   const nested = (member: Value) => renderExpression(member, style, { ...layout, column: inner })
-  // The name a `fromId` reference carries as a comment is not written: the
-  // code names the resource by its own means.
+  // The name a `fromId` reference carries as a comment is written only
+  // behind an element of a list asked for (`listComments`), on the line the
+  // element ends; anywhere else a line comment would end the line the code
+  // goes on.
   if (value instanceof TrailingCommentValue) {
     return renderExpression(withoutComments(value), style, layout)
   }
@@ -655,7 +678,8 @@ export function renderExpression (value: Value, style: SourceStyle, layout: Expr
       }
       return nested(element)
     })
-    return layoutList('[', elements, ']', style, layout)
+    const comments = listComments ? value.value.map(elementComment) : undefined
+    return layoutList('[', elements, ']', style, { ...layout, comments })
   }
   if (value instanceof ObjectValue) {
     const sorter = value.options?.sort ?? sortObjectPropertiesByOrderAndName

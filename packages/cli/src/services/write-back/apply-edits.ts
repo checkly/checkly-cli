@@ -5,6 +5,7 @@ import type { TSESTree } from '@typescript-eslint/types'
 import {
   ASSERTION_BUILDERS,
   buildHelperValue,
+  elementComment,
   type HelperEdit,
   helperClass,
   isGlobalHelper,
@@ -442,7 +443,7 @@ function render (
   edit: SourceEdit,
   helper: HelperEdit | undefined,
   spelledOut: ReadonlySet<string>,
-  layout: ValueLayout,
+  layout: ValueLayout & { listComments?: boolean },
   node?: Node,
 ): Rendered {
   const at = edit.path.join('.')
@@ -526,7 +527,7 @@ function renderList (
   const { list } = edit
   // The elements are built as one reference edit of the list, so their
   // classes and constructs are bound once.
-  const elements = (value: readonly ListElement[], layout: ValueLayout) => {
+  const elements = (value: readonly ListElement[], layout: ValueLayout & { listComments?: boolean }) => {
     const reference: HelperEdit = { path: edit.path, value, helper: 'reference', reference: edit.reference }
     return render(source, before, style, reference, reference, spelledOut, layout)
   }
@@ -539,10 +540,13 @@ function renderList (
       throw new WriteBackSkipped(list.missing.refused)
     }
     const { parent, key } = resolution
+    // A new list laid out one element per line names what each `fromId()`
+    // element refers to, as `checkly import` does.
     const rendered = elements(list.missing, {
       column: memberColumn(text, parent, style),
       inline: !isMultiLine(text, parent),
       trailingComma: trailingCommaOf(source, parent) !== undefined,
+      listComments: true,
     })
     return { kind: 'insertion', parent, entry: { ...rendered, edit, key } }
   }
@@ -574,10 +578,12 @@ function renderList (
     : elements(list.add.map(id => ({ id })), { column, inline: true, trailingComma: false })
   const added = built?.expression?.value instanceof ArrayValue ? built.expression.value.value : []
   const locals = built?.expression?.locals ?? new Map<string, string>()
-  const texts = added.map(value =>
-    renderExpression(value, style, { column, inline: true, trailingComma: false, locals }))
+  const members = added.map(value => ({
+    text: renderExpression(value, style, { column, inline: true, trailingComma: false, locals }),
+    comment: elementComment(value),
+  }))
   const previous = text.slice(node.range[0], node.range[1])
-  const rendered = listText(source, node, removed, texts, style, at)
+  const rendered = listText(source, node, removed, members, style, at)
   const kept = node.elements.flatMap((element, index) =>
     element === null || removed.has(index) ? [] : [text.slice(element.range[0], element.range[1])])
   // The names the removed elements read, whose imports may now be unused.

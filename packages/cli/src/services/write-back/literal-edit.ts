@@ -3,6 +3,8 @@ import type { Value } from '../../sourcegen/index.js'
 import {
   appendAfterLast,
   IDENTIFIER,
+  lineComment,
+  type ListMember,
   memberName,
   type Node,
   type ParsedSource,
@@ -499,14 +501,16 @@ export function fitsLine (column: string, text: string): boolean {
 /**
  * A list of rendered members between `open` and `close`: empty as `[]` or
  * `{}`, on one line when `inline`, otherwise one member per line indented one
- * unit past `column`, the last ending with a comma when `trailingComma`.
+ * unit past `column`, the last ending with a comma when `trailingComma`. On
+ * separate lines, a member with an entry in `comments` gets it as a line
+ * comment after its comma.
  */
 export function layoutList (
   open: string,
   members: readonly string[],
   close: string,
   style: SourceStyle,
-  layout: { column: string, inline: boolean, trailingComma: boolean },
+  layout: { column: string, inline: boolean, trailingComma: boolean, comments?: readonly (string | undefined)[] },
 ): string {
   if (members.length === 0) {
     return `${open}${close}`
@@ -515,8 +519,11 @@ export function layoutList (
     return open === '{' ? `{ ${members.join(', ')} }` : `${open}${members.join(', ')}${close}`
   }
   const inner = layout.column + style.indentUnit
-  return `${open}${style.lineEnding}${members.map(member => `${inner}${member}`).join(`,${style.lineEnding}`)}`
-    + `${layout.trailingComma ? ',' : ''}${style.lineEnding}${layout.column}${close}`
+  const lines = members.map((member, index) => {
+    const separator = index < members.length - 1 || layout.trailingComma ? ',' : ''
+    return `${inner}${member}${separator}${lineComment(layout.comments?.[index])}`
+  })
+  return `${open}${style.lineEnding}${lines.join(style.lineEnding)}${style.lineEnding}${layout.column}${close}`
 }
 
 /**
@@ -599,7 +606,9 @@ const afterMember = (last: Node, comma: SourceToken | undefined): number =>
  * with the trailing comma the array had. In a multi-line array a comment
  * that starts on an element's line after it (the name `checkly import`
  * writes behind a `fromId()`) belongs to that element: it stays with an
- * element kept and goes with one removed.
+ * element kept and goes with one removed. An added element's comment is
+ * written the same way, behind its comma, in a multi-line array only: in a
+ * one-line array a line comment would end the line the code goes on.
  *
  * @throws WriteBackSkipped when elements are removed from an array that
  * holds a comment no element owns (on a line of its own, or anywhere in a
@@ -610,7 +619,7 @@ export function listText (
   source: ParsedSource,
   array: TSESTree.ArrayExpression,
   removed: ReadonlySet<number>,
-  added: readonly string[],
+  added: readonly ListMember[],
   style: SourceStyle,
   at: string,
 ): string {
@@ -626,10 +635,13 @@ export function listText (
     // An empty array holding a comment: the new elements go right after
     // the opening bracket, ahead of the comment, which stays.
     if (!multiLine) {
-      return `[ ${added.join(', ')},${text.slice(start + 1, end)}`
+      return `[ ${added.map(item => item.text).join(', ')},${text.slice(start + 1, end)}`
     }
     const inner = indentationAt(text, start) + style.indentUnit
-    return `[${added.map(item => `${style.lineEnding}${inner}${item},`).join('')}${text.slice(start + 1, end)}`
+    // A comment on the bracket's line would run on into the new comment.
+    const commented = /^[ \t]*\r?\n/.test(text.slice(start + 1, end))
+    const lines = added.map(item => `${style.lineEnding}${inner}${item.text},${commented ? lineComment(item.comment) : ''}`)
+    return `[${lines.join('')}${text.slice(start + 1, end)}`
   }
   if (removed.size === 0 && last !== undefined) {
     const splice = multiLine
@@ -637,7 +649,7 @@ export function listText (
       : {
           start: afterMember(last, comma),
           end: afterMember(last, comma),
-          text: `${comma === undefined ? ',' : ''} ${added.join(', ')}${comma === undefined ? '' : ','}`,
+          text: `${comma === undefined ? ',' : ''} ${added.map(item => item.text).join(', ')}${comma === undefined ? '' : ','}`,
         }
     return text.slice(start, splice.start) + splice.text + text.slice(splice.end, end)
   }
@@ -672,7 +684,7 @@ export function listText (
     ...elements.flatMap((element, index) => removed.has(index)
       ? []
       : [{ text: text.slice(element.range[0], element.range[1]), suffix: suffixes[index] }]),
-    ...added.map(item => ({ text: item, suffix: '' })),
+    ...added.map(item => ({ text: item.text, suffix: multiLine ? lineComment(item.comment) : '' })),
   ]
   if (items.length === 0) {
     return '[]'

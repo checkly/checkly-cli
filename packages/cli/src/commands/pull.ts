@@ -30,8 +30,9 @@ import {
   writeBackSkipLines,
 } from '../services/write-back/output.js'
 import {
-  applyWriteBack, planWriteBack, type WriteBackPlan, type WriteBackSkip,
+  applyWriteBack, planWriteBack, WriteBackFiles, type WriteBackPlan, type WriteBackSkip,
 } from '../services/write-back/plan.js'
+import { fetchReferencedNames } from '../services/write-back/reference-names.js'
 import { Bundler } from '../services/check-parser/bundler.js'
 import { Runtime } from '../runtimes/index.js'
 
@@ -190,7 +191,18 @@ export default class Pull extends AuthCommand {
     }
 
     const cwd = process.cwd()
-    const planned = await planWriteBack({ diff: plan.diff, project, cwd, auxiliary: plan.auxiliary })
+    // Both plans below read each file once, from the same texts.
+    const options = { diff: plan.diff, project, cwd, auxiliary: plan.auxiliary, files: new WriteBackFiles() }
+    // The names a `fromId()` element carries as a comment are read from
+    // Checkly, and may change between the preview and the confirming run
+    // without changing what the pull does: the token is taken from a plan
+    // without them, and only an element to name costs a second plan with
+    // them, which is what is shown and written. It plans from the texts the
+    // first read, so the token covers the files it writes.
+    const unnamed = await planWriteBack(options)
+    const planned = Object.values(unnamed.nameable).every(ids => ids.length === 0)
+      ? unnamed
+      : await planWriteBack({ ...options, nameReferences: ids => fetchReferencedNames(ids, api) })
     // What the write-back does not cover is listed with what has to be
     // edited by hand: a resource deleted in Checkly, which has no property to
     // write (the code decides whether it goes or is deployed again), and
@@ -211,7 +223,7 @@ export default class Pull extends AuthCommand {
     // Checkly's plan token describes the account alone, so the token this
     // command pins also covers the edits it would make: a confirming run
     // whose code changed in between would write something nobody approved.
-    const token = pullToken(plan.planToken, writeBack)
+    const token = pullToken(plan.planToken, unnamed)
     if (requestedPlanToken !== undefined && requestedPlanToken !== token) {
       this.style.longError(
         'Your Checkly account or your code no longer matches the plan this pull is pinned to, so nothing was changed.',

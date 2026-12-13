@@ -91,11 +91,13 @@ import { asStoredRetryStrategy } from '../deploy-diff/double-check.js'
 import { RELATION_LISTS } from '../deploy-diff/plan-summary.js'
 import { applyEdits, readsBack, type SourceEdit } from './apply-edits.js'
 import { importLines } from './imports.js'
-import type { SkippedEdit } from './literal-edit.js'
+import { resolvePath, type SkippedEdit } from './literal-edit.js'
 import {
   type AssertionBuilderName, LeftAtDefault, type ListChange, type ListElement, type ReferenceBuilder,
 } from './helper-edit.js'
 import { WriteBackReferences } from './references.js'
+import { SourceIndex } from '../deploy-diff/source-index.js'
+import type { ReferencedNames } from '../../constructs/internal/codegen/index.js'
 import {
   exportedNamesOf, findConstructOptions, type ParsedSource, parseSource, WriteBackSkipped,
 } from './source-file.js'
@@ -139,7 +141,44 @@ export interface WriteBackOptions {
   cwd: string
   /** The preview's auxiliary resources (`ProjectPreviewResponse.auxiliary`); see `WriteBackReferencesOptions`. */
   auxiliary?: readonly AuxiliaryResourceSync[]
+  /**
+   * Looks up the names of the resources a new list element spells as
+   * `fromId()` (`WriteBackPlan.nameable`), which the element then carries
+   * as a trailing line comment where its list is laid out one element per
+   * line. Called at most once, and only when there is an id to name; a
+   * rejection, or an id it leaves out, writes the element without a name.
+   */
+  nameReferences?: (ids: NameableReferences) => Promise<Pick<ReferencedNames, 'alert-channel' | 'private-location'>>
+  /**
+   * The files to plan from; a fresh `WriteBackFiles` by default. Plans given
+   * the same instance read the same texts.
+   */
+  files?: WriteBackFiles
 }
+
+/**
+ * The files a write-back reads, each read once. Plans given the same
+ * instance work from the same texts, so a second plan of one run (one that
+ * names references, say) edits exactly what the first planned from, even
+ * when a file changes on disk in between.
+ */
+export class WriteBackFiles {
+  readonly #texts = new Map<string, Promise<string>>()
+  /** The parsed files the references read to rule out import cycles. */
+  readonly sources = new SourceIndex()
+
+  read (filePath: string): Promise<string> {
+    let text = this.#texts.get(filePath)
+    if (text === undefined) {
+      text = fs.readFile(filePath, 'utf8')
+      this.#texts.set(filePath, text)
+    }
+    return text
+  }
+}
+
+/** The physical ids of the alert channels and private locations to name, by type. */
+export type NameableReferences = Record<Relation['type'], string[]>
 
 export interface WriteBackLine {
   /** The edited file, relative to `cwd`. */
@@ -205,6 +244,13 @@ export interface WriteBackPlan {
    * reports changed.
    */
   handledRelations: ReadonlySet<string>
+  /**
+   * The resources the project does not declare that the new elements of an
+   * `alertChannels` or `privateLocations` list name by `fromId()`: the ids
+   * `WriteBackOptions.nameReferences` is asked to name, listed whether or
+   * not it was given.
+   */
+  nameable: NameableReferences
 }
 
 /** The key of a check's or group's folded relation change among those the write-back handled. */
@@ -2156,7 +2202,9 @@ function propertyEdits (
   return { edits, refused }
 }
 
-export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBackOptions): Promise<WriteBackPlan> {
+export async function planWriteBack ({
+  diff, project, cwd, auxiliary, nameReferences, files: read = new WriteBackFiles(),
+}: WriteBackOptions): Promise<WriteBackPlan> {
   const skipped: WriteBackSkip[] = []
   const handled = new Set<string>()
   const byFile = new Map<string, FileWork[]>()
@@ -2216,8 +2264,12 @@ export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBac
   // Read only when a reference is to be written: it reads the files of the
   // constructs a reference could name.
   const references = [...byFile.values()].some(work => work.some(({ edits }) => edits.some(edit => 'build' in edit)))
-    ? new WriteBackReferences({ diff, project, cwd, auxiliary })
+    ? new WriteBackReferences({ diff, project, cwd, auxiliary, sources: read.sources })
     : undefined
+  const nameable = await nameableReferences(byFile, references, read)
+  const referencedNames = nameReferences === undefined || Object.values(nameable).every(ids => ids.length === 0)
+    ? undefined
+    : await nameReferences(nameable).catch(() => undefined)
   const files: WriteBackPlan['files'] = []
   const applied: WriteBackLine[] = []
   const constructs: WriteBackConstruct[] = []
@@ -2226,7 +2278,7 @@ export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBac
     const file = path.relative(cwd, filePath)
     let text: string
     try {
-      text = await fs.readFile(filePath, 'utf8')
+      text = await read.read(filePath)
     } catch (err: any) {
       for (const { context } of work) {
         context.skip(`could not read ${file}: ${err.message}`)
@@ -2254,7 +2306,7 @@ export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBac
         continue
       }
       try {
-        const edits = resolveReferences(planned, source, options, references)
+        const edits = resolveReferences(planned, source, options, references, referencedNames)
         // A member of a group the splicer refuses takes the rest of its group
         // with it: a period without its unit would mean something else. A
         // member left at its default is not written either way.
@@ -2377,7 +2429,58 @@ export async function planWriteBack ({ diff, project, cwd, auxiliary }: WriteBac
       ? [`${entry.type}:${entry.logicalId}`]
       : []
   }))
-  return { files, applied, constructs, skipped: reported, imports, handledRelations }
+  return { files, applied, constructs, skipped: reported, imports, handledRelations, nameable }
+}
+
+/**
+ * The ids the new elements of the planned list edits spell as `fromId()`:
+ * those appended to a list, and every element of a list the code does not
+ * set yet, which is written whole. A construct of the project is written by
+ * its variable and needs no name. Whether the code sets a list is read from
+ * the construct's file; one that cannot be read is edited by no one, and
+ * asks for nothing.
+ */
+async function nameableReferences (
+  byFile: ReadonlyMap<string, readonly FileWork[]>,
+  references: WriteBackReferences | undefined,
+  read: WriteBackFiles,
+): Promise<NameableReferences> {
+  const ids: NameableReferences = { 'alert-channel': [], 'private-location': [] }
+  if (references === undefined) {
+    return ids
+  }
+  for (const [filePath, work] of byFile) {
+    let source: ParsedSource | undefined
+    const sets = async (names: ReadonlySet<string>, logicalId: string, key: string): Promise<boolean> => {
+      try {
+        source ??= parseSource(filePath, await read.read(filePath))
+        const options = findConstructOptions(source, logicalId, names)
+        return resolvePath(options, [key], { replaceable: () => true, replaceNull: true, shorthand: true }).kind
+          !== 'missing'
+      } catch {
+        return true
+      }
+    }
+    for (const { names, context, edits } of work) {
+      for (const edit of edits) {
+        const list = 'build' in edit ? edit.list : undefined
+        const relation = RELATIONS[edit.path[0] as RelationKey] as Relation | undefined
+        if (list === undefined || relation === undefined) {
+          continue
+        }
+        const { add, missing } = list
+        const whole = 'refused' in missing || await sets(names, context.entry.logicalId, edit.path[0])
+          ? []
+          : missing.flatMap(element => 'id' in element ? [element.id] : [])
+        for (const id of [...add, ...whole]) {
+          if (!references.isMember(relation.type, id) && !ids[relation.type].includes(id)) {
+            ids[relation.type].push(id)
+          }
+        }
+      }
+    }
+  }
+  return ids
 }
 
 /**
@@ -2389,6 +2492,7 @@ function resolveReferences (
   source: ParsedSource,
   options: TSESTree.ObjectExpression,
   references: WriteBackReferences | undefined,
+  referencedNames: ReferencedNames | undefined,
 ): (SourceEdit & EditMeta)[] {
   let construct: ReturnType<WriteBackReferences['forConstruct']> | undefined
   return planned.map(edit => {
@@ -2398,7 +2502,7 @@ function resolveReferences (
     if (references === undefined) {
       throw new Error('a reference edit was planned without the project\'s references')
     }
-    construct ??= references.forConstruct(source, options)
+    construct ??= references.forConstruct(source, options, referencedNames)
     const { path, value, build, list, ...meta } = edit
     const reference = { context: construct.context, friends: construct.friends, build }
     return list === undefined

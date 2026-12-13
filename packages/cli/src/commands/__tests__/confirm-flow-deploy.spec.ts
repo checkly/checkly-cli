@@ -12,6 +12,8 @@ vi.mock('../../helpers/cli-mode', () => ({
 vi.mock('../../rest/api', () => ({
   runtimes: { getAll: vi.fn().mockResolvedValue([]) },
   projects: { preview: vi.fn(), deploy: vi.fn() },
+  alertChannels: { get: vi.fn().mockRejectedValue(new Error('not found')) },
+  privateLocations: { getAll: vi.fn().mockRejectedValue(new Error('not found')) },
   validateAuthentication: vi.fn().mockResolvedValue({ name: 'Test Account' }),
 }))
 
@@ -1711,11 +1713,15 @@ new ApiCheck('api', {
       expect(api.projects.deploy).toHaveBeenCalledOnce()
       expect(vi.mocked(api.projects.deploy).mock.calls[0][1]).toMatchObject({ plan: true, planToken: PLAN_TOKEN })
       expect(ctx.style.actionStart).toHaveBeenCalledWith('Recording the deployment')
+      // Only updating the code reads the names of what it writes by id.
+      expect(api.alertChannels.get).not.toHaveBeenCalled()
+      expect(api.privateLocations.getAll).not.toHaveBeenCalled()
     })
 
     it('updates the code instead, deploying nothing', async () => {
       nothingToApply([addedInCheckly()])
       vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+      vi.mocked(api.alertChannels.get).mockResolvedValueOnce({ id: 99, type: 'SLACK', name: 'On-call Slack', config: {} })
       const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
       const ctx = createCommandContext()
 
@@ -1725,7 +1731,11 @@ new ApiCheck('api', {
         spy.mockRestore()
       }
 
-      expect(await fs.readFile(path.join(dir, 'api.check.ts'), 'utf8')).toContain('AlertChannel.fromId(99)')
+      // The list the code did not set is written one element per line, each
+      // `fromId()` named as Checkly names it.
+      expect(await fs.readFile(path.join(dir, 'api.check.ts'), 'utf8'))
+        .toContain('  alertChannels: [\n    AlertChannel.fromId(99), // On-call Slack\n  ],\n')
+      expect(api.alertChannels.get).toHaveBeenCalledExactlyOnceWith(99)
       expect(storeBundle).not.toHaveBeenCalled()
       expect(api.projects.deploy).not.toHaveBeenCalled()
     })

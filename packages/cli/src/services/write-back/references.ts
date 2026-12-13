@@ -6,7 +6,7 @@ import type { TSESTree } from '@typescript-eslint/types'
 
 import type { Construct } from '../../constructs/construct.js'
 import {
-  constructVariableName, Context, type ContextOptions, VARIABLE_BASES,
+  constructVariableName, Context, type ContextOptions, type ReferencedNames, VARIABLE_BASES,
 } from '../../constructs/internal/codegen/index.js'
 import type { FriendVariableLocator } from '../../constructs/internal/codegen/context.js'
 import {
@@ -369,12 +369,17 @@ export class WriteBackReferences {
    * (`WriteBackContext`), so the codegen spells only what the project does
    * not declare as `fromId`. A context is not shared between constructs,
    * because what it spells out is fixed when it is made and what it
-   * registers cannot be taken back.
+   * registers cannot be taken back. `referencedNames` are the names a
+   * `fromId()` reference carries as a comment.
    */
-  forConstruct (source: ParsedSource, options: TSESTree.ObjectExpression): ConstructReferences {
+  forConstruct (
+    source: ParsedSource,
+    options: TSESTree.ObjectExpression,
+    referencedNames?: ReferencedNames,
+  ): ConstructReferences {
     const classify = (type: string, physicalId: string | number) =>
       this.classify(type, physicalId, source, options.range[0])
-    const context = new WriteBackContext({ spelledOut: spelledOutPaths(options) }, classify)
+    const context = new WriteBackContext({ spelledOut: spelledOutPaths(options), referencedNames }, classify)
     // A status page's generation picks the class of a `fromId()` written for
     // it, as in the deploy preview: the project's own pages by their class
     // first, then the pages the preview reported.
@@ -390,6 +395,11 @@ export class WriteBackReferences {
       }
     }
     return { context, friends, classify }
+  }
+
+  /** Whether the resource of `type` with `physicalId` is a construct of the project, which is never written as `fromId()`. */
+  isMember (type: string, physicalId: string | number): boolean {
+    return this.#members.some(member => member.type === type && String(member.physicalId) === String(physicalId))
   }
 
   /**

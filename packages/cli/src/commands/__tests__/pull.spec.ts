@@ -11,6 +11,8 @@ vi.mock('../../helpers/cli-mode', () => ({
 vi.mock('../../rest/api', () => ({
   runtimes: { getAll: vi.fn().mockResolvedValue([]) },
   projects: { preview: vi.fn(), deploy: vi.fn() },
+  alertChannels: { get: vi.fn().mockRejectedValue(new Error('not found')) },
+  privateLocations: { getAll: vi.fn().mockRejectedValue(new Error('not found')) },
   validateAuthentication: vi.fn().mockResolvedValue({ name: 'Test Account' }),
 }))
 
@@ -237,6 +239,9 @@ describe('pull', () => {
       'Review with `git diff`, then run `npx checkly deploy` to record the pulled state.')
     expect(api.projects.deploy).not.toHaveBeenCalled()
     expect(storeBundle).not.toHaveBeenCalled()
+    // Nothing is written as `fromId()`, so there is no name to read.
+    expect(api.alertChannels.get).not.toHaveBeenCalled()
+    expect(api.privateLocations.getAll).not.toHaveBeenCalled()
   })
 
   it('writes nothing when the user declines', async () => {
@@ -442,6 +447,76 @@ describe('pull', () => {
 
       expect(await fs.readFile(file, 'utf8')).toContain('  alertChannels: [AlertChannel.fromId(9)],\n')
       expect(ctx.logged.join('\n')).not.toContain('Not updated')
+    })
+
+    describe('named by Checkly', () => {
+      const addition = () => [
+        owner([{ path: path('9'), origin: 'unmanaged', before: subscription('9') }], [7, 9]),
+        {
+          type: 'alert-channel-subscription', logicalId: 'unmanaged/check/api/0', physicalId: 0, action: 'DELETE',
+          origin: 'unmanaged', foldedInto: { type: 'check', logicalId: 'api' },
+        } satisfies DiffEntry,
+      ]
+      const named = (name: string) =>
+        vi.mocked(api.alertChannels.get).mockResolvedValueOnce({ id: 9, type: 'SLACK', name, config: {} })
+
+      it('names an alert channel it adds to a multi-line list by fromId()', async () => {
+        await declareChannels('alertChannels: [\n    AlertChannel.fromId(7),\n  ]', [7])
+        planResolves(addition())
+        named('On-call Slack')
+        const ctx = createCommandContext({ force: true })
+
+        await Pull.prototype.run.call(ctx as any)
+
+        expect(await fs.readFile(file, 'utf8')).toContain(
+          '  alertChannels: [\n    AlertChannel.fromId(7),\n    AlertChannel.fromId(9), // On-call Slack\n  ],\n')
+        expect(api.alertChannels.get).toHaveBeenCalledTimes(1)
+        expect(api.alertChannels.get).toHaveBeenCalledWith(9)
+        expect(api.privateLocations.getAll).not.toHaveBeenCalled()
+      })
+
+      it('confirms a pinned pull whose names changed since, writing the names it reads now', async () => {
+        await declareChannels('alertChannels: [\n    AlertChannel.fromId(7),\n  ]', [7])
+        planResolves(addition())
+        named('Before')
+        const token = await pinnedToken()
+        named('After')
+        const ctx = createCommandContext({ 'force': true, 'plan-token': token })
+
+        await Pull.prototype.run.call(ctx as any)
+
+        expect(await fs.readFile(file, 'utf8')).toContain('    AlertChannel.fromId(9), // After\n')
+      })
+
+      it('plans the named edits from the texts the token covers, leaving a file edited meanwhile alone', async () => {
+        await declareChannels('alertChannels: [\n    AlertChannel.fromId(7),\n  ]', [7])
+        planResolves(addition())
+        const edited = (await fs.readFile(file, 'utf8')).replace('name: \'API\'', 'name: \'Edited\'')
+        // The file changes on disk after the plan the token is taken from read it.
+        vi.mocked(api.alertChannels.get).mockImplementationOnce(async () => {
+          await fs.writeFile(file, edited, 'utf8')
+          return { id: 9, type: 'SLACK', name: 'On-call Slack', config: {} }
+        })
+        const ctx = createCommandContext({ force: true })
+
+        await expect(Pull.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_1')
+
+        expect(vi.mocked(applyWriteBack).mock.calls[0][0].files[0].original).not.toContain('Edited')
+        expect(ctx.style.longError).toHaveBeenCalledWith(
+          'Could not update your code.', expect.stringContaining('changed since the plan was made'), expect.anything())
+        expect(await fs.readFile(file, 'utf8')).toBe(edited)
+      })
+
+      it('writes the element without a name when the channel cannot be read', async () => {
+        await declareChannels('alertChannels: [\n    AlertChannel.fromId(7),\n  ]', [7])
+        planResolves(addition())
+        vi.mocked(api.alertChannels.get).mockRejectedValueOnce(new Error('403'))
+        const ctx = createCommandContext({ force: true })
+
+        await Pull.prototype.run.call(ctx as any)
+
+        expect(await fs.readFile(file, 'utf8')).toContain('    AlertChannel.fromId(9),\n  ],\n')
+      })
     })
 
     it('still lists a switch-off only the relation\'s entry reports, beside an addition it writes', async () => {

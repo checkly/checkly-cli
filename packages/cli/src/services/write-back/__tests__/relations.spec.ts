@@ -14,8 +14,11 @@ import { Ref } from '../../../constructs/ref.js'
 import { Session } from '../../../constructs/session.js'
 import type { DiffChange, DiffEntry } from '../../../rest/projects.js'
 import { detectStyle, listText } from '../literal-edit.js'
-import { hasWritableChanges, planWriteBack, setIdentityDigest, type WriteBackSkip } from '../plan.js'
-import { findConstructOptions, parseSource } from '../source-file.js'
+import {
+  hasWritableChanges, type NameableReferences, planWriteBack, setIdentityDigest, WriteBackFiles, type WriteBackSkip,
+} from '../plan.js'
+import { findConstructOptions, type ListMember, parseSource } from '../source-file.js'
+import type { ReferencedNames } from '../../../constructs/internal/codegen/index.js'
 import type { TSESTree } from '@typescript-eslint/types'
 
 /**
@@ -712,14 +715,146 @@ new CheckGroupV2('group', {
   })
 })
 
+describe('the names of fromId() elements', () => {
+  const NAMES = {
+    'alert-channel': { 5: 'Ops email', 99: 'On-call Slack' },
+    'private-location': { 'pl-new': 'Office DC' },
+  }
+
+  /** A plan whose `nameReferences` answers from `names`, recording what it was asked. */
+  async function named (diff: DiffEntry[], names: ReferencedNames | Error = NAMES) {
+    const asked: NameableReferences[] = []
+    const result = await planWriteBack({
+      diff: [...diff, ...KNOWN],
+      project,
+      cwd: dir,
+      nameReferences: ids => {
+        asked.push(ids)
+        return names instanceof Error ? Promise.reject(names) : Promise.resolve(names)
+      },
+    })
+    return { result, asked }
+  }
+
+  const addChannel = (id: string) => checkEntry([unmanaged('alertChannels', { $id: id }, channel({ $id: id }))])
+
+  it('names an element added to a multi-line list, with and without a trailing comma', async () => {
+    await declareCheck('\n  alertChannels: [\n    emailChannel,\n  ],', { alertChannels: [email] })
+    const { result, asked } = await named([addChannel('99')])
+    expect(asked).toEqual([{ 'alert-channel': ['99'], 'private-location': [] }])
+    expect(result.nameable).toEqual({ 'alert-channel': ['99'], 'private-location': [] })
+    expect(written(result)).toEqual([['alertChannels', '[\n    emailChannel,\n  ]',
+      '[\n    emailChannel,\n    AlertChannel.fromId(99), // On-call Slack\n  ]', undefined]])
+
+    await declareCheck('\n  alertChannels: [\n    emailChannel\n  ],', { alertChannels: [email] })
+    const bare = await named([addChannel('99')])
+    expect(bare.result.files[0].text).toContain(
+      '  alertChannels: [\n    emailChannel,\n    AlertChannel.fromId(99) // On-call Slack\n  ],')
+  })
+
+  it('writes no name into a one-line list, though the id was asked for', async () => {
+    await declareCheck('\n  alertChannels: [emailChannel],', { alertChannels: [email] })
+    const { result, asked } = await named([addChannel('99')])
+    expect(asked).toEqual([{ 'alert-channel': ['99'], 'private-location': [] }])
+    expect(written(result)).toEqual([
+      ['alertChannels', '[emailChannel]', '[emailChannel, AlertChannel.fromId(99)]', undefined],
+    ])
+  })
+
+  it('names every fromId() element of a new list, and never a construct of the project', async () => {
+    Session.checkDefaults = { alertChannels: [email, AlertChannel.fromId(5)] }
+    await declareCheck('', {})
+    const { result, asked } = await named([addChannel('99')])
+    expect(asked).toEqual([{ 'alert-channel': ['99', '5'], 'private-location': [] }])
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    const list = '[\n    emailChannel,\n    AlertChannel.fromId(5), // Ops email\n'
+      + '    AlertChannel.fromId(99), // On-call Slack\n  ]'
+    expect(written(result)).toEqual([['alertChannels', undefined, list, undefined]])
+  })
+
+  it('writes a new list in a one-line object on one line, without names', async () => {
+    Session.checkDefaults = { alertChannels: [email] }
+    await declare('api.check.ts', `import { ApiCheck } from 'checkly/constructs'
+import { emailChannel } from './channels'
+
+new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
+`, () => new ApiCheck('api', { name: 'API', request }))
+    const { result } = await named([addChannel('99')])
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(written(result)).toEqual([
+      ['alertChannels', undefined, '[emailChannel, AlertChannel.fromId(99)]', undefined],
+    ])
+  })
+
+  it('names a private location', async () => {
+    Session.privateLocations = [{ id: 'pl-office', slugName: 'office' }] as typeof Session.privateLocations
+    await declareCheck('\n  privateLocations: [\n    \'office\',\n  ],', { privateLocations: ['office'] })
+    const { result, asked } = await named([checkEntry([
+      unmanaged('privateLocations', { $id: 'pl-new' }, location({ $id: 'pl-new' })),
+    ])])
+    expect(asked).toEqual([{ 'alert-channel': [], 'private-location': ['pl-new'] }])
+    expect(result.files[0].text).toContain(
+      '  privateLocations: [\n    \'office\',\n    PrivateLocation.fromId(\'pl-new\'), // Office DC\n  ],')
+  })
+
+  it('writes an element without a name the lookup does not give, or when it fails', async () => {
+    await declareCheck('\n  alertChannels: [\n    emailChannel,\n  ],', { alertChannels: [email] })
+    const unknown = await named([addChannel('77')])
+    expect(unknown.result.files[0].text).toContain('    AlertChannel.fromId(77),\n  ],')
+    const failed = await named([addChannel('99')], new Error('403'))
+    expect(failed.asked).toHaveLength(1)
+    expect(failed.result.files[0].text).toContain('    AlertChannel.fromId(99),\n  ],')
+  })
+
+  it('asks for nothing when no element is written as fromId()', async () => {
+    await declareCheck('\n  alertChannels: [\n    emailChannel,\n  ],', { alertChannels: [email] })
+    const { result, asked } = await named([checkEntry([
+      unmanaged('alertChannels', { $ref: 'pager' }, channel({ $ref: 'pager' })),
+    ])])
+    expect(asked).toEqual([])
+    expect(result.nameable).toEqual({ 'alert-channel': [], 'private-location': [] })
+    expect(result.files[0].text).toContain('    emailChannel,\n    pagerChannel,\n  ],')
+  })
+
+  it('writes a name holding line breaks on the element\'s line', async () => {
+    await declareCheck('\n  alertChannels: [\n    emailChannel,\n  ],', { alertChannels: [email] })
+    const { result } = await named([addChannel('99')], { 'alert-channel': { 99: 'On-call\nSlack */' } })
+    expect(result.files[0].text).toContain('    AlertChannel.fromId(99), // On-call Slack */\n  ],')
+  })
+
+  it('plans again from the texts an earlier plan given the same files read', async () => {
+    await declareCheck('\n  alertChannels: [\n    emailChannel,\n  ],', { alertChannels: [email] })
+    const files = new WriteBackFiles()
+    const options = { diff: [addChannel('99'), ...KNOWN], project, cwd: dir, files }
+    const first = await planWriteBack(options)
+    const file = first.files[0].path
+    await fs.writeFile(file, first.files[0].original.replace('name: \'API\'', 'name: \'Edited\''), 'utf8')
+    const second = await planWriteBack({ ...options, nameReferences: () => Promise.resolve(NAMES) })
+    expect(second.files[0].original).toBe(first.files[0].original)
+    expect(second.files[0].text).toBe(first.files[0].text.replace('fromId(99),', 'fromId(99), // On-call Slack'))
+  })
+
+  it('drops the name with the element a later removal takes out', async () => {
+    await declareCheck('\n  alertChannels: [\n    emailChannel,\n    AlertChannel.fromId(99), // On-call Slack\n  ],', {
+      alertChannels: [email, AlertChannel.fromId(99)],
+    }, 'import { AlertChannel, ApiCheck } from \'checkly/constructs\'\nimport { emailChannel } from \'./channels\'')
+    const { result } = await named([checkEntry([removedRemotely('alertChannels', { $id: '99' }, channel({ $id: '99' }))], {
+      channels: [11],
+    })])
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(result.files[0].text).toContain('  alertChannels: [\n    emailChannel,\n  ],')
+  })
+})
+
 describe('listText', () => {
   /** The `items` array of `new ApiCheck('x', { items: … })` in `text`. */
-  function edit (list: string, removed: number[], added: string[]): string {
+  function edit (list: string, removed: number[], added: (string | ListMember)[]): string {
     const text = `import { ApiCheck } from 'checkly/constructs'\nnew ApiCheck('x', {\n  items: ${list},\n})\n`
     const source = parseSource('x.ts', text)
     const options = findConstructOptions(source, 'x', new Set(['ApiCheck']))
     const array = (options.properties[0] as TSESTree.Property).value as TSESTree.ArrayExpression
-    return listText(source, array, new Set(removed), added, detectStyle(source, options), 'items')
+    const members = added.map(item => typeof item === 'string' ? { text: item } : item)
+    return listText(source, array, new Set(removed), members, detectStyle(source, options), 'items')
   }
 
   it('appends to an inline array, with and without a trailing comma, and to an empty one', () => {
@@ -750,6 +885,29 @@ describe('listText', () => {
   it('adds to an empty array that holds only a comment, ahead of it', () => {
     expect(edit('[\n    // none yet\n  ]', [], ['b'])).toBe('[\n    b,\n    // none yet\n  ]')
     expect(edit('[ /* none */ ]', [], ['b', 'c'])).toBe('[ b, c, /* none */ ]')
+  })
+
+  it('writes an added element\'s comment after its comma where the element ends a line', () => {
+    const b = { text: 'b', comment: 'Bee' }
+    expect(edit('[\n    a,\n  ]', [], [b])).toBe('[\n    a,\n    b, // Bee\n  ]')
+    expect(edit('[\n    a // first\n  ]', [], [b, 'c'])).toBe('[\n    a, // first\n    b, // Bee\n    c\n  ]')
+    expect(edit('[\n    a,\n    x,\n  ]', [0], [b])).toBe('[\n    x,\n    b, // Bee\n  ]')
+    expect(edit('[\n    a,\n    x\n  ]', [0], [b])).toBe('[\n    x,\n    b // Bee\n  ]')
+    expect(edit('[\n    // none yet\n  ]', [], [b])).toBe('[\n    b, // Bee\n    // none yet\n  ]')
+  })
+
+  it('writes a comment on one line, whatever its text holds', () => {
+    const b = { text: 'b', comment: 'On-call\n  Slack */ \u2028 end' }
+    expect(edit('[\n    a,\n  ]', [], [b])).toBe('[\n    a,\n    b, // On-call Slack */ end\n  ]')
+    expect(edit('[\n    a,\n    x,\n  ]', [0], [b])).toBe('[\n    x,\n    b, // On-call Slack */ end\n  ]')
+  })
+
+  it('leaves an added element\'s comment out where it would swallow the code after it', () => {
+    const b = { text: 'b', comment: 'Bee' }
+    expect(edit('[a]', [], [b])).toBe('[a, b]')
+    expect(edit('[a, x]', [0], [b])).toBe('[x, b]')
+    expect(edit('[\n    a]', [], [b])).toBe('[\n    a,\n    b]')
+    expect(edit('[ // none yet\n  ]', [], [b])).toBe('[\n    b, // none yet\n  ]')
   })
 
   it('refuses a removal from an array with a comment no element owns', () => {

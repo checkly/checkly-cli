@@ -4,6 +4,7 @@ import type { TSESTree } from '@typescript-eslint/types'
 
 import * as constructs from '../../constructs/index.js'
 import type { Construct } from '../../constructs/construct.js'
+import { singleLineCommentText } from '../../sourcegen/index.js'
 import { loadOxcParser, parseWithOxc, type ParseSync } from '../oxc-parser.js'
 
 /**
@@ -266,6 +267,30 @@ export function localBinding (program: TSESTree.Program, name: string): string |
 }
 
 /**
+ * A member to append to a list: its text, and the text of a line comment
+ * to write after it (and after the comma that separates it from the next)
+ * where the member ends a line.
+ */
+export interface ListMember {
+  text: string
+  comment?: string
+}
+
+/** A list member as a `ListMember`. */
+export const listMember = (member: string | ListMember): ListMember =>
+  typeof member === 'string' ? { text: member } : member
+
+/**
+ * ` // <comment>`, its text made safe for a line comment
+ * (`singleLineCommentText`: a line break would end the comment and turn the
+ * rest into code), or nothing for no comment or one that is empty then.
+ */
+export function lineComment (comment: string | undefined): string {
+  const text = comment === undefined ? '' : singleLineCommentText(comment)
+  return text === '' ? '' : ` // ${text}`
+}
+
+/**
  * The splice that appends `members` to a multi-line list after its last
  * member: one per line at `indentation`, after the line the last member
  * (or its comma) ends on, so a comment on that line stays with that
@@ -273,12 +298,15 @@ export function localBinding (program: TSESTree.Program, name: string): string |
  * go right after the member's comma rather than into the comment. The
  * trailing comma is kept when the list has one, and added to the last
  * member when it has none; `close` is the offset of the closing bracket.
+ * A member's comment follows its comma, and is left out when the new lines
+ * are not followed by a line break of the list's own (the closing bracket
+ * or a comment share the last member's line), since it would swallow them.
  */
 export function appendAfterLast (
   source: ParsedSource,
   last: Node,
   close: number,
-  members: readonly string[],
+  members: readonly (string | ListMember)[],
   indentation: string,
   lineEnding: string,
 ): Splice {
@@ -292,13 +320,17 @@ export function appendAfterLast (
   const straddles = gapTokens(source, last.range[1], close)
     .some(token => token.range[0] < lineEnd && token.range[1] > lineEnd)
   const at = straddles ? afterMember : lineEnd
-  const lines = members.map(member => `${lineEnding}${indentation}${member}`).join(',')
+  const endsLine = !straddles && breakAt !== -1 && breakAt < close
+  const lines = members.map(listMember).map((member, index) => {
+    const separator = index < members.length - 1 || comma !== undefined ? ',' : ''
+    return `${lineEnding}${indentation}${member.text}${separator}${endsLine ? lineComment(member.comment) : ''}`
+  }).join('')
   if (comma === undefined) {
     // The comma goes on the member; whatever sat between it and the line
     // end (a comment) is kept, and the new lines follow.
     return { start: last.range[1], end: at, text: `,${text.slice(last.range[1], at)}${lines}` }
   }
-  return { start: at, end: at, text: `${lines},` }
+  return { start: at, end: at, text: lines }
 }
 
 export function isChecklyRequire (node: Node | null | undefined): boolean {
