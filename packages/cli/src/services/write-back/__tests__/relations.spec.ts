@@ -12,10 +12,10 @@ import { PrivateLocation } from '../../../constructs/private-location.js'
 import { Project } from '../../../constructs/project.js'
 import { Ref } from '../../../constructs/ref.js'
 import { Session } from '../../../constructs/session.js'
-import type { DiffChange, DiffEntry } from '../../../rest/projects.js'
+import type { AuxiliaryResourceSync, DiffChange, DiffEntry } from '../../../rest/projects.js'
 import { detectStyle, listText } from '../literal-edit.js'
 import {
-  hasWritableChanges, type NameableReferences, planWriteBack, setIdentityDigest, WriteBackFiles, type WriteBackSkip,
+  hasWritableChanges, planWriteBack, setIdentityDigest, WriteBackFiles, type WriteBackSkip,
 } from '../plan.js'
 import { findConstructOptions, type ListMember, parseSource } from '../source-file.js'
 import type { ReferencedNames } from '../../../constructs/internal/codegen/index.js'
@@ -721,41 +721,40 @@ describe('the names of fromId() elements', () => {
     'private-location': { 'pl-new': 'Office DC' },
   }
 
-  /** A plan whose `nameReferences` answers from `names`, recording what it was asked. */
-  async function named (diff: DiffEntry[], names: ReferencedNames | Error = NAMES) {
-    const asked: NameableReferences[] = []
-    const result = await planWriteBack({
-      diff: [...diff, ...KNOWN],
-      project,
-      cwd: dir,
-      nameReferences: ids => {
-        asked.push(ids)
-        return names instanceof Error ? Promise.reject(names) : Promise.resolve(names)
-      },
-    })
-    return { result, asked }
+  /** The preview's auxiliary entries naming the resources in `names`, shaped as Checkly returns them. */
+  const auxiliaryOf = (names: ReferencedNames): AuxiliaryResourceSync[] => [
+    ...Object.entries(names['alert-channel'] ?? {}).map(([id, name]) => ({
+      type: 'alert-channel', physicalId: Number(id), payload: { id: Number(id), name },
+    })),
+    ...Object.entries(names['private-location'] ?? {}).map(([id, name]) => ({
+      type: 'private-location', physicalId: id, payload: { id, name, slugName: `slug-${id}` },
+    })),
+  ]
+
+  /** A plan that names its `fromId()` elements from `auxiliary`, the entries naming `NAMES` by default. */
+  function named (diff: DiffEntry[], auxiliary: AuxiliaryResourceSync[] = auxiliaryOf(NAMES)) {
+    return planWriteBack({ diff: [...diff, ...KNOWN], project, cwd: dir, auxiliary, nameReferences: true })
   }
 
   const addChannel = (id: string) => checkEntry([unmanaged('alertChannels', { $id: id }, channel({ $id: id }))])
 
   it('names an element added to a multi-line list, with and without a trailing comma', async () => {
     await declareCheck('\n  alertChannels: [\n    emailChannel,\n  ],', { alertChannels: [email] })
-    const { result, asked } = await named([addChannel('99')])
-    expect(asked).toEqual([{ 'alert-channel': ['99'], 'private-location': [] }])
+    const result = await named([addChannel('99')])
     expect(result.nameable).toEqual({ 'alert-channel': ['99'], 'private-location': [] })
     expect(written(result)).toEqual([['alertChannels', '[\n    emailChannel,\n  ]',
       '[\n    emailChannel,\n    AlertChannel.fromId(99), // On-call Slack\n  ]', undefined]])
 
     await declareCheck('\n  alertChannels: [\n    emailChannel\n  ],', { alertChannels: [email] })
     const bare = await named([addChannel('99')])
-    expect(bare.result.files[0].text).toContain(
+    expect(bare.files[0].text).toContain(
       '  alertChannels: [\n    emailChannel,\n    AlertChannel.fromId(99) // On-call Slack\n  ],')
   })
 
-  it('writes no name into a one-line list, though the id was asked for', async () => {
+  it('writes no name into a one-line list, though the id is nameable', async () => {
     await declareCheck('\n  alertChannels: [emailChannel],', { alertChannels: [email] })
-    const { result, asked } = await named([addChannel('99')])
-    expect(asked).toEqual([{ 'alert-channel': ['99'], 'private-location': [] }])
+    const result = await named([addChannel('99')])
+    expect(result.nameable).toEqual({ 'alert-channel': ['99'], 'private-location': [] })
     expect(written(result)).toEqual([
       ['alertChannels', '[emailChannel]', '[emailChannel, AlertChannel.fromId(99)]', undefined],
     ])
@@ -764,8 +763,8 @@ describe('the names of fromId() elements', () => {
   it('names every fromId() element of a new list, and never a construct of the project', async () => {
     Session.checkDefaults = { alertChannels: [email, AlertChannel.fromId(5)] }
     await declareCheck('', {})
-    const { result, asked } = await named([addChannel('99')])
-    expect(asked).toEqual([{ 'alert-channel': ['99', '5'], 'private-location': [] }])
+    const result = await named([addChannel('99')])
+    expect(result.nameable).toEqual({ 'alert-channel': ['99', '5'], 'private-location': [] })
     expect(result.skipped.map(describeSkip)).toEqual([])
     const list = '[\n    emailChannel,\n    AlertChannel.fromId(5), // Ops email\n'
       + '    AlertChannel.fromId(99), // On-call Slack\n  ]'
@@ -779,7 +778,7 @@ import { emailChannel } from './channels'
 
 new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
 `, () => new ApiCheck('api', { name: 'API', request }))
-    const { result } = await named([addChannel('99')])
+    const result = await named([addChannel('99')])
     expect(result.skipped.map(describeSkip)).toEqual([])
     expect(written(result)).toEqual([
       ['alertChannels', undefined, '[emailChannel, AlertChannel.fromId(99)]', undefined],
@@ -789,36 +788,60 @@ new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method
   it('names a private location', async () => {
     Session.privateLocations = [{ id: 'pl-office', slugName: 'office' }] as typeof Session.privateLocations
     await declareCheck('\n  privateLocations: [\n    \'office\',\n  ],', { privateLocations: ['office'] })
-    const { result, asked } = await named([checkEntry([
+    const result = await named([checkEntry([
       unmanaged('privateLocations', { $id: 'pl-new' }, location({ $id: 'pl-new' })),
     ])])
-    expect(asked).toEqual([{ 'alert-channel': [], 'private-location': ['pl-new'] }])
+    expect(result.nameable).toEqual({ 'alert-channel': [], 'private-location': ['pl-new'] })
     expect(result.files[0].text).toContain(
       '  privateLocations: [\n    \'office\',\n    PrivateLocation.fromId(\'pl-new\'), // Office DC\n  ],')
   })
 
-  it('writes an element without a name the lookup does not give, or when it fails', async () => {
+  it('writes an element without a name no auxiliary entry gives', async () => {
     await declareCheck('\n  alertChannels: [\n    emailChannel,\n  ],', { alertChannels: [email] })
     const unknown = await named([addChannel('77')])
-    expect(unknown.result.files[0].text).toContain('    AlertChannel.fromId(77),\n  ],')
-    const failed = await named([addChannel('99')], new Error('403'))
-    expect(failed.asked).toHaveLength(1)
-    expect(failed.result.files[0].text).toContain('    AlertChannel.fromId(99),\n  ],')
+    expect(unknown.files[0].text).toContain('    AlertChannel.fromId(77),\n  ],')
+    // A preview without auxiliary resources, as an API that does not name them returns.
+    const none = await planWriteBack({ diff: [addChannel('99'), ...KNOWN], project, cwd: dir, nameReferences: true })
+    expect(none.files[0].text).toContain('    AlertChannel.fromId(99),\n  ],')
+  })
+
+  it('writes an element without a name when nameReferences is not set', async () => {
+    await declareCheck('\n  alertChannels: [\n    emailChannel,\n  ],', { alertChannels: [email] })
+    const result = await planWriteBack({
+      diff: [addChannel('99'), ...KNOWN], project, cwd: dir, auxiliary: auxiliaryOf(NAMES),
+    })
+    expect(result.nameable).toEqual({ 'alert-channel': ['99'], 'private-location': [] })
+    expect(result.files[0].text).toContain('    AlertChannel.fromId(99),\n  ],')
+  })
+
+  it('skips malformed auxiliary entries without failing', async () => {
+    await declareCheck('\n  alertChannels: [\n    emailChannel,\n  ],', { alertChannels: [email] })
+    const malformed = [
+      null,
+      { type: 'alert-channel', physicalId: 99 },
+      { type: 'alert-channel', physicalId: 99, payload: null },
+      { type: 'alert-channel', physicalId: 99, payload: { id: 99, name: '' } },
+      { type: 'alert-channel', physicalId: 99, payload: { id: 99, name: 42 } },
+      { type: 'alert-channel', payload: { id: { nested: 99 }, name: 'Object id' } },
+      { type: 'private-location', physicalId: 99, payload: { id: 99, name: 'Wrong type' } },
+      { type: 'status-page', physicalId: '99', payload: { id: 99, name: 'Status page' } },
+    ] as unknown as AuxiliaryResourceSync[]
+    const result = await named([addChannel('99')], malformed)
+    expect(result.files[0].text).toContain('    AlertChannel.fromId(99),\n  ],')
   })
 
   it('asks for nothing when no element is written as fromId()', async () => {
     await declareCheck('\n  alertChannels: [\n    emailChannel,\n  ],', { alertChannels: [email] })
-    const { result, asked } = await named([checkEntry([
+    const result = await named([checkEntry([
       unmanaged('alertChannels', { $ref: 'pager' }, channel({ $ref: 'pager' })),
     ])])
-    expect(asked).toEqual([])
     expect(result.nameable).toEqual({ 'alert-channel': [], 'private-location': [] })
     expect(result.files[0].text).toContain('    emailChannel,\n    pagerChannel,\n  ],')
   })
 
   it('writes a name holding line breaks on the element\'s line', async () => {
     await declareCheck('\n  alertChannels: [\n    emailChannel,\n  ],', { alertChannels: [email] })
-    const { result } = await named([addChannel('99')], { 'alert-channel': { 99: 'On-call\nSlack */' } })
+    const result = await named([addChannel('99')], auxiliaryOf({ 'alert-channel': { 99: 'On-call\nSlack */' } }))
     expect(result.files[0].text).toContain('    AlertChannel.fromId(99), // On-call Slack */\n  ],')
   })
 
@@ -829,7 +852,7 @@ new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method
     const first = await planWriteBack(options)
     const file = first.files[0].path
     await fs.writeFile(file, first.files[0].original.replace('name: \'API\'', 'name: \'Edited\''), 'utf8')
-    const second = await planWriteBack({ ...options, nameReferences: () => Promise.resolve(NAMES) })
+    const second = await planWriteBack({ ...options, auxiliary: auxiliaryOf(NAMES), nameReferences: true })
     expect(second.files[0].original).toBe(first.files[0].original)
     expect(second.files[0].text).toBe(first.files[0].text.replace('fromId(99),', 'fromId(99), // On-call Slack'))
   })
@@ -838,7 +861,7 @@ new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method
     await declareCheck('\n  alertChannels: [\n    emailChannel,\n    AlertChannel.fromId(99), // On-call Slack\n  ],', {
       alertChannels: [email, AlertChannel.fromId(99)],
     }, 'import { AlertChannel, ApiCheck } from \'checkly/constructs\'\nimport { emailChannel } from \'./channels\'')
-    const { result } = await named([checkEntry([removedRemotely('alertChannels', { $id: '99' }, channel({ $id: '99' }))], {
+    const result = await named([checkEntry([removedRemotely('alertChannels', { $id: '99' }, channel({ $id: '99' }))], {
       channels: [11],
     })])
     expect(result.skipped.map(describeSkip)).toEqual([])

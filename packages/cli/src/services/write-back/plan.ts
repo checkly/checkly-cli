@@ -142,13 +142,13 @@ export interface WriteBackOptions {
   /** The preview's auxiliary resources (`ProjectPreviewResponse.auxiliary`); see `WriteBackReferencesOptions`. */
   auxiliary?: readonly AuxiliaryResourceSync[]
   /**
-   * Looks up the names of the resources a new list element spells as
-   * `fromId()` (`WriteBackPlan.nameable`), which the element then carries
-   * as a trailing line comment where its list is laid out one element per
-   * line. Called at most once, and only when there is an id to name; a
-   * rejection, or an id it leaves out, writes the element without a name.
+   * Whether a new list element spelled as `fromId()` (`WriteBackPlan.nameable`)
+   * carries the resource's name as a trailing line comment where its list is
+   * laid out one element per line. The names come from `auxiliary`'s
+   * `alert-channel` and `private-location` entries; an id without a usable
+   * entry writes the element without a name.
    */
-  nameReferences?: (ids: NameableReferences) => Promise<Pick<ReferencedNames, 'alert-channel' | 'private-location'>>
+  nameReferences?: boolean
   /**
    * The files to plan from; a fresh `WriteBackFiles` by default. Plans given
    * the same instance read the same texts.
@@ -247,8 +247,8 @@ export interface WriteBackPlan {
   /**
    * The resources the project does not declare that the new elements of an
    * `alertChannels` or `privateLocations` list name by `fromId()`: the ids
-   * `WriteBackOptions.nameReferences` is asked to name, listed whether or
-   * not it was given.
+   * `WriteBackOptions.nameReferences` names, listed whether or not it was
+   * set.
    */
   nameable: NameableReferences
 }
@@ -2202,6 +2202,38 @@ function propertyEdits (
   return { edits, refused }
 }
 
+/**
+ * The names of the `nameable` resources among the preview's auxiliary
+ * `alert-channel` and `private-location` entries, keyed by id as `nameable`
+ * lists them. An entry without an id or a non-empty string name is ignored,
+ * so its element is written without one: the names are a courtesy to the
+ * reader, never a reason to fail.
+ */
+function auxiliaryNames (
+  auxiliary: readonly AuxiliaryResourceSync[] | undefined,
+  nameable: NameableReferences,
+): Pick<ReferencedNames, 'alert-channel' | 'private-location'> {
+  const names: Record<keyof NameableReferences, Record<string, string>> = {
+    'alert-channel': {},
+    'private-location': {},
+  }
+  const entries: readonly AuxiliaryResourceSync[] = Array.isArray(auxiliary) ? auxiliary : []
+  for (const entry of entries) {
+    if (entry?.type !== 'alert-channel' && entry?.type !== 'private-location') {
+      continue
+    }
+    const id: unknown = entry.payload?.id ?? entry.physicalId
+    const name: unknown = entry.payload?.name
+    if ((typeof id !== 'string' && typeof id !== 'number') || typeof name !== 'string' || name === '') {
+      continue
+    }
+    if (nameable[entry.type].includes(String(id))) {
+      names[entry.type][String(id)] = name
+    }
+  }
+  return names
+}
+
 export async function planWriteBack ({
   diff, project, cwd, auxiliary, nameReferences, files: read = new WriteBackFiles(),
 }: WriteBackOptions): Promise<WriteBackPlan> {
@@ -2267,9 +2299,7 @@ export async function planWriteBack ({
     ? new WriteBackReferences({ diff, project, cwd, auxiliary, sources: read.sources })
     : undefined
   const nameable = await nameableReferences(byFile, references, read)
-  const referencedNames = nameReferences === undefined || Object.values(nameable).every(ids => ids.length === 0)
-    ? undefined
-    : await nameReferences(nameable).catch(() => undefined)
+  const referencedNames = nameReferences === true ? auxiliaryNames(auxiliary, nameable) : undefined
   const files: WriteBackPlan['files'] = []
   const applied: WriteBackLine[] = []
   const constructs: WriteBackConstruct[] = []

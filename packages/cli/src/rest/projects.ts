@@ -159,9 +159,16 @@ export interface ProjectPreviewResponse {
   planToken: string
   diff: DiffEntry[]
   /**
-   * Under `detail: 'full'`: the status pages the maintenance windows' `before`
-   * payloads link (`status-page`, with the payload `{ id, name, version }`),
-   * so a rendering refers to each with the class of its version.
+   * Under `detail: 'full'`, the account data the plan refers to, one entry
+   * per resource of each requested type (absent from an API that predates a
+   * type):
+   * - `status-page`: the pages the maintenance windows' `before` payloads
+   *   link, payload `{ id, name, version }`, so a rendering refers to each
+   *   with the class of its version;
+   * - `alert-channel`: the channels the plan names by id, payload
+   *   `{ id, name }` with the name Checkly shows for the channel;
+   * - `private-location`: the locations the plan names by id, payload
+   *   `{ id, name, slugName }`.
    */
   auxiliary?: AuxiliaryResourceSync[]
 }
@@ -699,8 +706,12 @@ class Projects extends RestResource {
     }
     // The deployed side a full preview renders refers to the status pages its
     // maintenance windows link; their versions pick the construct to name them by.
+    // The alert channels and private locations it refers to by id come with
+    // their names, which code written from the preview shows beside `fromId()`.
     if (detail === 'full') {
-      query.set('auxiliaryTypes', 'status-page')
+      for (const type of ['status-page', 'alert-channel', 'private-location']) {
+        query.append('auxiliaryTypes', type)
+      }
     }
 
     for (let attempt = 1; ; attempt++) {

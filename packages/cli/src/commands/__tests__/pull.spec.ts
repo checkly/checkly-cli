@@ -11,8 +11,6 @@ vi.mock('../../helpers/cli-mode', () => ({
 vi.mock('../../rest/api', () => ({
   runtimes: { getAll: vi.fn().mockResolvedValue([]) },
   projects: { preview: vi.fn(), deploy: vi.fn() },
-  alertChannels: { get: vi.fn().mockRejectedValue(new Error('not found')) },
-  privateLocations: { getAll: vi.fn().mockRejectedValue(new Error('not found')) },
   validateAuthentication: vi.fn().mockResolvedValue({ name: 'Test Account' }),
 }))
 
@@ -57,7 +55,11 @@ vi.mock('prompts', () => ({
 
 vi.mock('../../services/write-back/plan', async importOriginal => {
   const original = await importOriginal<typeof import('../../services/write-back/plan.js')>()
-  return { ...original, applyWriteBack: vi.fn(original.applyWriteBack) }
+  return {
+    ...original,
+    applyWriteBack: vi.fn(original.applyWriteBack),
+    planWriteBack: vi.fn(original.planWriteBack),
+  }
 })
 
 import prompts from 'prompts'
@@ -65,10 +67,12 @@ import prompts from 'prompts'
 import { detectCliMode } from '../../helpers/cli-mode.js'
 import * as api from '../../rest/api.js'
 import { ValidationError } from '../../rest/errors.js'
-import { type DiffEntry, ProjectPlanDisabledError, ProjectPreviewNotSupportedError } from '../../rest/projects.js'
+import {
+  type AuxiliaryResourceSync, type DiffEntry, ProjectPlanDisabledError, ProjectPreviewNotSupportedError,
+} from '../../rest/projects.js'
 import { Ok } from '../../services/check-parser/package-files/result.js'
 import { parseProject } from '../../services/project-parser.js'
-import { applyWriteBack, setIdentityDigest } from '../../services/write-back/plan.js'
+import { applyWriteBack, planWriteBack, setIdentityDigest } from '../../services/write-back/plan.js'
 import { AlertChannel } from '../../constructs/alert-channel.js'
 import { AlertChannelSubscription } from '../../constructs/alert-channel-subscription.js'
 import { EmailAlertChannel } from '../../constructs/email-alert-channel.js'
@@ -155,8 +159,8 @@ function createCommandContext (given: Record<string, unknown> = {}) {
   })
 }
 
-function planResolves (diff: DiffEntry[]) {
-  vi.mocked(api.projects.preview).mockResolvedValue({ planToken: PLAN_TOKEN, diff })
+function planResolves (diff: DiffEntry[], auxiliary?: AuxiliaryResourceSync[]) {
+  vi.mocked(api.projects.preview).mockResolvedValue({ planToken: PLAN_TOKEN, diff, auxiliary })
 }
 
 describe('pull', () => {
@@ -239,9 +243,8 @@ describe('pull', () => {
       'Review with `git diff`, then run `npx checkly deploy` to record the pulled state.')
     expect(api.projects.deploy).not.toHaveBeenCalled()
     expect(storeBundle).not.toHaveBeenCalled()
-    // Nothing is written as `fromId()`, so there is no name to read.
-    expect(api.alertChannels.get).not.toHaveBeenCalled()
-    expect(api.privateLocations.getAll).not.toHaveBeenCalled()
+    // Nothing is written as `fromId()`, so one plan without names does.
+    expect(planWriteBack).toHaveBeenCalledOnce()
   })
 
   it('writes nothing when the user declines', async () => {
@@ -457,30 +460,29 @@ describe('pull', () => {
           origin: 'unmanaged', foldedInto: { type: 'check', logicalId: 'api' },
         } satisfies DiffEntry,
       ]
-      const named = (name: string) =>
-        vi.mocked(api.alertChannels.get).mockResolvedValueOnce({ id: 9, type: 'SLACK', name, config: {} })
+      /** The preview's auxiliary entry naming channel 9. */
+      const named = (name: string): AuxiliaryResourceSync[] =>
+        [{ type: 'alert-channel', physicalId: 9, payload: { id: 9, name } }]
 
       it('names an alert channel it adds to a multi-line list by fromId()', async () => {
         await declareChannels('alertChannels: [\n    AlertChannel.fromId(7),\n  ]', [7])
-        planResolves(addition())
-        named('On-call Slack')
+        planResolves(addition(), named('On-call Slack'))
         const ctx = createCommandContext({ force: true })
 
         await Pull.prototype.run.call(ctx as any)
 
         expect(await fs.readFile(file, 'utf8')).toContain(
           '  alertChannels: [\n    AlertChannel.fromId(7),\n    AlertChannel.fromId(9), // On-call Slack\n  ],\n')
-        expect(api.alertChannels.get).toHaveBeenCalledTimes(1)
-        expect(api.alertChannels.get).toHaveBeenCalledWith(9)
-        expect(api.privateLocations.getAll).not.toHaveBeenCalled()
+        // The first plan, which the token is taken from, carries no names.
+        const nameReferences = vi.mocked(planWriteBack).mock.calls.map(([options]) => options.nameReferences)
+        expect(nameReferences).toEqual([undefined, true])
       })
 
       it('confirms a pinned pull whose names changed since, writing the names it reads now', async () => {
         await declareChannels('alertChannels: [\n    AlertChannel.fromId(7),\n  ]', [7])
-        planResolves(addition())
-        named('Before')
+        planResolves(addition(), named('Before'))
         const token = await pinnedToken()
-        named('After')
+        planResolves(addition(), named('After'))
         const ctx = createCommandContext({ 'force': true, 'plan-token': token })
 
         await Pull.prototype.run.call(ctx as any)
@@ -490,12 +492,14 @@ describe('pull', () => {
 
       it('plans the named edits from the texts the token covers, leaving a file edited meanwhile alone', async () => {
         await declareChannels('alertChannels: [\n    AlertChannel.fromId(7),\n  ]', [7])
-        planResolves(addition())
+        planResolves(addition(), named('On-call Slack'))
         const edited = (await fs.readFile(file, 'utf8')).replace('name: \'API\'', 'name: \'Edited\'')
         // The file changes on disk after the plan the token is taken from read it.
-        vi.mocked(api.alertChannels.get).mockImplementationOnce(async () => {
+        const plan = vi.mocked(planWriteBack).getMockImplementation()!
+        vi.mocked(planWriteBack).mockImplementationOnce(async options => {
+          const unnamed = await plan(options)
           await fs.writeFile(file, edited, 'utf8')
-          return { id: 9, type: 'SLACK', name: 'On-call Slack', config: {} }
+          return unnamed
         })
         const ctx = createCommandContext({ force: true })
 
@@ -507,10 +511,9 @@ describe('pull', () => {
         expect(await fs.readFile(file, 'utf8')).toBe(edited)
       })
 
-      it('writes the element without a name when the channel cannot be read', async () => {
+      it('writes the element without a name when the preview names no channel', async () => {
         await declareChannels('alertChannels: [\n    AlertChannel.fromId(7),\n  ]', [7])
         planResolves(addition())
-        vi.mocked(api.alertChannels.get).mockRejectedValueOnce(new Error('403'))
         const ctx = createCommandContext({ force: true })
 
         await Pull.prototype.run.call(ctx as any)

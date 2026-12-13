@@ -43,7 +43,6 @@ import {
 import { nodeVersionLines, nodeVersionRequests } from '../services/deploy-diff/node-versions.js'
 import { formatWriteBackSkipped, formatWriteBackUpdated } from '../services/write-back/output.js'
 import { applyWriteBack, hasWritableChanges, planWriteBack } from '../services/write-back/plan.js'
-import { fetchReferencedNames } from '../services/write-back/reference-names.js'
 import type { CommandAlternative } from '../helpers/command-preview.js'
 import { detectCliMode } from '../helpers/cli-mode.js'
 import type { Project } from '../constructs/project.js'
@@ -111,11 +110,7 @@ function writeBackAlternatives (
     title: 'Update my code with the changes made in Checkly (deploys nothing)',
     run: async () => {
       const cwd = process.cwd()
-      // Only the chosen alternative reads the names of the resources it
-      // writes as `fromId()`; a deploy alone makes no such request.
-      const writeBack = await planWriteBack({
-        diff, project, cwd, auxiliary, nameReferences: ids => fetchReferencedNames(ids, api),
-      })
+      const writeBack = await planWriteBack({ diff, project, cwd, auxiliary, nameReferences: true })
       const skipped = writeBack.skipped.length > 0 ? formatWriteBackSkipped({ writeBack, project, cwd }) : undefined
       // Sets the outcome apart from the question above it, on stderr.
       command.logToStderr()
