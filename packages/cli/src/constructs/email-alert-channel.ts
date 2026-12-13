@@ -1,7 +1,7 @@
-import { AlertChannel, AlertChannelProps } from './alert-channel.js'
+import { AlertChannel, AlertChannelProps, ErrorsNotificationProps } from './alert-channel.js'
 import { Session } from './session.js'
 
-export interface EmailAlertChannelProps extends AlertChannelProps {
+export interface EmailAlertChannelProps extends AlertChannelProps, ErrorsNotificationProps {
   /**
    * The email address where to send the alert notifications.
    */

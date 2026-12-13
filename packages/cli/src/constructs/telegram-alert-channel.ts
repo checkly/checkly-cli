@@ -1,7 +1,7 @@
 import { WebhookAlertChannel } from './webhook-alert-channel.js'
-import { AlertChannelProps } from './alert-channel.js'
+import { AlertChannelProps, ErrorsNotificationProps } from './alert-channel.js'
 
-export interface TelegramAlertChannelProps extends AlertChannelProps {
+export interface TelegramAlertChannelProps extends AlertChannelProps, ErrorsNotificationProps {
   /**
    * Friendly name to recognise the integration.
    */

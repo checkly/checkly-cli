@@ -1,4 +1,4 @@
-import { AlertChannel, AlertChannelProps } from './alert-channel.js'
+import { AlertChannel, AlertChannelProps, ErrorsNotificationProps } from './alert-channel.js'
 import { AlertChannelIntegration, OPSGENIE_INTEGRATION } from './internal/integrations.js'
 import { Session } from './session.js'
 
@@ -6,7 +6,7 @@ export type OpsgeniePriority = 'P1' | 'P2' | 'P3' | 'P4' | 'P5'
 
 export type OpsgenieRegion = 'EU' | 'US'
 
-export interface OpsgenieAlertChannelProps extends AlertChannelProps {
+export interface OpsgenieAlertChannelProps extends AlertChannelProps, ErrorsNotificationProps {
   /**
    * Friendly name to recognise the integration.
    */

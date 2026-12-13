@@ -1,4 +1,4 @@
-import { AlertChannel, AlertChannelProps } from './alert-channel.js'
+import { AlertChannel, AlertChannelProps, ErrorsNotificationProps } from './alert-channel.js'
 import {
   AlertChannelIntegration,
   CORALOGIX_INTEGRATION,
@@ -18,7 +18,7 @@ import { HttpRequestMethod } from './http-request.js'
 import { QueryParam } from './query-param.js'
 import { Session } from './session.js'
 
-export interface WebhookAlertChannelProps extends AlertChannelProps {
+export interface WebhookAlertChannelProps extends AlertChannelProps, ErrorsNotificationProps {
   /**
    * Friendly name to recognise the integration.
    */

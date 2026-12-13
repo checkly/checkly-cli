@@ -1,9 +1,9 @@
-import { AlertChannel, AlertChannelProps } from './alert-channel.js'
+import { AlertChannel, AlertChannelProps, ErrorsNotificationProps } from './alert-channel.js'
 import { AlertChannelIntegration, SLACK_INTEGRATION } from './internal/integrations.js'
 import { Diagnostics, ErrorDiagnostic } from './diagnostics.js'
 import { Session } from './session.js'
 
-export interface SlackAppAlertChannelProps extends AlertChannelProps {
+export interface SlackAppAlertChannelProps extends AlertChannelProps, ErrorsNotificationProps {
   /**
    * List of Slack #channels, channel IDs (such as C0123456789) or @handles to notify.
    * Private channels require the Checkly app to be invited first.

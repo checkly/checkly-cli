@@ -43,6 +43,10 @@ export class PhoneCallAlertChannel extends AlertChannel {
     return `PhoneCallAlertChannel:${this.logicalId}`
   }
 
+  protected supportsErrorsNotifications (): boolean {
+    return false
+  }
+
   protected integration (): AlertChannelIntegration {
     return PHONE_CALL_INTEGRATION
   }

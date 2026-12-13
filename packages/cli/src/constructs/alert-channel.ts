@@ -3,6 +3,7 @@ import {
   IntegrationNotEntitledDiagnostic,
   InvalidPropertyValueDiagnostic,
   RequiredPropertyDiagnostic,
+  UnsupportedPropertyDiagnostic,
 } from './construct-diagnostics.js'
 import { Diagnostics } from './diagnostics.js'
 import type { AlertChannelIntegration } from './internal/integrations.js'
@@ -75,6 +76,39 @@ export interface AlertChannelProps {
 }
 
 /**
+ * Which Errors events notify an alert channel. Every alert channel type
+ * accepts these except SMS and phone call, which never receive Errors
+ * notifications.
+ */
+export interface ErrorsNotificationProps {
+  /**
+   * Determines if an Errors notification should be sent when a new error group
+   * is created.
+   *
+   * When unset, Checkly applies its default: on for every channel.
+   */
+  sendErrorGroupCreated?: boolean
+
+  /**
+   * Determines if an Errors notification should be sent when a resolved error
+   * group occurs again.
+   *
+   * When unset, Checkly applies its default: on for every channel.
+   */
+  sendErrorGroupRegression?: boolean
+
+  /**
+   * Determines if an Errors notification should be sent when an error group is
+   * resolved.
+   *
+   * When unset, Checkly applies its default: on for PagerDuty and Opsgenie
+   * channels, and for webhook channels whose Errors template reads
+   * `{{ALERT_STATUS}}`; off for every other channel.
+   */
+  sendErrorGroupResolved?: boolean
+}
+
+/**
  * Creates a reference to an existing Alert Channel.
  *
  * References link existing resources to a project without managing them.
@@ -144,6 +178,9 @@ export abstract class AlertChannel extends Construct {
   sendDegraded?: boolean
   sslExpiry?: boolean
   sslExpiryThreshold?: number
+  sendErrorGroupCreated?: boolean
+  sendErrorGroupRegression?: boolean
+  sendErrorGroupResolved?: boolean
 
   static readonly __checklyType = 'alert-channel'
 
@@ -153,13 +190,16 @@ export abstract class AlertChannel extends Construct {
    * @param logicalId unique project-scoped resource name identification
    * @param props alert channel configuration properties
    */
-  constructor (logicalId: string, props: AlertChannelProps) {
+  constructor (logicalId: string, props: AlertChannelProps & ErrorsNotificationProps) {
     super(AlertChannel.__checklyType, logicalId)
     this.sendRecovery = props.sendRecovery
     this.sendFailure = props.sendFailure
     this.sendDegraded = props.sendDegraded
     this.sslExpiry = props.sslExpiry
     this.sslExpiryThreshold = props.sslExpiryThreshold
+    this.sendErrorGroupCreated = props.sendErrorGroupCreated
+    this.sendErrorGroupRegression = props.sendErrorGroupRegression
+    this.sendErrorGroupResolved = props.sendErrorGroupResolved
   }
 
   /**
@@ -228,10 +268,36 @@ export abstract class AlertChannel extends Construct {
     return undefined
   }
 
+  /**
+   * @internal Overridden by the SMS and phone call channels, which never
+   * receive Errors notifications. Not part of the public constructs API.
+   */
+  protected supportsErrorsNotifications (): boolean {
+    return true
+  }
+
   async validate (diagnostics: Diagnostics): Promise<void> {
     await super.validate(diagnostics)
 
     this.#validateIntegrationEntitlement(diagnostics)
+    this.#validateErrorsNotificationProps(diagnostics)
+  }
+
+  // The props types of channels without Errors notifications leave the
+  // flags out, but plain JavaScript, a type assertion or a loader that skips
+  // type checking can still set them.
+  #validateErrorsNotificationProps (diagnostics: Diagnostics): void {
+    if (this.supportsErrorsNotifications()) {
+      return
+    }
+    for (const property of ['sendErrorGroupCreated', 'sendErrorGroupRegression', 'sendErrorGroupResolved'] as const) {
+      if (this[property] !== undefined) {
+        diagnostics.add(new UnsupportedPropertyDiagnostic(
+          property,
+          new Error('This alert channel type does not receive Errors notifications.'),
+        ))
+      }
+    }
   }
 
   /**
@@ -262,6 +328,11 @@ export abstract class AlertChannel extends Construct {
       sendDegraded: this.sendDegraded ?? false,
       sslExpiry: this.sslExpiry ?? false,
       sslExpiryThreshold: this.sslExpiryThreshold ?? 30,
+      // The Errors defaults depend on the channel type and configuration, so
+      // an unset flag is sent as null, which Checkly resolves to its default.
+      sendErrorGroupCreated: this.sendErrorGroupCreated ?? null,
+      sendErrorGroupRegression: this.sendErrorGroupRegression ?? null,
+      sendErrorGroupResolved: this.sendErrorGroupResolved ?? null,
     }
   }
 }

@@ -226,9 +226,14 @@ describe('PlaywrightCheckCodegen', () => {
     expect(source).not.toContain('playwrightConfigPath')
   })
 
-  it('leaves out an engine without a version', async () => {
+  it('leaves out a Node engine without a version', async () => {
     const source = await render(suite({ engine: 'node', engineVersion: null }))
     expect(source).not.toContain('engine')
+  })
+
+  it('prints a Bun engine without a version as the newest Bun 1.x', async () => {
+    const source = await render(suite({ engine: 'bun', engineVersion: null }))
+    expect(source).toContain('engine: Engine.bun(\'1\')')
   })
 
   it('prints an engine the construct does not offer as a plain object', async () => {

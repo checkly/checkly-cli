@@ -234,6 +234,50 @@ describe('StatusPageV3 codegen', () => {
     expect(source).toContain('cards: []')
   })
 
+  it('generates a v2 page\'s light and dark logos', async () => {
+    const sources = await generate(rootDirectory, [
+      {
+        type: 'status-page',
+        logicalId: 'legacy',
+        payload: {
+          id: PAGE_ID,
+          version: 2,
+          name: 'Legacy',
+          url: 'legacy',
+          cards: [],
+          logo: 'https://acme.example/logo.png',
+          logoDark: 'https://acme.example/logo-dark.png',
+        },
+      },
+    ])
+
+    const source = sources['resources/status-pages/legacy.check.ts']
+    expect(source).toContain('logo: \'https://acme.example/logo.png\'')
+    expect(source).toContain('logoDark: \'https://acme.example/logo-dark.png\'')
+  })
+
+  it('leaves a v2 page\'s dark logo out when the page has none', async () => {
+    const sources = await generate(rootDirectory, [
+      {
+        type: 'status-page',
+        logicalId: 'legacy',
+        payload: {
+          id: PAGE_ID,
+          version: 2,
+          name: 'Legacy',
+          url: 'legacy',
+          cards: [],
+          logo: 'https://acme.example/logo.png',
+          logoDark: null,
+        },
+      },
+    ])
+
+    const source = sources['resources/status-pages/legacy.check.ts']
+    expect(source).toContain('logo: \'https://acme.example/logo.png\'')
+    expect(source).not.toContain('logoDark')
+  })
+
   it('describes each generation distinctly', () => {
     const codegen = new ConstructCodegen(new Program({
       rootDirectory,

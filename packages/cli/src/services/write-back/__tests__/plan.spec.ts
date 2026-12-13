@@ -1491,7 +1491,8 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
       diff: [
         channel('email', { address: 'x@b.c' }, [
           remote('/config/address', 'a@b.c', 'x@b.c'), remote('/sendRecovery', true, false), remote('/type', 'EMAIL', 'SLACK'),
-        ], { sendRecovery: false }),
+          remote('/sendErrorGroupResolved', null, true),
+        ], { sendRecovery: false, sendErrorGroupResolved: true }),
         // A change at a credential arrives as a secret; the value is never in `before`.
         channel('slack', { url: '', channel: '#alerts' }, [
           remote('/config/channel', '#ops', '#alerts'), remote('/config/url', { $masked: 'same' }, { $masked: 'changed' }, true),
@@ -1514,7 +1515,7 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
         channel('pagerduty', { account: 'acc2', serviceKey: '' }, [
           remote('/config/account', 'acc', 'acc2'), remote('/config/serviceKey', 'a', 'b'),
         ]),
-        channel('sms', { number: '+2' }, [remote('/config/number', '+1', '+2')]),
+        channel('sms', { number: '+2' }, [remote('/config/number', '+1', '+2'), remote('/sendErrorGroupCreated', null, true)]),
         channel('call', { number: '+2', name: 'Call' }, [remote('/config/number', '+1', '+2'), remote('/config/name', null, 'Call')]),
         channel('teams', { url: '', template: '{"x":1}', method: 'GET', webhookType: 'WEBHOOK_MSTEAMS' }, [
           remote('/config/template', '{}', '{"x":1}'), remote('/config/method', 'POST', 'GET'),
@@ -1540,6 +1541,7 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
       'alert-channel webhook2 headers: contains a locked or secret value that Checkly does not return',
       'alert-channel opsgenie /config/apiKey: a secret changed; Checkly does not return its value',
       'alert-channel pagerduty serviceKey: contains a locked or secret value that Checkly does not return',
+      'alert-channel sms /sendErrorGroupCreated: this alert channel type does not receive Errors notifications',
       'alert-channel teams /config/method: fixed by the construct; it cannot be changed in the code',
       'alert-channel teams /config/webhookType: fixed by the construct; it cannot be changed in the code',
       'alert-channel telegram /config/template: built from chatId, messageThreadId and payload; edit them by hand',
@@ -1549,6 +1551,7 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
     expect(plan.applied.map(line => [line.logicalId, line.property, line.previous, line.rendered])).toEqual([
       ['email', 'address', '\'a@b.c\'', '\'x@b.c\''],
       ['email', 'sendRecovery', undefined, 'false'],
+      ['email', 'sendErrorGroupResolved', undefined, 'true'],
       ['slack', 'channel', '\'#ops\'', '\'#alerts\''],
       ['slackapp', 'slackChannels', '[\'C1\']', '[\'C1\', \'C2\']'],
       ['webhook', 'method', '\'POST\'', '\'PUT\''],
@@ -1566,7 +1569,7 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
     const text = plan.files[0].text
     expect(text).toContain('new SmsAlertChannel(\'sms\', { phoneNumber: \'+2\', name: \'Sms\' })')
     expect(text).toContain('new PhoneCallAlertChannel(\'call\', { phoneNumber: \'+2\', name: \'Call\' })')
-    expect(text).toContain('new EmailAlertChannel(\'email\', { address: \'x@b.c\', sendRecovery: false })')
+    expect(text).toContain('new EmailAlertChannel(\'email\', { address: \'x@b.c\', sendRecovery: false, sendErrorGroupResolved: true })')
   })
 
   it('writes private locations, dashboards, maintenance windows and status pages', async () => {
@@ -1647,8 +1650,11 @@ new StatusPageV3AutomationRule('rule', {
         entry('maintenance-window', 'mw2', { repeatInterval: 2, repeatUnit: 'WEEK' }, [
           remote('/repeatInterval', 1, 2), remote('/repeatUnit', 'DAY', 'WEEK'),
         ]),
-        entry('status-page', 'v2', { name: 'V2 renamed', cards: [{ name: 'Card 2' }] }, [
-          remote('/name', 'V2', 'V2 renamed'), remote('/cards/0/name', 'Card', 'Card 2'),
+        entry('status-page', 'v2', {
+          name: 'V2 renamed', logoDark: 'https://example.com/dark.png', cards: [{ name: 'Card 2' }],
+        }, [
+          remote('/name', 'V2', 'V2 renamed'), remote('/logoDark', null, 'https://example.com/dark.png'),
+          remote('/cards/0/name', 'Card', 'Card 2'),
         ]),
         entry('status-page', 'v3', {
           version: 3, themeColors: { light: { bodyBackgroundColor: '#000' }, dark: { bodyBackgroundColor: '#111' } },
@@ -1691,6 +1697,7 @@ new StatusPageV3AutomationRule('rule', {
       ['mw', 'repeatUnit', '\'DAY\'', '\'WEEK\''],
       ['mw', 'repeatEndsAt', undefined, 'new Date(\'2026-03-01T00:00:00.000Z\')'],
       ['v2', 'name', '\'V2\'', '\'V2 renamed\''],
+      ['v2', 'logoDark', undefined, '\'https://example.com/dark.png\''],
       ['v3', 'themeColors.light.bodyBackgroundColor', '\'#fff\'', '\'#000\''],
       ['svc', 'name', '\'Svc\'', '\'Service\''],
       ['comp', 'showHistoricalData', undefined, 'false'],

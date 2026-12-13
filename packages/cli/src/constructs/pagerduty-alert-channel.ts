@@ -1,8 +1,8 @@
-import { AlertChannel, AlertChannelProps } from './alert-channel.js'
+import { AlertChannel, AlertChannelProps, ErrorsNotificationProps } from './alert-channel.js'
 import { AlertChannelIntegration, PAGERDUTY_INTEGRATION } from './internal/integrations.js'
 import { Session } from './session.js'
 
-export interface PagerdutyAlertChannelProps extends AlertChannelProps {
+export interface PagerdutyAlertChannelProps extends AlertChannelProps, ErrorsNotificationProps {
   /**
    * The name of your Pagerduty account.
    */
