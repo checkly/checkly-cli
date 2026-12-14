@@ -112,6 +112,13 @@ export class GrpcMonitor extends Monitor {
     }
 
     const config = this.request.grpcConfig
+    if (config === undefined) {
+      diagnostics.add(new RequiredPropertyDiagnostic(
+        'request.grpcConfig',
+        new Error('Set "mode" to "HEALTH" for a health check, or set "method" to call a method.'),
+      ))
+      return
+    }
     if (config.mode === 'HEALTH' && config.encoding === 'FLATBUFFERS') {
       diagnostics.add(new InvalidPropertyValueDiagnostic(
         'request.grpcConfig.encoding',
