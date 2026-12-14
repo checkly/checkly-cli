@@ -140,6 +140,17 @@ describe('formatPreview', () => {
     expect(text).toContain('  ~ ApiCheck  api-health  src/api-health.check.ts\n')
   })
 
+  it('names the file relative to the working directory outside a git repository', () => {
+    scenario()
+    // Outside a git repository the plan names no file.
+    project.data.check['api-health'].checkFileAbsolutePath = path.join(process.cwd(), 'src', 'api-health.check.ts')
+    const text = uncoloured(formatPreview({
+      diff: [{ type: 'check', logicalId: 'api-health', physicalId: 'a1', action: 'UPDATE' }],
+      project,
+    }))
+    expect(text).toContain('  ~ ApiCheck  api-health  src/api-health.check.ts\n')
+  })
+
   it('names the project alone when the account is unknown', () => {
     scenario()
     const text = uncoloured(formatPreview({

@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import chalk from 'chalk'
 
 import {
@@ -12,6 +14,7 @@ import { physicalIdsFromPlan, relationResourcesFromBefore } from './import-shape
 import { isPrunedRelation, onlyUnmanagedChanges, planHasNoChanges, writtenForBaseline } from './plan-summary.js'
 import { auxiliaryRelationNames, type RelationNames, unmanagedRelations } from './relation-spelling.js'
 import { changedByCauseAlone, renderResourceDiff, type RenderedLine } from './render.js'
+import { pathToPosix } from '../util.js'
 import { SourceIndex } from './source-index.js'
 import { constructVariableNames, type VariableNames } from './variable-names.js'
 
@@ -327,10 +330,14 @@ export function formatPreview (input: PreviewOutputInput): string {
     return '\nNo checks were detected. More information on how to set up a Checkly CLI project is available at https://checklyhq.com/docs/cli/.\n'
   }
 
-  const sourceFileOf = ({ resourceType, logicalId }: Listed): string | undefined => {
+  const sourceFileOf = ({ resourceType, logicalId, construct }: Listed): string | undefined => {
     const local = rendering?.local.find(resource => resource.type === resourceType && resource.logicalId === logicalId)
     const planned = diff.find(entry => entry.type === resourceType && entry.logicalId === logicalId)
-    return local?.sourceFile ?? planned?.sourceFile ?? undefined
+    // The plan names the file relative to the git repository, so outside one
+    // it is named as `checkly pull` names it, relative to the working directory.
+    const declaredIn = construct?.checkFileAbsolutePath
+    return local?.sourceFile ?? planned?.sourceFile
+      ?? (declaredIn !== undefined ? pathToPosix(path.relative(process.cwd(), declaredIn)) : undefined)
   }
   const subLines = ({ physicalId, construct }: Listed): string[] => {
     if (!verbose) {
