@@ -1,5 +1,6 @@
 import chalk from 'chalk'
 import stringWidth from 'string-width'
+import { shellQuote } from '../services/shell.js'
 
 export type OutputFormat = 'terminal' | 'md'
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
@@ -353,4 +354,18 @@ export function renderAdaptiveTable<T> (
   )
 
   return [headerParts.join(''), ...dataRows].join('\n')
+}
+
+// A "Next page" hint for cursor-paginated list commands: `baseCommand` is the
+// shell-quoted invocation that reproduces the current page's flags.
+export function formatNextPageHint (
+  nextId: string | null, baseCommand: string, format: OutputFormat,
+): string {
+  if (nextId === null) return ''
+  const command = `${baseCommand} --cursor ${shellQuote(nextId)}`
+  if (format === 'md') {
+    const delimiter = '`'.repeat(Math.max(1, ...Array.from(command.matchAll(/`+/g), match => match[0].length + 1)))
+    return `Next page: ${delimiter}${command}${delimiter}`
+  }
+  return renderCommandHints([{ label: 'Next page', command }], { gap: 1 })
 }

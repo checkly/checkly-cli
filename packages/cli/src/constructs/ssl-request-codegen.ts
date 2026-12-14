@@ -21,36 +21,38 @@ export function valueForSslRequest (
     }
 
     const config = request.sslConfig
-    builder.object('sslConfig', builder => {
-      if (config.serverName) {
-        builder.string('serverName', config.serverName)
-      }
+    if (config) {
+      builder.object('sslConfig', builder => {
+        if (config.serverName) {
+          builder.string('serverName', config.serverName)
+        }
 
-      if (config.sslClientCertificateId) {
-        builder.string('sslClientCertificateId', config.sslClientCertificateId)
-      }
+        if (config.sslClientCertificateId) {
+          builder.string('sslClientCertificateId', config.sslClientCertificateId)
+        }
 
-      if (config.skipChainValidation != null
-        && (config.skipChainValidation || context.spelledOut('request.sslConfig.skipChainValidation'))) {
-        builder.boolean('skipChainValidation', config.skipChainValidation)
-      }
+        if (config.skipChainValidation != null
+          && (config.skipChainValidation || context.spelledOut('request.sslConfig.skipChainValidation'))) {
+          builder.boolean('skipChainValidation', config.skipChainValidation)
+        }
 
-      if (config.handshakeTimeout !== undefined) {
-        builder.number('handshakeTimeout', config.handshakeTimeout)
-      }
+        if (config.handshakeTimeout !== undefined) {
+          builder.number('handshakeTimeout', config.handshakeTimeout)
+        }
 
-      if (config.alertDaysBeforeExpiry !== undefined) {
-        builder.number('alertDaysBeforeExpiry', config.alertDaysBeforeExpiry)
-      }
+        if (config.alertDaysBeforeExpiry !== undefined) {
+          builder.number('alertDaysBeforeExpiry', config.alertDaysBeforeExpiry)
+        }
 
-      if (config.clientCertificateMode) {
-        builder.string('clientCertificateMode', config.clientCertificateMode)
-      }
+        if (config.clientCertificateMode) {
+          builder.string('clientCertificateMode', config.clientCertificateMode)
+        }
 
-      if (config.securityBaseline) {
-        builder.value('securityBaseline', unknown(config.securityBaseline))
-      }
-    })
+        if (config.securityBaseline) {
+          builder.value('securityBaseline', unknown(config.securityBaseline))
+        }
+      })
+    }
 
     if (request.assertions) {
       const assertions = request.assertions

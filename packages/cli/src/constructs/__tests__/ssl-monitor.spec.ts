@@ -103,6 +103,19 @@ describe('SslMonitor', () => {
     expect(payload.request.sslClientCertificateId).toBe('clientcert_1234')
   })
 
+  it('should synthesize a request without sslConfig with the defaults', async () => {
+    setupProject()
+    const check = new SslMonitor('test-check', {
+      name: 'Test Check',
+      request: { hostname: 'example.com' },
+    })
+
+    const diagnostics = new Diagnostics()
+    await check.validate(diagnostics)
+    expect(diagnostics.isFatal()).toBe(false)
+    expect((check.synthesize() as any).request).toEqual({ sslConfig: { hostname: 'example.com' } })
+  })
+
   it('should support setting groups with `group`', async () => {
     setupProject()
     const group = new CheckGroup('main-group', { name: 'Main Group', locations: [] })

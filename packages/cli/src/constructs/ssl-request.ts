@@ -154,9 +154,10 @@ export interface SslRequest {
   ipFamily?: IPFamily
 
   /**
-   * The SSL-specific configuration for the connection.
+   * The SSL-specific configuration for the connection. Omit it to use the
+   * defaults of every setting.
    */
-  sslConfig: SslConfig
+  sslConfig?: SslConfig
 
   /**
    * Assertions to validate the TLS certificate.
