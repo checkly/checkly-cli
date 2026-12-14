@@ -20,7 +20,7 @@ export function valueForSslRequest (
       builder.string('ipFamily', request.ipFamily)
     }
 
-    const config = request.sslConfig
+    const config = request.sslConfig ?? {}
     builder.object('sslConfig', builder => {
       if (config.serverName) {
         builder.string('serverName', config.serverName)
