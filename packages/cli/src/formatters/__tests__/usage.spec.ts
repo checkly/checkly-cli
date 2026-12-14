@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { UsageGroupDimension } from '../../rest/usage.js'
-import { stripAnsi, visWidth } from '../render.js'
+import { formatNextPageHint, stripAnsi, visWidth } from '../render.js'
 import {
-  formatUsageCoverage, formatUsageNavigationHints, formatUsagePaginationInfo, formatUsageProjections,
+  formatUsageCoverage, formatUsagePaginationInfo, formatUsageProjections,
   formatUsageSeries, formatUsageSummary, formatUsageTermDetail, formatUsageTermsList, usageListCommand,
 } from '../usage.js'
 import {
@@ -326,7 +326,7 @@ describe('pagination display', () => {
     expect(stripAnsi(formatUsagePaginationInfo(1, null, 'usage term'))).toBe('Showing 1 usage term')
   })
   it('omits navigation when there is no next page', () => {
-    expect(formatUsageNavigationHints(null, 'checkly account usage terms', 'terminal')).toBe('')
+    expect(formatNextPageHint(null, 'checkly account usage terms', 'terminal')).toBe('')
   })
 
   it.skipIf(process.platform === 'win32')('recovers every pagination argument and Markdown code delimiter safely', () => {
@@ -334,7 +334,7 @@ describe('pagination display', () => {
       groupBy: [], interval: 'day', usageTermsIds: [TERM_ID], accountIds: [ACCOUNT_ID],
       pricingRuleKeys: ['apiChecks'], include: ['runs', 'calculations'] }, 'md')
     const cursor = 'opaque\'`$() with spaces;|\\'
-    const output = formatUsageNavigationHints(cursor, command, 'md')
+    const output = formatNextPageHint(cursor, command, 'md')
     expect(output).toMatch(/^Next page: ``checkly .+``$/)
     const replay = output.slice('Next page: ``'.length, -2)
     const recovered = execFileSync('/bin/sh', ['-c', `set -- ${replay}; printf '%s\\0' "$@"`], {

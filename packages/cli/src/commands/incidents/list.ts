@@ -4,7 +4,7 @@ import { AuthCommand } from '../authCommand.js'
 import { outputFlag } from '../../helpers/flags.js'
 import * as api from '../../rest/api.js'
 import { shellJoin } from '../../services/shell.js'
-import { renderCommandHints, type OutputFormat } from '../../formatters/render.js'
+import { formatNextPageHint, type OutputFormat } from '../../formatters/render.js'
 import { formatIncidentsList } from '../../formatters/incidents.js'
 import {
   filterIncidentsByStatus,
@@ -82,13 +82,10 @@ export default class IncidentsList extends AuthCommand {
       }
 
       if (page.nextId) {
-        const args = ['checkly', 'incidents', 'list', '--cursor', page.nextId, '--limit', String(flags.limit), '--status', flags.status]
+        const args = ['checkly', 'incidents', 'list', '--limit', String(flags.limit), '--status', flags.status]
         if (flags['status-page-id']) args.push('--status-page-id', flags['status-page-id'])
         if (fmt === 'md') args.push('--output', 'md')
-        const command = shellJoin(args)
-        output.push('', fmt === 'md'
-          ? `Next page:\n\n    ${command}`
-          : renderCommandHints([{ label: 'Next page', command }]))
+        output.push('', formatNextPageHint(page.nextId, shellJoin(args), fmt))
       }
 
       this.log(output.join('\n'))

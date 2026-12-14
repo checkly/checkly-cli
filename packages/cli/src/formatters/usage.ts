@@ -1,5 +1,5 @@
 import chalk from 'chalk'
-import { shellJoin, shellQuote } from '../services/shell.js'
+import { shellJoin } from '../services/shell.js'
 import type {
   UsageBreakdown,
   UsageCalculation,
@@ -25,7 +25,6 @@ import {
   type OutputFormat,
   heading,
   renderAdaptiveTable,
-  renderCommandHints,
   renderDetailFields,
 } from './render.js'
 
@@ -385,16 +384,4 @@ export function usageListCommand (
   if ('include' in params && params.include?.length) append('--include', params.include.join(','))
   if (format === 'md') append('--output', 'md')
   return shellJoin(parts)
-}
-
-export function formatUsageNavigationHints (
-  nextId: string | null, baseCommand: string, format: OutputFormat,
-): string {
-  if (nextId === null) return ''
-  const command = `${baseCommand} --cursor ${shellQuote(nextId)}`
-  if (format === 'md') {
-    const delimiter = '`'.repeat(Math.max(1, ...Array.from(command.matchAll(/`+/g), match => match[0].length + 1)))
-    return `Next page: ${delimiter}${command}${delimiter}`
-  }
-  return renderCommandHints([{ label: 'Next page', command }], { gap: 1 })
 }

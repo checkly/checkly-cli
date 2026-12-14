@@ -57,8 +57,10 @@ describe('incidents list pagination', () => {
     const result = ctx.logged.join('\n')
     expect(api.statusPages.get).toHaveBeenCalledWith('sp-1')
     expect(result).toContain('No incidents found on this page.')
-    expect(result).toContain('checkly incidents list --cursor \'next page\' --limit 1 --status all --status-page-id sp-1')
-    expect(result.includes('--output md')).toBe(output === 'md')
+    const outputArgs = output === 'md' ? ' --output md' : ''
+    expect(result).toContain(
+      `checkly incidents list --limit 1 --status all --status-page-id sp-1${outputArgs} --cursor 'next page'`,
+    )
   })
 
   it('shows the next command after matching results and omits it on the last page', async () => {
@@ -67,7 +69,7 @@ describe('incidents list pagination', () => {
       .mockResolvedValueOnce({ entries: [], length: 0, nextId: null })
     const first = await list({})
     expect(first.logged.join('\n')).toContain(incident.name)
-    expect(first.logged.join('\n')).toContain('checkly incidents list --cursor page-2')
+    expect(first.logged.join('\n')).toContain('--cursor page-2')
     const last = await list({ cursor: 'page-2' })
     expect(last.logged).toEqual(['No incidents found.'])
   })
