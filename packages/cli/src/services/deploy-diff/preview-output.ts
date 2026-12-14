@@ -18,7 +18,7 @@ import {
   withUnmanagedChanges, writtenForBaseline,
 } from './plan-summary.js'
 import {
-  fromIdArgument, fromIdOf, isReference, isRemovedReference, referenceKeys, removedReferenceNote,
+  describedName, fromIdArgument, fromIdOf, isReference, isRemovedReference, referenceKeys, removedReferenceNote,
 } from './reference-label.js'
 import {
   auxiliaryRelationNames, type ListName, printableName, relationNoun, type RelationNames, unmanagedRelationKinds,
@@ -551,8 +551,9 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   // The keys of the references the deploy sends, for an API that does not
   // flag a reference's entry itself.
   const references = referenceKeys(rendering?.local ?? [])
-  // An alert channel or private location reference goes by its `fromId()`
-  // and the name Checkly gives the resource; any other is listed as is.
+  // An alert channel reference goes by its `fromId()` and the name Checkly
+  // gives the channel; a private location `fromId()` reference by its slug,
+  // as the code can spell it, when Checkly gives one; any other is listed as is.
   const referenceCells = (listed: Listed): Pick<Row, 'idCell' | 'target'> => {
     const entry = entryOf(listed)
     const referenced = listed.construct?.member === false || (entry !== undefined && isReference(entry, references))
@@ -563,11 +564,18 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
     if (reference === undefined) {
       return {}
     }
+    if (reference.fromId && reference.slug !== undefined) {
+      return {
+        idCell: `${chalk.dim('\'')}${chalk.bold(reference.slug)}${chalk.dim('\'')}`,
+        ...reference.name !== undefined ? { target: chalk.dim(`→ ${reference.name}`) } : {},
+      }
+    }
+    const name = describedName(reference)
     return {
       ...reference.fromId
         ? { idCell: `${chalk.dim('fromId(')}${chalk.bold(fromIdArgument(reference, { short: true }))}${chalk.dim(')')}` }
         : {},
-      ...reference.name !== undefined ? { target: chalk.dim(`→ ${reference.name}`) } : {},
+      ...name !== undefined ? { target: chalk.dim(`→ ${name}`) } : {},
     }
   }
   const withConstruct = (marker: string, listed: Listed): Row => ({

@@ -179,15 +179,38 @@ describe('planChangeLines of references', () => {
     ])
   })
 
-  it('spells a private location reference with its whole id, quoted', () => {
+  it('names a private location reference by its slug and name, as a pruned location is named', () => {
     expect(planChangeLines([
       {
         type: 'private-location', logicalId: `private-location-${LOCATION}`, physicalId: LOCATION, action: 'DETACH',
         member: false,
       },
+      {
+        type: 'private-location', logicalId: `private-location-${LOCATION}`, physicalId: LOCATION, action: 'CREATE',
+        member: false,
+      },
     ], withTypes, { auxiliary })).toEqual([
-      `Remove PrivateLocation.fromId('${LOCATION}') (Basement (basement)). The private location stays in Checkly`,
+      'Remove PrivateLocationRef \'basement\' (Basement). The private location stays in Checkly',
+      'Create PrivateLocationRef \'basement\' (Basement)',
     ])
+  })
+
+  it('spells a private location reference without a slug with its whole id, quoted', () => {
+    const unslugged = [{ type: 'private-location', physicalId: LOCATION, payload: { id: LOCATION, name: 'Basement' } }]
+    expect(planChangeLines([
+      {
+        type: 'private-location', logicalId: `private-location-${LOCATION}`, physicalId: LOCATION, action: 'DETACH',
+        member: false,
+      },
+    ], withTypes, { auxiliary: unslugged })).toEqual([
+      `Remove PrivateLocation.fromId('${LOCATION}') (Basement). The private location stays in Checkly`,
+    ])
+  })
+
+  it('names a private location reference with a logical id of its own by that id, the name and the slug', () => {
+    expect(planChangeLines([
+      { type: 'private-location', logicalId: 'basement-ref', physicalId: LOCATION, action: 'CREATE', member: false },
+    ], withTypes, { auxiliary })).toEqual(['Create PrivateLocation reference: basement-ref (Basement (basement))'])
   })
 
   it('names a reference of another type by its logical id', () => {

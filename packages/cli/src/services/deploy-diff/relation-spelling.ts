@@ -131,9 +131,9 @@ export interface RelationSpellingInput {
 
 /**
  * The name of each alert channel and private location by its id, as Checkly
- * names it, and each private location's slug, which a plan line puts after
- * the name to tell two locations of one name apart. The comments written into
- * the code give the name alone.
+ * names it, and each private location's slug, by which a plan line names the
+ * location, as the code can spell it, and tells two locations of one name
+ * apart. The comments written into the code give the name alone.
  */
 export type RelationNames = Record<'alert-channel' | 'private-location', Record<string, string>> & {
   slugs: Record<string, string>

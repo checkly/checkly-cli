@@ -4,7 +4,7 @@ import { AlertChannelSubscription } from '../../constructs/alert-channel-subscri
 import { PrivateLocationCheckAssignment } from '../../constructs/private-location-check-assignment.js'
 import { PrivateLocationGroupAssignment } from '../../constructs/private-location-group-assignment.js'
 import type { AuxiliaryResourceSync, DiffChange, DiffEntry } from '../../rest/projects.js'
-import { isReference, isRemovedReference, referenceLabel, typeNoun } from './reference-label.js'
+import { isReference, isRemovedReference, referenceLabel, slugLabel, typeNoun } from './reference-label.js'
 import { auxiliaryRelationNames, type ListName, type RelationNames, unmanagedListOf } from './relation-spelling.js'
 
 /**
@@ -273,14 +273,14 @@ function prunedLocationLine (
     + `from ${into !== undefined ? `${options.prettyTypes[into.type] ?? into.type}: ${into.logicalId}` : entry.logicalId}`
 }
 
-/** A private location by its slug and name, as Checkly gives them, or by its id when it has neither. */
+/**
+ * A private location by its slug and name, as Checkly gives them and as a
+ * reference to it is named ({@link slugLabel}), or by its name or id when it
+ * has no slug.
+ */
 function locationLabel (id: string, names: RelationNames): string {
-  const slug = names.slugs[id]
   const name = names['private-location'][id]
-  if (slug !== undefined) {
-    return name !== undefined ? `'${slug}' (${name})` : `'${slug}'`
-  }
-  return name ?? id
+  return slugLabel(names.slugs[id], name) ?? name ?? id
 }
 
 /**

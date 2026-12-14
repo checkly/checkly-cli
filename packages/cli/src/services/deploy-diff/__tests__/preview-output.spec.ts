@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import chalk from 'chalk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiCheck } from '../../../constructs/api-check.js'
@@ -1187,17 +1188,41 @@ new ApiCheck('api-health', {
       expect(text).toContain('  + AlertChannelRef  primary  → Email to throwaway@example.com\n')
     })
 
-    it('shortens a private location id and names the location with its slug', () => {
+    const locationReference: DiffEntry = {
+      type: 'private-location', logicalId: `private-location-${LOCATION}`, physicalId: LOCATION, action: 'DELETE',
+      member: false,
+    }
+
+    it('names a private location reference by its slug, quoted, and its name', () => {
       scenario()
-      const diff: DiffEntry[] = [
-        ...unchangedEntries,
-        {
-          type: 'private-location', logicalId: `private-location-${LOCATION}`, physicalId: LOCATION, action: 'DELETE',
-          member: false,
-        },
-      ]
+      const diff: DiffEntry[] = [...unchangedEntries, locationReference]
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local: [], auxiliary } }))
-      expect(text).toContain('  - PrivateLocationRef  fromId(\'7f1c0c1e…\')  → Basement (basement)  '
+      expect(text).toContain('  - PrivateLocationRef  \'basement\'  → Basement  '
+        + 'reference removed, the private location stays in Checkly\n')
+    })
+
+    it('dims the quotes around a private location reference\'s slug as it dims fromId()', () => {
+      const level = chalk.level
+      chalk.level = 1
+      try {
+        scenario()
+        const diff: DiffEntry[] = [...unchangedEntries, locationReference, removed]
+        const text = formatPreview({ diff, project, rendering: { plan: diff, local: [], auxiliary } })
+        expect(text).toContain(`${chalk.dim('\'')}${chalk.bold('basement')}${chalk.dim('\'')}`)
+        expect(text).toContain(`${chalk.dim('fromId(')}${chalk.bold('5')}${chalk.dim(')')}`)
+      } finally {
+        chalk.level = level
+      }
+    })
+
+    it('shortens the id of a private location reference without a slug', () => {
+      scenario()
+      const unslugged = [{ type: 'private-location', physicalId: LOCATION, payload: { id: LOCATION, name: 'Basement' } }]
+      const diff: DiffEntry[] = [...unchangedEntries, locationReference]
+      const text = uncoloured(formatPreview({
+        diff, project, rendering: { plan: diff, local: [], auxiliary: unslugged },
+      }))
+      expect(text).toContain('  - PrivateLocationRef  fromId(\'7f1c0c1e…\')  → Basement  '
         + 'reference removed, the private location stays in Checkly\n')
     })
 

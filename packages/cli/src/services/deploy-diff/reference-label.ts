@@ -7,8 +7,10 @@ import { FROM_ID, fromIdCall, type FromIdType, type RelationNames } from './rela
  * `member: false`), which the deploy never writes or deletes. Adding one
  * adds the project's reference only, and removing one drops only that
  * reference: the resource and its other uses stay in Checkly. An alert
- * channel or private location reference is named as the code spells it,
- * with the name Checkly gives the resource; any other type by its logical id.
+ * channel reference is named as the code spells it, with the name Checkly
+ * gives the channel; a private location reference by the slug the code can
+ * spell it with instead, when Checkly gives one; any other type by its
+ * logical id.
  */
 
 /** The `<type>:<logicalId>` keys of the resources a deploy payload sends as references (`member: false`). */
@@ -50,16 +52,41 @@ export interface FromIdReference {
    * goes by that.
    */
   fromId: boolean
-  /** The name Checkly gives the resource; a private location's with its slug. */
+  /** The name Checkly gives the resource. */
   name?: string
+  /** A private location's slug, which the code can spell it by instead of `fromId()`. */
+  slug?: string
+}
+
+/**
+ * The name Checkly gives a referenced resource, a private location's followed
+ * by its slug (`Basement (basement)`), for a reference not named by its slug.
+ */
+export function describedName ({ name, slug }: FromIdReference): string | undefined {
+  if (name === undefined) {
+    return undefined
+  }
+  return slug !== undefined ? `${name} (${slug})` : name
+}
+
+/**
+ * A private location by its slug, quoted as the code spells it, and its name:
+ * `'basement' (Basement)`, or `'basement'` without a name; undefined without
+ * a slug.
+ */
+export function slugLabel (slug: string | undefined, name: string | undefined): string | undefined {
+  if (slug === undefined) {
+    return undefined
+  }
+  return name !== undefined ? `'${slug}' (${name})` : `'${slug}'`
 }
 
 /**
  * An alert channel or private location reference as the code spells it,
  * named from `names` (the plan's auxiliary resources, read by
- * `auxiliaryRelationNames`), a private location with its slug; undefined for any other type, or without an id
- * to spell it by. `physicalId` stands in for the entry's own when that has
- * none.
+ * `auxiliaryRelationNames`), a private location with its slug; undefined for
+ * any other type, or without an id to spell it by. `physicalId` stands in for
+ * the entry's own when that has none.
  */
 export function fromIdOf (
   entry: Pick<DiffEntry, 'type' | 'logicalId' | 'physicalId'>,
@@ -80,7 +107,8 @@ export function fromIdOf (
     type,
     id,
     fromId: entry.logicalId === `${type}-${id}` && FROM_ID[type].argument(String(id)) !== undefined,
-    ...name !== undefined ? { name: slug !== undefined ? `${name} (${slug})` : name } : {},
+    ...name !== undefined ? { name } : {},
+    ...slug !== undefined ? { slug } : {},
   }
 }
 
@@ -116,14 +144,21 @@ export function removedReferenceNote (type: string, prettyTypes: Record<string, 
 
 /**
  * A reference as a line of the confirmation names it: `AlertChannel.fromId(5)
- * (Email to on-call@example.com)`, `AlertChannel reference: primary`, or
- * `CheckGroup reference: grp` for a type without a `fromId()` spelling here.
+ * (Email to on-call@example.com)`, `PrivateLocationRef 'basement' (Basement)`
+ * for a private location `fromId()` reference with a slug,
+ * `AlertChannel reference: primary`, or `CheckGroup reference: grp` for a
+ * type without a `fromId()` spelling here.
  */
 export function referenceLabel (
   entry: DiffEntry, prettyTypes: Record<string, string>, names: RelationNames | undefined,
 ): string {
   const reference = fromIdOf(entry, names)
-  const named = reference?.name !== undefined ? ` (${reference.name})` : ''
+  const bySlug = reference?.fromId ? slugLabel(reference.slug, reference.name) : undefined
+  if (bySlug !== undefined) {
+    return `${prettyTypes[entry.type] ?? entry.type}Ref ${bySlug}`
+  }
+  const description = reference !== undefined ? describedName(reference) : undefined
+  const named = description !== undefined ? ` (${description})` : ''
   if (reference?.fromId) {
     return `${fromIdCall(reference.type, String(reference.id))}${named}`
   }
