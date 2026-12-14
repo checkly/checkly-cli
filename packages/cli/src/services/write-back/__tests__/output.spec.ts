@@ -387,6 +387,22 @@ describe('formatWriteBackPreview', () => {
 })
 
 describe('writeBackChangeLines and writeBackSkipLines', () => {
+  it('keeps the code after a line comment readable on one line', () => {
+    const writeBack: WriteBackPlan = {
+      ...empty,
+      applied: [{
+        file: path.join('src', 'api.check.ts'), type: 'check', logicalId: 'api', property: 'alertChannels',
+        previous: '[\n  email, // the team\'s inbox\n]',
+        rendered: '[\n  email, // the team\'s inbox\n  AlertChannel.fromId(5), // Email to a@example.com */x\n  \'https://x\',\n]',
+        replacesLocalEdit: false,
+      }],
+    }
+    expect(writeBackChangeLines({ writeBack, project })).toEqual([
+      'Update ApiCheck api alertChannels in src/api.check.ts: [ email, /* the team\'s inbox */ ] → '
+      + '[ email, /* the team\'s inbox */ AlertChannel.fromId(5), /* Email to a@example.com * /x */ \'https://x\', ]',
+    ])
+  })
+
   it('names each property with its old and new source, and each refusal with its reason', () => {
     const writeBack: WriteBackPlan = {
       ...empty,
