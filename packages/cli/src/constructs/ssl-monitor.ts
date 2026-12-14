@@ -104,6 +104,7 @@ export class SslMonitor extends Monitor {
   }
 
   synthesize () {
+    const config = this.request.sslConfig ?? {}
     return {
       ...super.synthesize(),
       checkType: 'SSL',
@@ -112,14 +113,14 @@ export class SslMonitor extends Monitor {
           hostname: this.request.hostname,
           port: this.request.port,
           ipFamily: this.request.ipFamily,
-          serverName: this.request.sslConfig.serverName,
-          skipChainValidation: this.request.sslConfig.skipChainValidation,
-          handshakeTimeoutMs: this.request.sslConfig.handshakeTimeout,
-          alertDaysBeforeExpiry: this.request.sslConfig.alertDaysBeforeExpiry,
-          clientCertificateMode: this.request.sslConfig.clientCertificateMode,
-          securityBaseline: this.request.sslConfig.securityBaseline,
+          serverName: config.serverName,
+          skipChainValidation: config.skipChainValidation,
+          handshakeTimeoutMs: config.handshakeTimeout,
+          alertDaysBeforeExpiry: config.alertDaysBeforeExpiry,
+          clientCertificateMode: config.clientCertificateMode,
+          securityBaseline: config.securityBaseline,
         },
-        sslClientCertificateId: this.request.sslConfig.sslClientCertificateId,
+        sslClientCertificateId: config.sslClientCertificateId,
         assertions: this.request.assertions,
       },
       degradedResponseTime: this.degradedResponseTime ?? DEFAULT_DEGRADED_RESPONSE_TIME,

@@ -160,6 +160,20 @@ describe('GrpcMonitor', () => {
   })
 
   describe('validation', () => {
+    it('reports a request without grpcConfig as missing a required property', async () => {
+      setupProject()
+      const check = new GrpcMonitor('test-check', {
+        name: 'Test Check',
+        request: { url: request.url, port: request.port } as GrpcRequest,
+      })
+      const diags = new Diagnostics()
+      await check.validate(diags)
+      expect(diags.observations).toEqual([
+        expect.objectContaining({ title: 'Missing required property' }),
+      ])
+      expect(diags.observations[0].message).toContain('Property "request.grpcConfig" is required')
+    })
+
     it('accepts a FlatBuffers request with bfbsContent', async () => {
       setupProject()
       const check = new GrpcMonitor('test-check', {

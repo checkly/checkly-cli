@@ -3,7 +3,7 @@
 - Import the `SslMonitor` construct from `checkly/constructs`.
 - Reference [the docs for SSL monitors](https://www.checklyhq.com/docs/constructs/ssl-monitor/) before generating any code.
 - When adding `assertions`, always use `SslAssertionBuilder` class.
-- The `request` object must include `hostname` (required, hostname only, no scheme) and a `sslConfig` object.
+- The `request` object must include `hostname` (required, hostname only, no scheme). Its `sslConfig` object is optional: omit it to use the defaults.
 - Use `request.port` to set the port (default: 443). Use `request.ipFamily` to choose `'IPv4'` or `'IPv6'`.
 - Use `sslConfig.alertDaysBeforeExpiry` to raise an alert before the certificate expires (default: 20 days).
 - Use top-level `degradedResponseTime` and `maxResponseTime` (on `SslMonitorProps`) to configure TLS handshake time thresholds.
