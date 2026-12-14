@@ -84,8 +84,8 @@ import type { AuxiliaryResourceSync, DiffChange, DiffEntry, ResourceSync } from 
 import { hasEscalationPolicy } from '../../constructs/alert-escalation-policy-codegen.js'
 import { PLAYWRIGHT_CHECK_OMITTED_PROPS } from '../../constructs/playwright-check-codegen.js'
 import {
-  blankRedacted, idKey, nodeAt, NUMERIC_ID_TYPES, physicalIdsFromPlan, type PhysicalIds, pointerSegments,
-  UnshapeableError,
+  blankRedacted, compareRelationIds, idKey, nodeAt, NUMERIC_ID_TYPES, physicalIdsFromPlan, type PhysicalIds,
+  pointerSegments, UnshapeableError,
 } from '../deploy-diff/import-shape.js'
 import { asStoredRetryStrategy } from '../deploy-diff/double-check.js'
 import { RELATION_LISTS } from '../deploy-diff/plan-summary.js'
@@ -1616,7 +1616,7 @@ function relationEdits (
       continue
     }
     const remove = removals.map(removal => removal.id)
-    const add = additions.map(addition => addition.id)
+    const add = additions.map(addition => addition.id).sort(compareRelationIds)
     // A list the code does not set is written whole: the construct's list,
     // which its defaults gave it, with the changes made.
     const kept = runtime.flatMap((element, index): (ListElement | undefined)[] => remove.includes(held[index] as string)

@@ -177,6 +177,17 @@ import { emailChannel } from './channels'`)
     expect(result.files[0].text).toContain('import { ApiCheck, AlertChannel } from \'checkly/constructs\'')
   })
 
+  it('adds channels in id order, numbers by value, as the deploy preview shows them', async () => {
+    await declareCheck('\n  alertChannels: [emailChannel],', { alertChannels: [email] })
+    const result = await plan([checkEntry([
+      unmanaged('alertChannels', { $id: '4615' }, channel({ $id: '4615' })),
+      unmanaged('alertChannels', { $id: '5' }, channel({ $id: '5' })),
+    ], { channels: [11, 4615, 5] })])
+    expect(written(result)).toEqual([[
+      'alertChannels', '[emailChannel]', '[emailChannel, AlertChannel.fromId(5), AlertChannel.fromId(4615)]', undefined,
+    ]])
+  })
+
   it('removes a channel removed in Checkly, and every element naming it', async () => {
     await declareCheck('\n  alertChannels: [emailChannel, pagerChannel, emailChannel],', { alertChannels: [email, pager, email] })
     const result = await plan([checkEntry([removedRemotely('alertChannels', { $ref: 'email' }, channel({ $ref: 'email' }))], {

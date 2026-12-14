@@ -1280,6 +1280,35 @@ describe('renderResourceDiff', () => {
     expect(pruned).toContain('-    AlertChannel.fromId(99)')
   })
 
+  it('shows a kept subscription after the code\'s own, as pull would write it, whatever its id', () => {
+    const { local } = scenario()
+    const entry: DiffEntry = {
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UNCHANGED',
+      changes: [{ path: '/alertChannels/x', origin: 'unmanaged', before: { alertChannel: { $id: '5' }, activated: true } }],
+      before: deployed({
+        alertChannelSubscriptions: [
+          { id: 2, alertChannelId: 5, checkId: 'check-uuid', activated: true },
+          { id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true },
+        ],
+      }),
+      redactions: [],
+    }
+    const lines = render(entry, local)
+    // Channel 5 sorts before the code's channel 7, yet follows it, and
+    // neither reads as moved.
+    expect(lines.filter(line => line.startsWith('-') || line.startsWith('+'))).toEqual([])
+    const list = lines.slice(lines.findIndex(line => line.includes('alertChannels: [')))
+    expect(list.slice(0, 4)).toEqual([
+      '   alertChannels: [',
+      '     emailAlert,',
+      '!    AlertChannel.fromId(5),',
+      '   ],',
+    ])
+  })
+
   describe('a relation changed in Checkly, folded onto its check', () => {
     const subscribed = { alertChannel: { $ref: 'email' }, activated: true }
     /** The check with one folded change of its own and the subscription rows Checkly holds. */

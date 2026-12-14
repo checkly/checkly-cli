@@ -383,8 +383,18 @@ function relationTarget (payload: RelationRow): string {
  */
 function inTargetOrder (resources: Resource[]): Resource[] {
   return [...resources].sort((a, b) =>
-    relationTarget(a.payload as RelationRow).localeCompare(relationTarget(b.payload as RelationRow)),
+    compareRelationIds(relationTarget(a.payload as RelationRow), relationTarget(b.payload as RelationRow)),
   )
+}
+
+/**
+ * The order of the alert channels and private locations a list gains, by
+ * id, numbers by value (`5` before `4615`): the deploy preview shows the
+ * relations it keeps in this order after the code's own, and the write-back
+ * appends them in it, so the preview shows what `checkly pull` writes.
+ */
+export function compareRelationIds (a: string, b: string): number {
+  return a.localeCompare(b, 'en', { numeric: true })
 }
 
 /** The logical id prefix of a relation resource read from a deployed row (see {@link relationResourcesFromBefore}). */
@@ -496,7 +506,22 @@ export function relationResourcesForAfter (input: AfterRelationsInput): Resource
   // A subscription the code switches off stands for its target, but
   // renders as no subscription, as a deployed one does.
   const subscribed = ownRelations.filter(resource => (resource.payload as RelationRow).activated !== false)
-  return inTargetOrder([...subscribed, ...kept])
+  // The code's own in its order, then the kept rows by id: the order in
+  // which `checkly pull` would write them into the list.
+  return [...subscribed, ...inTargetOrder(kept)]
+}
+
+/**
+ * The deployed side's relations in the order of the local side's (see
+ * {@link relationResourcesForAfter}), so that a relation both sides have
+ * lines up rather than reading as moved; those only the deployed side has
+ * (the code removed them) follow, by id.
+ */
+export function inOrderOf (resources: Resource[], order: readonly Resource[]): Resource[] {
+  const rank = new Map(order.map((resource, index) => [relationTarget(resource.payload as RelationRow), index]))
+  const rankOf = (resource: Resource) => rank.get(relationTarget(resource.payload as RelationRow)) ?? order.length
+  const targetOf = (resource: Resource) => relationTarget(resource.payload as RelationRow)
+  return [...resources].sort((a, b) => rankOf(a) - rankOf(b) || compareRelationIds(targetOf(a), targetOf(b)))
 }
 
 const CONDITIONS: Record<NonNullable<DiffRedaction['when']>, (element: Record<string, unknown>) => boolean> = {

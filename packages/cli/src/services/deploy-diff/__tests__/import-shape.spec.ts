@@ -23,6 +23,8 @@ import { Program } from '../../../sourcegen/index.js'
 import {
   blankRedacted,
   carriesMarker,
+  compareRelationIds,
+  inOrderOf,
   fillUnchangedFromBefore,
   markChanged,
   MASK,
@@ -335,9 +337,9 @@ describe('relations', () => {
 
   it('reads the deployed side\'s relations off the parent\'s before, in target order', () => {
     expect(relationResourcesFromBefore('check', before).map(resource => [resource.type, resource.payload])).toEqual([
-      // By target, not by row: channel 55 sorts before 7 and 99 as a string.
-      ['alert-channel-subscription', before.alertChannelSubscriptions[2]],
+      // By target, not by row, ids by value: channel 7, then 55, then 99.
       ['alert-channel-subscription', before.alertChannelSubscriptions[0]],
+      ['alert-channel-subscription', before.alertChannelSubscriptions[2]],
       ['alert-channel-subscription', before.alertChannelSubscriptions[1]],
       ['private-location-check-assignment', before.privateLocationAssignments[0]],
     ])
@@ -364,15 +366,37 @@ describe('relations', () => {
       { id: 2, alertChannelId: 99, checkId: 'check-uuid', activated: true },
       { id: 'a1', privateLocationId: 'pl-uuid', checkId: 'check-uuid' },
     ])
-    // The same order the deployed side gets, whichever side a row came from:
-    // by target, so a local construct and a deployed row interleave alike.
+    // The deployed side in the same order, whichever side a row came from,
+    // so that what both sides have lines up; what only it has follows.
     const targets = (resources: Resource[]) =>
       resources.map(resource => {
         const row = resource.payload as { alertChannelId?: unknown, privateLocationId?: unknown }
         return row.alertChannelId !== undefined ? `alert-channel:${row.alertChannelId}` : `private-location:${row.privateLocationId}`
       })
-    expect(targets(result)).toEqual([...targets(result)].sort())
-    expect(targets(relationResourcesFromBefore('check', before))).toEqual([...targets(relationResourcesFromBefore('check', before))].sort())
+    expect(targets(inOrderOf(relationResourcesFromBefore('check', before), result))).toEqual([
+      ...targets(result),
+      // Removed by the code.
+      'alert-channel:55',
+    ])
+    const deployedTargets = targets(relationResourcesFromBefore('check', before))
+    expect(deployedTargets).toEqual([...deployedTargets].sort(compareRelationIds))
+  })
+
+  it('puts the code\'s own relations first, in their order, then the kept ones by id, as pull writes them', () => {
+    const between = {
+      ...before,
+      alertChannelSubscriptions: [
+        { id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true },
+        { id: 2, alertChannelId: 4615, checkId: 'check-uuid', activated: true },
+        { id: 3, alertChannelId: 5, checkId: 'check-uuid', activated: true },
+      ],
+      privateLocationAssignments: [],
+    }
+    const result = relationResourcesForAfter({
+      ids, local, entry: { ...entry, before: between }, diff: [], pruneRelations: false,
+    })
+    expect(result.map(resource => (resource.payload as { alertChannelId: unknown }).alertChannelId))
+      .toEqual([7, 5, 4615])
   })
 
   it('drops the unmanaged relations --prune-unmanaged-relations will delete', () => {
@@ -424,10 +448,11 @@ describe('relations', () => {
     ]
     const result = relationResourcesForAfter({ ids, local: groupLocal, entry: groupEntry, diff, pruneRelations: false })
     expect(result.map(resource => [resource.type, (resource.payload as { id: unknown }).id])).toEqual([
-      // The other assignment is unmanaged and stays; the detached subscription does not.
-      ['private-location-group-assignment', 'g2'],
       // The construct covers the deployed row for pl-uuid, so that row is not repeated.
       ['private-location-group-assignment', expect.any(String)],
+      // The other assignment is unmanaged and stays, after the code's own; the
+      // detached subscription does not.
+      ['private-location-group-assignment', 'g2'],
     ])
   })
 

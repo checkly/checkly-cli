@@ -12,6 +12,7 @@ import {
   type PhysicalIds,
   UNRENDERED_KEYS,
   registerProject,
+  inOrderOf,
   isDeployedRelation,
   relationResourcesForAfter,
   relationResourcesFromBefore,
@@ -213,7 +214,7 @@ function renderShown (
   fillUnchangedFromBefore(shaped.payload as Record<string, unknown>, before, entry.changes ?? [])
   const after: Resource = { ...shaped, payload: blankRedacted(shaped.payload, entry.redactions) }
   const afterRelations = relationResourcesForAfter({ ids, local: localResources, entry, diff, pruneRelations })
-  const beforeRelations = relationResourcesFromBefore(type, entry.before)
+  const beforeRelations = inOrderOf(relationResourcesFromBefore(type, entry.before), afterRelations)
   return diffSides({
     type,
     shown,
