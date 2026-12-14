@@ -1,4 +1,4 @@
-import type { DiffEntry } from '../rest/projects.js'
+import type { DiffEntry, StrandedCheck } from '../rest/projects.js'
 
 export type CommandClassification = {
   readOnly: boolean
@@ -23,6 +23,8 @@ export type FlagMetadata = Record<string, { setFromDefault?: boolean } | undefin
 export type CommandPlanPreview = {
   planToken: string
   diff: DiffEntry[]
+  /** The checks the plan would leave with no location, which Checkly refuses to deploy. */
+  stranded?: StrandedCheck[]
 }
 
 /**

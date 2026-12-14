@@ -444,7 +444,6 @@ export interface AfterRelationsInput {
   entry: DiffEntry
   /** The whole preview, for the relation entries folded into this parent. */
   diff: readonly DiffEntry[]
-  pruneRelations: boolean
 }
 
 /**
@@ -452,15 +451,15 @@ export interface AfterRelationsInput {
  * subscription and assignment constructs for this parent, plus every deployed
  * relation the deploy will leave in place. A deployed row is left out when the
  * code removed it (a DELETE or DETACH relation entry folded into this parent
- * names its row id), when `--prune-unmanaged-relations` will delete it (a pruned entry
- * names it too), or when a local construct already stands for the same target.
+ * names its row id), when the deploy prunes it as a relation the project does
+ * not manage (a pruned entry names it too), or when a local construct already stands for the same target.
  * What remains is unmanaged: the deploy keeps it, so both sides show it. A
  * subscription switched off is not rendered, on this side or the deployed one.
  *
  * @throws UnshapeableError when one of the parent's own relations cannot be shaped.
  */
 export function relationResourcesForAfter (input: AfterRelationsInput): Resource[] {
-  const { ids, local, entry, diff, pruneRelations } = input
+  const { ids, local, entry, diff } = input
   const { type, logicalId } = entry
   const kinds = RELATIONS[type]
   if (!kinds) {
@@ -486,8 +485,10 @@ export function relationResourcesForAfter (input: AfterRelationsInput): Resource
     if (!folded) {
       continue
     }
+    // A relation the project does not manage has such an entry only when
+    // the deploy prunes it.
     const goes = candidate.action === 'DELETE' || candidate.action === 'DETACH'
-    if (!goes || (candidate.origin === 'unmanaged' && !pruneRelations)) {
+    if (!goes) {
       continue
     }
     if (candidate.physicalId === undefined) {

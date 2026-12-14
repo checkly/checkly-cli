@@ -378,6 +378,35 @@ describe('pull', () => {
     expect(printed).not.toContain('Nothing was changed in Checkly')
   })
 
+  it('lists no private location as changed in Checkly when the plan prunes it, but writes it', async () => {
+    // A deploy removes a private location the code does not declare, which the
+    // plan holds an entry of its own for; a pull writes it into the code.
+    planResolves([
+      {
+        ...remoteEdit,
+        action: 'UNCHANGED',
+        changes: [{
+          path: `/privateLocations/${setIdentityDigest({ $id: 'pl-1' }).slice(0, 6)}`,
+          origin: 'unmanaged',
+          before: { privateLocation: { $id: 'pl-1' } },
+        }],
+        before: { ...remoteEdit.before as object, name: 'API', privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-1', checkId: 'a1' }] },
+      },
+      {
+        type: 'private-location-check-assignment', logicalId: 'unmanaged:pa1', physicalId: 'pa1', action: 'DELETE',
+        origin: 'unmanaged', foldedInto: { type: 'check', logicalId: 'api' },
+      },
+    ])
+    const ctx = createCommandContext({ force: true })
+
+    await Pull.prototype.run.call(ctx as any)
+
+    expect(await fs.readFile(file, 'utf8')).toContain('PrivateLocation.fromId(\'pl-1\')')
+    const printed = ctx.logged.join('\n')
+    expect(printed).not.toContain('Not updated')
+    expect(printed).not.toContain('private location assignments changed in Checkly')
+  })
+
   describe('a relation the write-back covers', () => {
     /** Declares the check `api` again, its options holding `list` and its alert channels `fromId()` the ids `channels`. */
     async function declareChannels (list: string, channels: number[]) {

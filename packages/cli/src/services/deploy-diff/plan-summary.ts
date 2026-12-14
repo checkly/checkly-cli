@@ -5,7 +5,7 @@ import { PrivateLocationCheckAssignment } from '../../constructs/private-locatio
 import { PrivateLocationGroupAssignment } from '../../constructs/private-location-group-assignment.js'
 import type { AuxiliaryResourceSync, DiffChange, DiffEntry } from '../../rest/projects.js'
 import { isReference, isRemovedReference, referenceLabel, typeNoun } from './reference-label.js'
-import { auxiliaryRelationNames } from './relation-spelling.js'
+import { auxiliaryRelationNames, type ListName, type RelationNames, unmanagedListOf } from './relation-spelling.js'
 
 /**
  * Turns a deploy plan into the two forms `confirmOrAbort` needs: the
@@ -36,17 +36,69 @@ export interface PlanSummaryOptions {
   foldedTypes: readonly string[]
 }
 
-/** A relation the project does not manage, which this deploy will delete. */
+/**
+ * A relation the project does not manage, which this deploy will delete.
+ * Checkly reports such an entry only for a relation it prunes: every private
+ * location assignment the code does not declare (for a CLI version that owns
+ * them), and every alert channel subscription under
+ * `--prune-unmanaged-relations`. What the deploy prunes is read off these
+ * entries, never off the flag.
+ */
 export function isPrunedRelation (entry: DiffEntry): boolean {
   return entry.action === 'DELETE' && entry.origin === 'unmanaged'
+}
+
+/** A private location assignment the code does not declare, which this deploy removes. */
+export function isPrunedPrivateLocation (entry: DiffEntry): boolean {
+  return isPrunedRelation(entry) && RELATION_LISTS[entry.type] === 'privateLocations'
+}
+
+/**
+ * The lists of a check or group whose elements the deploy prunes: those that
+ * a pruned relation entry folded into it belongs to. Decided per owner, since
+ * Checkly can leave an owner's relations alone while pruning another's.
+ */
+export function prunedOn (owner: { type: string, logicalId: string }, diff: readonly DiffEntry[]): Set<ListName> {
+  const lists = new Set<ListName>()
+  for (const entry of diff) {
+    const into = entry.foldedInto
+    if (!isPrunedRelation(entry) || into?.type !== owner.type || into.logicalId !== owner.logicalId) {
+      continue
+    }
+    const list = Object.hasOwn(RELATION_LISTS, entry.type) ? RELATION_LISTS[entry.type] : undefined
+    if (list !== undefined) {
+      lists.add(list)
+    }
+  }
+  return lists
+}
+
+/** A change to a relation the project does not manage, on a list whose elements the deploy prunes (see {@link prunedOn}). */
+function isPrunedChange (change: DiffChange, pruned: ReadonlySet<ListName>): boolean {
+  const list = unmanagedListOf(change)
+  return list !== undefined && pruned.has(list)
+}
+
+/**
+ * An entry with only the changes to relations the project does not manage
+ * that the deploy prunes (`pruned: true`) or keeps (`pruned: false`) left on
+ * it, for counting and naming them apart.
+ */
+export function withUnmanagedChanges (entry: DiffEntry, diff: readonly DiffEntry[], pruned: boolean): DiffEntry {
+  const lists = prunedOn(entry, diff)
+  return {
+    ...entry,
+    changes: (entry.changes ?? [])
+      .filter(change => change.origin === 'unmanaged' && isPrunedChange(change, lists) === pruned),
+  }
 }
 
 /**
  * True when every change reported on a resource is a relation the project does
  * not manage. Checkly reports those on the owning check or group whether or not
- * the deploy would delete them, and without `--prune-unmanaged-relations` it deletes
- * nothing — so the resource itself is untouched and naming it as an update
- * would describe a write that never happens.
+ * the deploy would delete them, and a pruned one is deleted on an entry of its
+ * own — so the resource itself is untouched and naming it as an update would
+ * describe a write that never happens.
  */
 export function onlyUnmanagedChanges (entry: DiffEntry): boolean {
   return (entry.changes?.length ?? 0) > 0 && entry.changes!.every(change => change.origin === 'unmanaged')
@@ -92,7 +144,7 @@ function reportable (entry: DiffEntry, { foldedTypes }: PlanSummaryOptions): boo
     return false
   }
   // Whether or not the relations are pruned, the resource they hang off is not
-  // written: with `--prune-unmanaged-relations` the relation's own entry carries the line.
+  // written: a pruned relation's own entry carries the line.
   // Except when Checkly had no usable state from an earlier planned deploy and
   // compared the resource with what is deployed (`basis: 'live'`): the deploy
   // writes it whatever was found, so it is never "nothing to apply".
@@ -152,17 +204,25 @@ export function planChangeLines (
     ? referenceLabel(entry, options.prettyTypes, names)
     : label(entry, options)
 
-  const lines = [
-    ...deletions.map(entry => (isPrunedRelation(entry)
+  const deletion = (entry: DiffEntry): string => {
+    if (isPrunedPrivateLocation(entry)) {
+      return prunedLocationLine(entry, diff, options, names)
+    }
+    if (isPrunedRelation(entry)) {
       // Not a resource the project declared, so it has no run history to lose;
       // what it names is the check or group it hangs off, when the plan says.
-      ? `Delete the ${options.prettyTypes[entry.type] ?? entry.type} `
-      + (entry.foldedInto
-        ? `on ${options.prettyTypes[entry.foldedInto.type] ?? entry.foldedInto.type}: `
-        + `${entry.foldedInto.logicalId}, `
-        : `${entry.logicalId}, `)
-      + 'which this project does not manage'
-      : `Permanently delete ${label(entry, options)}, losing its run history`)),
+      return `Delete the ${options.prettyTypes[entry.type] ?? entry.type} `
+        + (entry.foldedInto
+          ? `on ${options.prettyTypes[entry.foldedInto.type] ?? entry.foldedInto.type}: `
+          + `${entry.foldedInto.logicalId}, `
+          : `${entry.logicalId}, `)
+        + 'which this project does not manage'
+    }
+    return `Permanently delete ${label(entry, options)}, losing its run history`
+  }
+
+  const lines = [
+    ...deletions.map(deletion),
     ...detachments.map(entry => `Keep ${label(entry, options)} in your Checkly account, managed from the web app`),
     ...removedReferences.map(entry => `Remove ${referenceLabel(entry, options.prettyTypes, names)}. `
       + `The ${typeNoun(entry.type, options.prettyTypes)} stays in Checkly`),
@@ -185,6 +245,42 @@ export function planChangeLines (
     lines.push(`${summed.join(' and ')}; run with --preview to see them all`)
   }
   return lines
+}
+
+/**
+ * The line of a private location assignment the code does not declare, which
+ * the deploy removes: the location by its slug and name as Checkly gives
+ * them, read off the deployed assignment rows of the check or group it is
+ * folded into, and that check or group.
+ */
+function prunedLocationLine (
+  entry: DiffEntry, diff: readonly DiffEntry[], options: PlanSummaryOptions, names: RelationNames,
+): string {
+  const into = entry.foldedInto
+  const owner = into !== undefined
+    ? diff.find(candidate => candidate.type === into.type && candidate.logicalId === into.logicalId)
+    : undefined
+  const rows = owner?.before?.privateLocationAssignments
+  const row = Array.isArray(rows)
+    ? (rows as Array<{ id?: unknown, privateLocationId?: unknown }>)
+        .find(row => row !== null && typeof row === 'object' && entry.physicalId !== undefined
+          && String(row.id) === String(entry.physicalId))
+    : undefined
+  const id = row?.privateLocationId
+  const location = typeof id === 'string' || typeof id === 'number' ? locationLabel(String(id), names) : undefined
+  return `Remove ${location !== undefined ? `the private location ${location}` : 'a private location'}, `
+    + 'which is not in the code, '
+    + `from ${into !== undefined ? `${options.prettyTypes[into.type] ?? into.type}: ${into.logicalId}` : entry.logicalId}`
+}
+
+/** A private location by its slug and name, as Checkly gives them, or by its id when it has neither. */
+function locationLabel (id: string, names: RelationNames): string {
+  const slug = names.slugs[id]
+  const name = names['private-location'][id]
+  if (slug !== undefined) {
+    return name !== undefined ? `'${slug}' (${name})` : `'${slug}'`
+  }
+  return name ?? id
 }
 
 /**
@@ -240,8 +336,8 @@ function namedPath (path: string): string {
  * folded into, named by the owner's list (`/alertChannels`) once, however
  * many of its elements changed and whether Checkly reported the change on
  * the relation's entry, on the owner, or both. Relations the project does
- * not manage are not drift: they are left alone unless
- * `--prune-unmanaged-relations` asks for them to be deleted.
+ * not manage are not drift here: the deploy adds the private locations it
+ * prunes (see {@link findDeployDrift}).
  *
  * Blind to a resource without a baseline (`basis: 'live'`): Checkly compares
  * it with what is deployed, so code changes and edits made in Checkly look
@@ -278,6 +374,31 @@ export function findDrift (diff: readonly DiffEntry[], { foldedTypes }: PlanSumm
   return [...byResource.values()]
     .map(resource => ({ ...resource, paths: [...new Set(resource.paths)] }))
     .sort((a, b) => a.type.localeCompare(b.type) || a.logicalId.localeCompare(b.logicalId))
+}
+
+/**
+ * What a deploy would overwrite of the changes made in Checkly: {@link findDrift}'s
+ * resources, and the checks and groups whose private locations the deploy
+ * prunes, on `/privateLocations`. A private location the code does not
+ * declare was assigned in Checkly, and the deploy reverts that, whatever the
+ * flags. Kept apart from {@link findDrift}, which `checkly pull` shares: a pull
+ * writes such a location into the code instead.
+ */
+export function findDeployDrift (diff: readonly DiffEntry[], options: PlanSummaryOptions): DriftedResource[] {
+  const drift = findDrift(diff, options)
+  for (const entry of diff) {
+    const owner = entry.foldedInto
+    if (owner === undefined || !isPrunedPrivateLocation(entry)) {
+      continue
+    }
+    const known = drift.find(resource => resource.type === owner.type && resource.logicalId === owner.logicalId)
+    if (known === undefined) {
+      drift.push({ type: owner.type, logicalId: owner.logicalId, deleted: false, paths: ['/privateLocations'] })
+    } else if (!known.paths.includes('/privateLocations')) {
+      known.paths.push('/privateLocations')
+    }
+  }
+  return drift.sort((a, b) => a.type.localeCompare(b.type) || a.logicalId.localeCompare(b.logicalId))
 }
 
 /**

@@ -15,7 +15,7 @@ import { Session } from '../../../constructs/session.js'
 import { StatusPageService } from '../../../constructs/status-page-service.js'
 import type { DeployResourceSync, DiffEntry } from '../../../rest/projects.js'
 import { idKey, physicalIdsFromPlan } from '../import-shape.js'
-import { formatPreview } from '../preview-output.js'
+import { formatPreview, renderPreview } from '../preview-output.js'
 import { renderResourceDiff, type RenderedLine } from '../render.js'
 
 // The construct diff has its own spec; here it is a fixed set of typed lines
@@ -116,6 +116,47 @@ describe('formatPreview', () => {
     ].join('\n'))
   })
 
+  it('names the checks Checkly would refuse to leave with no location, in place of the token', () => {
+    scenario()
+    const diff: DiffEntry[] = [
+      { type: 'check', logicalId: 'api-health', physicalId: 'a1', action: 'UNCHANGED', changes: [
+        { path: '/privateLocations/k1', origin: 'unmanaged', before: { privateLocation: { $id: 'pl-1' } } },
+      ] },
+      {
+        type: 'private-location-check-assignment', logicalId: 'unmanaged:pa1', physicalId: 'pa1', action: 'DELETE',
+        origin: 'unmanaged', foldedInto: { type: 'check', logicalId: 'api-health' },
+      },
+    ]
+    const text = uncoloured(formatPreview({
+      diff,
+      project,
+      planToken: 'v1.token',
+      stranded: [
+        { type: 'check', logicalId: 'api-health', privateLocations: ['basement'] },
+        { type: 'check', physicalId: '1234', name: 'Legacy\nping', privateLocations: ['basement', '7f1c0c1e'] },
+        { type: 'check', logicalId: 'signup', privateLocations: [], group: { logicalId: 'grp', privateLocations: ['attic'] } },
+        {
+          type: 'check', logicalId: 'other', privateLocations: ['cellar'],
+          group: { logicalId: 'grp', privateLocations: ['attic', 'loft'] },
+        },
+      ],
+    }))
+    expect(text).toContain([
+      '1 private location assignment pruned, 0 unchanged',
+      '',
+      'Removing the private locations that are not in the code would leave 4 checks with no location.',
+      '  - ApiCheck api-health would lose private location \'basement\'',
+      '  - Check "Legacy ping" (1234, not in your code) would lose private locations \'basement\', \'7f1c0c1e\'',
+      '  - ApiCheck signup would lose private location \'attic\' of its group grp',
+      '  - Check other would lose private location \'cellar\', and private locations \'attic\', \'loft\' of its group grp',
+      'A check with no location would run from Checkly\'s default public location, so Checkly refuses such a deploy. '
+      + 'To keep the private locations, run `npx checkly pull`, which adds them to your code. '
+      + 'Or give each check a location in your code.',
+      '',
+    ].join('\n'))
+    expect(text).not.toContain('Deploy exactly this plan')
+  })
+
   it('leaves out the heading, the token and the file column when it has none of them', () => {
     scenario({ testOnly: true })
     const text = uncoloured(formatPreview({
@@ -200,7 +241,7 @@ describe('formatPreview', () => {
       origin: 'unmanaged',
       foldedInto: { type: 'check', logicalId: 'api-health' },
     }
-    const pruning = uncoloured(formatPreview({ diff: [check, relation], project, pruneRelations: true }))
+    const pruning = uncoloured(formatPreview({ diff: [check, relation], project }))
     expect(pruning).toContain(
       '  - alert-channel-subscription  unmanaged:7  alert channel subscription on Check api-health not managed by this project, '
       + 'deleted by --prune-unmanaged-relations',
@@ -286,7 +327,8 @@ describe('formatPreview', () => {
         '      ! privateLocations: PrivateLocation.fromId(\'pl-elsewhere\')',
         '',
         'The alert channel subscriptions and private location assignments marked ! exist in Checkly only. '
-        + 'Deploys keep them: `npx checkly pull` adds them to your code, or pass --prune-unmanaged-relations to delete them.',
+        + 'Deploys keep them: `npx checkly pull` adds them to your code, '
+        + 'or pass --prune-unmanaged-relations to delete the alert channel subscriptions.',
         '',
         'No changes. The other 2 resources match your code.',
         '',
@@ -421,7 +463,7 @@ describe('formatPreview', () => {
         foldedInto: { type: 'check', logicalId: 'api-health' },
       }
       const diff = [...unchangedEntries, relation, check]
-      const text = uncoloured(formatPreview({ diff, project, pruneRelations: true, rendering: { plan: diff, local } }))
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
       expect(text).toBe([
         '  ~ ApiCheck  api-health  src/api-health.check.ts',
         '    2 unchanged',
@@ -436,13 +478,13 @@ describe('formatPreview', () => {
         '1 alert channel subscription pruned, 2 unchanged',
         '',
       ].join('\n'))
-      expect(vi.mocked(renderResourceDiff).mock.lastCall?.[0]).toMatchObject({ entry: check, pruneRelations: true })
+      expect(vi.mocked(renderResourceDiff).mock.lastCall?.[0]).toMatchObject({ entry: check })
 
       // Without the deployed state there is no diff, and the relation keeps its row.
       const bare = { ...check, before: undefined }
       const withoutState = [...unchangedEntries, relation, bare]
       const listed = uncoloured(formatPreview({
-        diff: withoutState, project, pruneRelations: true, rendering: { plan: withoutState, local },
+        diff: withoutState, project, rendering: { plan: withoutState, local },
       }))
       expect(listed).toContain('  - alert-channel-subscription  unmanaged:5  alert channel subscription on Check api-health')
       expect(listed).not.toContain('~ ApiCheck')
@@ -473,7 +515,7 @@ describe('formatPreview', () => {
         },
       }
       const diff = [...unchangedEntries, relation(5), relation(6), check]
-      const text = uncoloured(formatPreview({ diff, project, pruneRelations: true, rendering: { plan: diff, local } }))
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
       expect(text).not.toContain('unmanaged:5')
       expect(text).toContain('  - alert-channel-subscription  unmanaged:6  alert channel subscription on Check api-health')
       expect(text).toContain('1 to update, 2 alert channel subscriptions pruned, 2 unchanged')
@@ -484,7 +526,7 @@ describe('formatPreview', () => {
       const only: DiffEntry = { ...check, action: 'UNCHANGED', changes: [subscription(1, { $id: 99 })] }
       const quiet = [...unchangedEntries, relation(5), only]
       const listed = uncoloured(formatPreview({
-        diff: quiet, project, pruneRelations: true, rendering: { plan: quiet, local },
+        diff: quiet, project, rendering: { plan: quiet, local },
       }))
       expect(listed).not.toContain('~ ApiCheck')
       expect(listed).toContain('  - alert-channel-subscription  unmanaged:5  alert channel subscription on Check api-health')
@@ -650,7 +692,7 @@ describe('formatPreview', () => {
         relation('private-location-check-assignment', 2),
         relation('private-location-group-assignment', 3),
       ]
-      const text = uncoloured(formatPreview({ diff, project, pruneRelations: true }))
+      const text = uncoloured(formatPreview({ diff, project }))
       expect(text).toContain(
         '  - private-location-check-assignment  unmanaged:2  private location assignment on Check api-health',
       )
@@ -660,11 +702,227 @@ describe('formatPreview', () => {
     it('names none of them, and gives no hint, when the deploy prunes them', () => {
       const { local } = withExports()
       const mixed: DiffEntry = { ...updateEntry, changes: [...updateEntry.changes!, subscription(1, { $id: 99 })] }
-      const diff = [...unchangedEntries, mixed]
-      const text = uncoloured(formatPreview({ diff, project, pruneRelations: true, rendering: { plan: diff, local } }))
-      expect(text).toContain('  ~ ApiCheck  api-health  src/api-health.check.ts\n    2 unchanged')
+      const relation: DiffEntry = {
+        type: 'alert-channel-subscription',
+        logicalId: 'unmanaged:5',
+        physicalId: 5,
+        action: 'DELETE',
+        origin: 'unmanaged',
+        foldedInto: { type: 'check', logicalId: 'api-health' },
+      }
+      const diff = [...unchangedEntries, relation, mixed]
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
+      expect(text).toContain('  - alert-channel-subscription  unmanaged:5  alert channel subscription on Check api-health '
+        + 'not managed by this project, deleted by --prune-unmanaged-relations\n    2 unchanged')
       expect(text).not.toContain('alertChannels:')
       expect(text).not.toContain('Deploys keep them')
+    })
+
+    describe('a private location the code does not declare', () => {
+      /** The pruned entry of the check's assignment `id`, as Checkly reports one it removes. */
+      const prunedAssignment = (id: string): DiffEntry => ({
+        type: 'private-location-check-assignment',
+        logicalId: `unmanaged:${id}`,
+        physicalId: id,
+        action: 'DELETE',
+        origin: 'unmanaged',
+        foldedInto: { type: 'check', logicalId: 'api-health' },
+      })
+      const prunedSubscription: DiffEntry = {
+        type: 'alert-channel-subscription',
+        logicalId: 'unmanaged:5',
+        physicalId: 5,
+        action: 'DELETE',
+        origin: 'unmanaged',
+        foldedInto: { type: 'check', logicalId: 'api-health' },
+      }
+      /** The check, unchanged but for the private location `pl-basement` and, with `channel`, alert channel 99. */
+      const owner = (channel = false): DiffEntry => ({
+        type: 'check',
+        logicalId: 'api-health',
+        physicalId: 'a1',
+        action: 'UNCHANGED',
+        changes: [
+          ...channel ? [subscription(1, { $id: 99 })] : [],
+          assignment(2, { $id: 'pl-basement' }),
+        ],
+      })
+
+      it('lists it as removed without --prune-unmanaged-relations, with no `!` row and no hint', () => {
+        scenario()
+        const diff = [...unchangedEntries, owner(), prunedAssignment('pa1')]
+        const text = uncoloured(formatPreview({ diff, project }))
+        expect(text).toBe([
+          '  - private-location-check-assignment  unmanaged:pa1  private location assignment on Check api-health '
+          + 'not in the code, removed by this deploy',
+          '    2 unchanged',
+          '',
+          '1 private location assignment pruned, 2 unchanged',
+          '',
+        ].join('\n'))
+      })
+
+      it('is kept, as before, when the plan does not prune it', () => {
+        // An API that does not remove private locations on its own.
+        scenario()
+        const text = uncoloured(formatPreview({ diff: [...unchangedEntries, owner()], project }))
+        expect(text).toContain([
+          '  ! ApiCheck  api-health  keeps private location assignments added in Checkly',
+          '      ! privateLocations: PrivateLocation.fromId(\'pl-basement\')',
+          '',
+          'The private location assignments marked ! exist in Checkly only. Deploys keep them: '
+          + '`npx checkly pull` adds them to your code.',
+        ].join('\n'))
+        expect(text).not.toContain('--prune-unmanaged-relations')
+      })
+
+      it('is removed while an alert channel subscription on the same check is kept', () => {
+        scenario()
+        const diff = [...unchangedEntries, owner(true), prunedAssignment('pa1')]
+        const text = uncoloured(formatPreview({ diff, project }))
+        expect(text).toBe([
+          '  - private-location-check-assignment  unmanaged:pa1  private location assignment on Check api-health '
+          + 'not in the code, removed by this deploy',
+          '  ! ApiCheck                           api-health     keeps alert channel subscriptions added in Checkly',
+          '      ! alertChannels: AlertChannel.fromId(99)',
+          '    2 unchanged',
+          '',
+          'The alert channel subscriptions marked ! exist in Checkly only. Deploys keep them: '
+          + '`npx checkly pull` adds them to your code, or pass --prune-unmanaged-relations to delete them.',
+          '',
+          '1 private location assignment pruned, 1 keeps alert channel subscriptions added in Checkly, 2 unchanged',
+          '',
+        ].join('\n'))
+      })
+
+      it('is removed with the subscriptions --prune-unmanaged-relations deletes, each in its own words', () => {
+        scenario()
+        const diff = [...unchangedEntries, owner(true), prunedAssignment('pa1'), prunedSubscription]
+        const text = uncoloured(formatPreview({ diff, project }))
+        expect(text).toContain('  - alert-channel-subscription         unmanaged:5    alert channel subscription on '
+          + 'Check api-health not managed by this project, deleted by --prune-unmanaged-relations\n')
+        expect(text).toContain('  - private-location-check-assignment  unmanaged:pa1  private location assignment on '
+          + 'Check api-health not in the code, removed by this deploy\n')
+        expect(text).not.toContain('! ')
+        expect(text).toContain('1 alert channel subscription pruned, 1 private location assignment pruned, 2 unchanged')
+      })
+
+      it('is listed as removed from a group too', () => {
+        scenario()
+        const group: DiffEntry = {
+          type: 'check-group',
+          logicalId: 'grp',
+          physicalId: 42,
+          action: 'UNCHANGED',
+          changes: [assignment(1, { $id: 'pl-basement' })],
+        }
+        const groupAssignment: DiffEntry = {
+          type: 'private-location-group-assignment',
+          logicalId: 'unmanaged:ga1',
+          physicalId: 'ga1',
+          action: 'DELETE',
+          origin: 'unmanaged',
+          foldedInto: { type: 'check-group', logicalId: 'grp' },
+        }
+        const text = uncoloured(formatPreview({ diff: [group, groupAssignment, unchangedEntries[1]], project }))
+        expect(text).toBe([
+          '  - private-location-group-assignment  unmanaged:ga1  private location assignment on CheckGroup grp '
+          + 'not in the code, removed by this deploy',
+          '    1 unchanged',
+          '',
+          '1 private location assignment pruned, 1 unchanged',
+          '',
+        ].join('\n'))
+      })
+
+      it('lists a check that loses a location and keeps a subscription once, with one diff', () => {
+        const { local } = withExports()
+        vi.mocked(renderResourceDiff).mockReturnValue([
+          { kind: 'kept', text: '  alertChannels: [AlertChannel.fromId(99)],' },
+          { kind: 'remove', text: '  privateLocations: [PrivateLocation.fromId(\'pl-basement\')],' },
+        ])
+        const check: DiffEntry = {
+          ...owner(true),
+          sourceFile: 'src/api-health.check.ts',
+          before: {
+            id: 'a1',
+            checkType: 'API',
+            name: 'API health',
+            alertChannelSubscriptions: [{ id: 5, alertChannelId: 99, checkId: 'a1', activated: true }],
+            privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-basement', checkId: 'a1' }],
+          },
+          redactions: [],
+        }
+        const diff = [...unchangedEntries, prunedAssignment('pa1'), check]
+        const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
+        expect(text).toBe([
+          '  ~ ApiCheck  api-health  src/api-health.check.ts  keeps alert channel subscriptions added in Checkly',
+          '    2 unchanged',
+          '',
+          '1 resource loses private location assignments not in the code, '
+          + 'keeping alert channel subscriptions added in Checkly',
+          '  - live in Checkly   replaced or removed by this deploy',
+          '  + in your code      added or changed by this deploy',
+          '  ! in Checkly only   not in your code, kept by this deploy',
+          '',
+          '~ ApiCheck api-health  src/api-health.check.ts',
+          '  !   alertChannels: [AlertChannel.fromId(99)],',
+          '  -   privateLocations: [PrivateLocation.fromId(\'pl-basement\')],',
+          '',
+          'The alert channel subscriptions marked ! exist in Checkly only. Deploys keep them: '
+          + '`npx checkly pull` adds them to your code, or pass --prune-unmanaged-relations to delete them.',
+          '',
+          '1 private location assignment pruned, 1 keeps alert channel subscriptions added in Checkly, 2 unchanged',
+          '',
+        ].join('\n'))
+        expect(renderPreview({ diff, project, rendering: { plan: diff, local } }).keptKinds)
+          .toBe('alert channel subscriptions')
+      })
+
+      it('says above the diffs why each kind goes', () => {
+        const { local } = withExports()
+        vi.mocked(renderResourceDiff).mockReturnValue([{ kind: 'remove', text: '  privateLocations: [],' }])
+        const check: DiffEntry = {
+          ...owner(true),
+          before: { id: 'a1', checkType: 'API', name: 'API health' },
+          redactions: [],
+        }
+        const diff = [...unchangedEntries, prunedAssignment('pa1'), prunedSubscription, check]
+        const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
+        expect(text).toContain('\n1 resource loses alert channel subscriptions this project does not manage and '
+          + 'private location assignments not in the code\n')
+      })
+
+      it('shows in the diff of the check that loses it, said to be not in the code', () => {
+        const { local } = withExports()
+        vi.mocked(renderResourceDiff).mockReturnValue([{ kind: 'remove', text: '  privateLocations: [PrivateLocation.fromId(\'pl-basement\')],' }])
+        const check: DiffEntry = {
+          ...owner(),
+          sourceFile: 'src/api-health.check.ts',
+          before: {
+            id: 'a1',
+            checkType: 'API',
+            name: 'API health',
+            privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-basement', checkId: 'a1' }],
+          },
+          redactions: [],
+        }
+        const diff = [...unchangedEntries, prunedAssignment('pa1'), check]
+        const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
+        expect(text).toContain([
+          '1 resource loses private location assignments not in the code',
+          '  - live in Checkly   replaced or removed by this deploy',
+          '  + in your code      added or changed by this deploy',
+          '',
+          '~ ApiCheck api-health  src/api-health.check.ts',
+          '  -   privateLocations: [PrivateLocation.fromId(\'pl-basement\')],',
+        ].join('\n'))
+        expect(text).not.toContain('unmanaged:pa1')
+        expect(text).toContain('1 private location assignment pruned, 2 unchanged')
+        // After the deploy, the same.
+        const done = uncoloured(formatPreview({ done: true, diff, project, rendering: { plan: diff, local } }))
+        expect(done).toContain('1 resource lost private location assignments not in the code\n')
+      })
     })
   })
 
@@ -1132,7 +1390,7 @@ new ApiCheck('api-health', {
           foldedInto: { type: 'check', logicalId: 'signup' },
         },
       ]
-      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local }, pruneRelations: true }))
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
       expect(text).toMatch(/^ {2}= ApiCheck +signup +src\/signup\.check\.ts$/m)
       expect(text).toMatch(/^ {2}- alert-channel-subscription +signup#ops +alert channel subscription on Check signup/m)
       expect(text).toContain('not managed by this project, deleted by --prune-unmanaged-relations')

@@ -46,7 +46,6 @@ export interface RenderResourceInput {
   diff: readonly DiffEntry[]
   project: Project
   ids: PhysicalIds
-  pruneRelations: boolean
   /** The variable each construct has in the user's code; one without an entry gets a generated name. */
   variableNames?: VariableNames
   /**
@@ -99,7 +98,7 @@ function originNote (change: DiffChange): string {
 
 export function renderResourceDiff (input: RenderResourceInput): RenderedLine[] {
   const { entry, local, localResources, diff, project, ids, ...options } = input
-  const { pruneRelations, variableNames, spelledOut, maxLines, auxiliary } = options
+  const { variableNames, spelledOut, maxLines, auxiliary } = options
   const lines: RenderedLine[] = []
   const changes = entry.changes ?? []
   // A secret is shown inline, masked, with `(changed)` on the element the
@@ -115,7 +114,7 @@ export function renderResourceDiff (input: RenderResourceInput): RenderedLine[] 
     lines.push(
       ...renderShown(
         shown, marked, entry, local, localResources, diff, project, ids,
-        { pruneRelations, variableNames, spelledOut, maxLines, auxiliary },
+        { variableNames, spelledOut, maxLines, auxiliary },
       ),
     )
   } catch (cause) {
@@ -161,9 +160,9 @@ function renderShown (
   diff: readonly DiffEntry[],
   project: Project,
   ids: PhysicalIds,
-  options: Pick<RenderResourceInput, 'pruneRelations' | 'variableNames' | 'spelledOut' | 'maxLines' | 'auxiliary'>,
+  options: Pick<RenderResourceInput, 'variableNames' | 'spelledOut' | 'maxLines' | 'auxiliary'>,
 ): RenderedLine[] {
-  const { pruneRelations, variableNames, spelledOut, maxLines, auxiliary } = options
+  const { variableNames, spelledOut, maxLines, auxiliary } = options
   // A secret change withholds the list it is in whole, plain siblings' edits
   // included, so the construct diff — both sides blanked — is the only place
   // such an edit shows: an entry with a secret change is rendered even when
@@ -213,7 +212,7 @@ function renderShown (
   const shaped = toImportResource(deployed.type, logicalId, local.payload, ids)
   fillUnchangedFromBefore(shaped.payload as Record<string, unknown>, before, entry.changes ?? [])
   const after: Resource = { ...shaped, payload: blankRedacted(shaped.payload, entry.redactions) }
-  const afterRelations = relationResourcesForAfter({ ids, local: localResources, entry, diff, pruneRelations })
+  const afterRelations = relationResourcesForAfter({ ids, local: localResources, entry, diff })
   const beforeRelations = inOrderOf(relationResourcesFromBefore(type, entry.before), afterRelations)
   return diffSides({
     type,

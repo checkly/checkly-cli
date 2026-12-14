@@ -358,7 +358,7 @@ describe('relations', () => {
         foldedInto: { type: 'check', logicalId: 'api' },
       },
     ]
-    const result = relationResourcesForAfter({ ids, local, entry, diff, pruneRelations: false })
+    const result = relationResourcesForAfter({ ids, local, entry, diff })
     expect(result.map(resource => resource.payload)).toEqual([
       // The local construct, shaped; it also covers the deployed row for channel 7.
       { id: expect.any(Number), alertChannelId: 7, checkId: 'check-uuid', activated: true },
@@ -393,13 +393,15 @@ describe('relations', () => {
       privateLocationAssignments: [],
     }
     const result = relationResourcesForAfter({
-      ids, local, entry: { ...entry, before: between }, diff: [], pruneRelations: false,
+      ids, local, entry: { ...entry, before: between }, diff: [],
     })
     expect(result.map(resource => (resource.payload as { alertChannelId: unknown }).alertChannelId))
       .toEqual([7, 5, 4615])
   })
 
-  it('drops the unmanaged relations --prune-unmanaged-relations will delete', () => {
+  it('drops the unmanaged relations the plan prunes, and keeps the others', () => {
+    const kept = relationResourcesForAfter({ ids, local, entry, diff: [entry] })
+    expect(kept.map(resource => (resource.payload as { id: unknown }).id)).toContain(2)
     const diff: DiffEntry[] = [
       entry,
       {
@@ -411,9 +413,7 @@ describe('relations', () => {
         foldedInto: { type: 'check', logicalId: 'api' },
       },
     ]
-    const kept = relationResourcesForAfter({ ids, local, entry, diff, pruneRelations: false })
-    expect(kept.map(resource => (resource.payload as { id: unknown }).id)).toContain(2)
-    const pruned = relationResourcesForAfter({ ids, local, entry, diff, pruneRelations: true })
+    const pruned = relationResourcesForAfter({ ids, local, entry, diff })
     expect(pruned.map(resource => (resource.payload as { id: unknown }).id)).not.toContain(2)
   })
 
@@ -446,7 +446,7 @@ describe('relations', () => {
         foldedInto: { type: 'check-group', logicalId: 'grp' },
       },
     ]
-    const result = relationResourcesForAfter({ ids, local: groupLocal, entry: groupEntry, diff, pruneRelations: false })
+    const result = relationResourcesForAfter({ ids, local: groupLocal, entry: groupEntry, diff })
     expect(result.map(resource => [resource.type, (resource.payload as { id: unknown }).id])).toEqual([
       // The construct covers the deployed row for pl-uuid, so that row is not repeated.
       ['private-location-group-assignment', expect.any(String)],
@@ -467,7 +467,7 @@ describe('relations', () => {
       sharedEntry,
       { type: 'alert-channel-subscription', logicalId: 'gone', physicalId: 5, action: 'DELETE', foldedInto: { type: 'check', logicalId: 'api' } },
     ]
-    const result = relationResourcesForAfter({ ids, local: [], entry: sharedEntry, diff, pruneRelations: false })
+    const result = relationResourcesForAfter({ ids, local: [], entry: sharedEntry, diff })
     expect(result.map(resource => resource.type)).toEqual(['private-location-check-assignment'])
   })
 
@@ -476,7 +476,7 @@ describe('relations', () => {
       entry,
       { type: 'alert-channel-subscription', logicalId: 'gone', action: 'DELETE', foldedInto: { type: 'check', logicalId: 'api' } },
     ]
-    expect(() => relationResourcesForAfter({ ids, local, entry, diff, pruneRelations: false }))
+    expect(() => relationResourcesForAfter({ ids, local, entry, diff }))
       .toThrow(UnshapeableError)
   })
 
@@ -484,13 +484,13 @@ describe('relations', () => {
     const broken: ResourceSync[] = [
       { type: 'alert-channel-subscription', logicalId: 'sub', member: true, payload: { alertChannelId: { ref: 'nope' }, checkId: { ref: 'api' } } },
     ]
-    expect(() => relationResourcesForAfter({ ids, local: broken, entry, diff: [entry], pruneRelations: false }))
+    expect(() => relationResourcesForAfter({ ids, local: broken, entry, diff: [entry] }))
       .toThrow(UnshapeableError)
   })
 
   it('has nothing to say for a type that carries no relations', () => {
     const dashboard: DiffEntry = { type: 'dashboard', logicalId: 'd', physicalId: 'd1', action: 'UPDATE' }
-    expect(relationResourcesForAfter({ ids, local, entry: dashboard, diff: [], pruneRelations: false })).toEqual([])
+    expect(relationResourcesForAfter({ ids, local, entry: dashboard, diff: [] })).toEqual([])
   })
 })
 

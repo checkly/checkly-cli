@@ -60,7 +60,7 @@ const LISTS = {
   },
 } as const
 
-type ListName = keyof typeof LISTS
+export type ListName = keyof typeof LISTS
 
 /**
  * What the relations the entries report and the project does not manage
@@ -99,7 +99,7 @@ export function relationNoun (type: string): string {
 }
 
 /** The list of a change to a relation the project does not manage, from its `/<list>/<key>` path. */
-function unmanagedListOf (change: NonNullable<DiffEntry['changes']>[number]): ListName | undefined {
+export function unmanagedListOf (change: NonNullable<DiffEntry['changes']>[number]): ListName | undefined {
   const [list] = change.path.split('/').slice(1)
   return change.origin === 'unmanaged' && Object.hasOwn(LISTS, list) ? list as ListName : undefined
 }

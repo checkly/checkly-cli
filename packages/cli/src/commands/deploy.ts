@@ -18,6 +18,7 @@ import {
   type PreviewOutput,
   renderPreview,
   ResourceDeployStatus,
+  strandedReport,
 } from '../services/deploy-diff/preview-output.js'
 import {
   DEPLOY_PLAN_DISABLED,
@@ -31,13 +32,15 @@ import {
   ProjectPreviewResponse,
   ProjectSync,
   ScheduleOnDeployScope,
+  StrandedCheck,
 } from '../rest/projects.js'
 import { ConflictError, ValidationError } from '../rest/errors.js'
 import { stripUnsupportedDeployFields } from '../services/deploy-diff/legacy-payload.js'
 import {
   type DriftedResource,
   driftLines,
-  findDrift,
+  findDeployDrift,
+  isPrunedPrivateLocation,
   planChangeLines,
   planHasNoChanges,
   reducePlanForAgent,
@@ -47,7 +50,7 @@ import { nodeVersionLines, nodeVersionRequests } from '../services/deploy-diff/n
 import { referenceKeys } from '../services/deploy-diff/reference-label.js'
 import { formatWriteBackPreview, formatWriteBackSkipped, writeBackExtent } from '../services/write-back/output.js'
 import { prompt } from '../helpers/prompts.js'
-import { applyWriteBack, hasWritableChanges, planWriteBack } from '../services/write-back/plan.js'
+import { applyWriteBack, hasWritableChanges, planWriteBack, type WriteBackPlan } from '../services/write-back/plan.js'
 import type { CommandAlternative } from '../helpers/command-preview.js'
 import { detectCliMode } from '../helpers/cli-mode.js'
 import type { Project } from '../constructs/project.js'
@@ -92,6 +95,24 @@ class DriftDetectedError extends Error {
   }
 }
 
+/** Whether the plan would leave checks with no location, which Checkly refuses to deploy. */
+function hasStranded (plan: ProjectPreviewResponse): plan is ProjectPreviewResponse & { stranded: StrandedCheck[] } {
+  return (plan.stranded?.length ?? 0) > 0
+}
+
+/**
+ * Thrown when a forced run plans again after its plan went stale and the new
+ * plan would leave checks with no location, which Checkly refuses to deploy.
+ * Nothing has been written at that point.
+ */
+class StrandedChecksError extends Error {
+  constructor (readonly stranded: StrandedCheck[]) {
+    super('The plan would leave checks with no location.')
+  }
+}
+
+const WRITE_BACK_TITLE = 'Update my code with the changes made in Checkly (deploys nothing)'
+
 /**
  * The further choice a terminal gets when the plan shows a resource edited
  * outside the project and the code can take the edit: write the account's
@@ -116,45 +137,90 @@ function writeBackAlternatives (
     return []
   }
   return [{
-    title: 'Update my code with the changes made in Checkly (deploys nothing)',
+    title: WRITE_BACK_TITLE,
     run: async () => {
-      const cwd = process.cwd()
-      const writeBack = await planWriteBack({ diff, project, cwd, auxiliary, nameReferences: true })
-      const skipped = writeBack.skipped.length > 0 ? formatWriteBackSkipped({ writeBack, project, cwd }) : undefined
-      // Sets the outcome apart from the question above it, on stderr.
-      command.logToStderr()
-      if (writeBack.applied.length === 0) {
-        if (skipped !== undefined) {
-          command.log(skipped)
-        }
-        command.log('Nothing in the code could be updated automatically, so nothing was changed.')
-        command.log('Nothing was deployed.')
-        return
-      }
-      // The question's context, as the deploy plan above it is.
-      command.logToStderr(formatWriteBackPreview({ writeBack, project, cwd, accountName, command: 'deploy' }))
-      if (skipped !== undefined) {
-        command.logToStderr(skipped)
-      }
-      const { confirm } = await prompt({ name: 'confirm', type: 'confirm', message: 'Write these changes to your code?' })
-      if (confirm !== true) {
-        command.log('Nothing was changed. Nothing was deployed.')
-        return
-      }
-      try {
-        await applyWriteBack(writeBack)
-      } catch (err: any) {
-        // What has to be edited by hand was listed above the question.
-        // The error names the files already rewritten, if any.
-        command.style.longError('Could not update your code.', err.message, { cause: err })
-        command.logToStderr('Nothing was deployed.')
-        command.exit(1)
-      }
-      // The diff was shown before the question, so the outcome is one line.
-      command.log(`Updated ${writeBackExtent(writeBack)}. Nothing was deployed.`)
-      command.logToStderr('Review with `git diff`, then run `npx checkly deploy` again.')
+      await updateCode(diff, project, command, auxiliary, accountName)
     },
   }]
+}
+
+/** The code update a deploy offers, as planned from its plan in the working directory. */
+function planCodeUpdate (
+  diff: DiffEntry[], project: Project, auxiliary: AuxiliaryResourceSync[] | undefined,
+): Promise<WriteBackPlan> {
+  return planWriteBack({ diff, project, cwd: process.cwd(), auxiliary, nameReferences: true })
+}
+
+/**
+ * Whether a code update writes every private location the stranded checks
+ * would lose: the `privateLocations` of each check, and of its group where
+ * the group's are lost, are edited and nothing about them is skipped. A
+ * check the code does not declare cannot be updated.
+ */
+function coversStranded (writeBack: WriteBackPlan, stranded: readonly StrandedCheck[]): boolean {
+  const owners = stranded.flatMap(check => [
+    ...check.privateLocations.length > 0 ? [{ type: check.type, logicalId: check.logicalId }] : [],
+    ...check.group !== undefined && check.group.privateLocations.length > 0
+      ? [{ type: 'check-group', logicalId: check.group.logicalId }]
+      : [],
+  ])
+  const about = (owner: { type: string, logicalId?: string }) =>
+    (line: { type: string, logicalId: string, property?: string }) =>
+      line.type === owner.type && line.logicalId === owner.logicalId
+  return owners.every(owner => owner.logicalId !== undefined
+    && writeBack.applied.some(line => about(owner)(line) && line.property.startsWith('privateLocations'))
+    && !writeBack.skipped.some(skip => about(owner)(skip)
+      && (skip.property === undefined || skip.property.startsWith('privateLocations'))))
+}
+
+/**
+ * The code update {@link writeBackAlternatives} offers: shows the code diff,
+ * asks, and writes. True when it wrote something.
+ */
+async function updateCode (
+  diff: DiffEntry[],
+  project: Project,
+  command: Deploy,
+  auxiliary: AuxiliaryResourceSync[] | undefined,
+  accountName: string,
+  planned?: WriteBackPlan,
+): Promise<boolean> {
+  const cwd = process.cwd()
+  const writeBack = planned ?? await planCodeUpdate(diff, project, auxiliary)
+  const skipped = writeBack.skipped.length > 0 ? formatWriteBackSkipped({ writeBack, project, cwd }) : undefined
+  // Sets the outcome apart from the question above it, on stderr.
+  command.logToStderr()
+  if (writeBack.applied.length === 0) {
+    if (skipped !== undefined) {
+      command.log(skipped)
+    }
+    command.log('Nothing in the code could be updated automatically, so nothing was changed.')
+    command.log('Nothing was deployed.')
+    return false
+  }
+  // The question's context, as the deploy plan above it is.
+  command.logToStderr(formatWriteBackPreview({ writeBack, project, cwd, accountName, command: 'deploy' }))
+  if (skipped !== undefined) {
+    command.logToStderr(skipped)
+  }
+  const { confirm } = await prompt({ name: 'confirm', type: 'confirm', message: 'Write these changes to your code?' })
+  if (confirm !== true) {
+    command.log('Nothing was changed. Nothing was deployed.')
+    return false
+  }
+  try {
+    await applyWriteBack(writeBack)
+  } catch (err: any) {
+    // What has to be edited by hand was listed above the question.
+    // The error names the files already rewritten, if any.
+    command.style.longError('Could not update your code.', err.message, { cause: err })
+    command.logToStderr('Nothing was deployed.')
+    command.exit(1)
+  }
+  // The diff was shown before the question, so the outcome is one line.
+  command.log(`Updated ${writeBackExtent(writeBack)}. Nothing was deployed.`)
+  command.logToStderr('Review with `git diff`, then run `npx checkly deploy` again.')
+  return true
 }
 
 export default class Deploy extends AuthCommand {
@@ -223,8 +289,9 @@ export default class Deploy extends AuthCommand {
         + 'Aborts if anything changed in your Checkly account since then. Not available with --no-plan.',
     }),
     'prune-unmanaged-relations': Flags.boolean({
-      description: 'Delete the alert channel subscriptions and private location assignments on this project\'s '
-        + 'checks and groups that the project does not manage. Not available with --no-plan.',
+      description: 'Delete the alert channel subscriptions on this project\'s checks and groups that the project '
+        + 'does not manage. Private locations assigned to them that the code does not declare are removed '
+        + 'without it. Not available with --no-plan.',
       default: false,
     }),
     'fail-on-drift': Flags.boolean({
@@ -494,6 +561,12 @@ export default class Deploy extends AuthCommand {
       + 'To discard them, deploy with --no-fail-on-drift.',
     ].join('\n'))
     const resourceCount = (count: number) => count === 1 ? '1 resource' : `${count} resources`
+    // The refusal of a plan that leaves checks with no location, in the words
+    // the preview prints it in.
+    const reportStranded = (stranded: readonly StrandedCheck[], codeUpdate = false): void => {
+      const { title, checks, fix } = strandedReport(stranded, project, { codeUpdate })
+      this.style.longError(`${title} Nothing was deployed.`, [...checks.map(line => `- ${line}`), '', fix].join('\n'))
+    }
     const classification = {
       readOnly: Deploy.readOnly,
       destructive: Deploy.destructive,
@@ -703,11 +776,11 @@ export default class Deploy extends AuthCommand {
       diff: plan?.diff ?? fallbackDiff?.diff ?? [],
       project,
       verbose,
-      pruneRelations,
       rendering: plan !== undefined
         ? { plan: plan.diff, local: projectPayload.resources, auxiliary: plan.auxiliary }
         : undefined,
       planToken,
+      stranded: plan?.stranded,
       hint,
     })
     const renderPlan = (planToken?: string): string => previewOf({ planToken }).text
@@ -718,7 +791,7 @@ export default class Deploy extends AuthCommand {
     // get one has already failed. `--preview --fail-on-drift` doubles as a
     // drift check that deploys nothing: it prints the plan, then fails.
     if (failOnDrift && plan !== undefined) {
-      const drift = findDrift(plan.diff, summaryOptions)
+      const drift = findDeployDrift(plan.diff, summaryOptions)
       if (drift.length > 0) {
         if (preview) {
           this.log(renderPlan())
@@ -743,6 +816,41 @@ export default class Deploy extends AuthCommand {
       this.log(renderPlan(plan?.planToken))
       logNodeVersions(plan?.diff ?? fallbackDiff?.diff ?? [])
       return
+    }
+
+    // A plan that would leave checks with no location is refused by Checkly,
+    // so it is refused here, before anything is asked or uploaded. A dry run
+    // reports it in its envelope instead (`preview.stranded`), as it reports
+    // drift. The way out is to write the private locations into the code,
+    // which a terminal is offered right away when the code can take them; the
+    // update deploys nothing, and the next deploy plans afresh. The run
+    // succeeds only when the code was updated.
+    if (!dryRun && plan !== undefined && hasStranded(plan)) {
+      // Offered only when it writes every location the checks would lose:
+      // an update that leaves one out would not lift the refusal.
+      const planned = !force && detectCliMode() === 'interactive' && hasWritableChanges(plan.diff, project)
+        ? await planCodeUpdate(plan.diff, project, plan.auxiliary)
+        : undefined
+      const codeUpdate = planned !== undefined && coversStranded(planned, plan.stranded)
+      reportStranded(plan.stranded, codeUpdate)
+      if (codeUpdate) {
+        this.logToStderr()
+        const { action } = await prompt({
+          name: 'action',
+          type: 'select',
+          message: 'Update your code instead?',
+          choices: [
+            { title: WRITE_BACK_TITLE, value: 'update' },
+            { title: 'Cancel', value: 'cancel' },
+          ],
+          initial: 0,
+        })
+        // The update asks again before it writes, and says what it did.
+        if (action === 'update' && await updateCode(plan.diff, project, this, plan.auxiliary, account.name, planned)) {
+          this.exit(0)
+        }
+      }
+      this.exit(1)
     }
 
     // Resources removed from code that the deploy deletes, as the plan or,
@@ -783,9 +891,15 @@ export default class Deploy extends AuthCommand {
         : deletions === undefined || deletions.length > 0
           ? ['Delete any resources removed from code, losing their run history. Pass --preserve-resources to keep them in your Checkly account instead']
           : [],
+      // Read off the plan: a private location the code does not declare is
+      // removed without the flag, by a Checkly API that knows to.
+      ...plan?.diff.some(isPrunedPrivateLocation)
+        ? ['Remove the private locations that are assigned to this project\'s checks and groups in Checkly '
+          + 'but not in the code']
+        : [],
       ...pruneRelations
-        ? ['Delete the alert channel subscriptions and private location assignments on this project\'s checks '
-          + 'and groups that the project does not manage']
+        ? ['Delete the alert channel subscriptions on this project\'s checks and groups that the project '
+          + 'does not manage']
         : [],
     ]
     // Kept relations are marked `!` in the plan a terminal is shown; an
@@ -815,8 +929,8 @@ export default class Deploy extends AuthCommand {
     // envelope, which a script reads the same way whatever the plan holds.
     const nothingToApply = plan !== undefined && planHasNoChanges(plan.diff, summaryOptions)
     // Except in a terminal, when the code can take something added in Checkly
-    // that the deploy keeps (an alert channel or private location the project
-    // does not manage): the deploy is then one of two things the user can do,
+    // that the deploy keeps (an alert channel the project does not manage, or
+    // a private location on a plan from an API that keeps them): the deploy is then one of two things the user can do,
     // so they are asked which. The deploy is the choice Enter picks, since
     // such a relation is reported on every plan until the code or the account
     // changes, and a user who leaves it be should get what they got unasked.
@@ -861,7 +975,13 @@ export default class Deploy extends AuthCommand {
         flagMetadata: metadata.flags,
         classification,
         ...plan !== undefined
-          ? { preview: { planToken: plan.planToken, diff: reducePlanForAgent(plan.diff) } }
+          ? {
+              preview: {
+                planToken: plan.planToken,
+                diff: reducePlanForAgent(plan.diff),
+                ...hasStranded(plan) ? { stranded: plan.stranded } : {},
+              },
+            }
           : {},
       }, { force, dryRun })
     }
@@ -906,9 +1026,14 @@ export default class Deploy extends AuthCommand {
         plan = await api.projects.preview(deployPayload(), { detail, preserveResources, pruneRelations })
         // An account that moved under the deploy most likely moved because
         // someone changed it in Checkly, which is what the drift check is for.
-        const drift = failOnDrift ? findDrift(plan.diff, summaryOptions) : []
+        const drift = failOnDrift ? findDeployDrift(plan.diff, summaryOptions) : []
         if (drift.length > 0) {
           throw new DriftDetectedError(drift)
+        }
+        // A private location added in Checkly meanwhile can be the last one
+        // a check runs from.
+        if (hasStranded(plan)) {
+          throw new StrandedChecksError(plan.stranded)
         }
         ;({ data } = await runDeploy())
       }
@@ -932,7 +1057,6 @@ export default class Deploy extends AuthCommand {
           diff: data.diff,
           project,
           verbose,
-          pruneRelations,
           rendering: plan !== undefined
             ? { plan: plan.diff, local: projectPayload.resources, auxiliary: plan.auxiliary }
             : undefined,
@@ -1033,6 +1157,8 @@ export default class Deploy extends AuthCommand {
         reportDrift(err.drift, 'Your Checkly account changed while this deploy was being prepared, and the current '
         + `plan would overwrite changes made in Checkly to ${resourceCount(err.drift.length)}, `
         + 'so nothing was deployed.')
+      } else if (err instanceof StrandedChecksError) {
+        reportStranded(err.stranded)
       } else if (err instanceof ProjectPlanStaleError) {
         // Nothing was written. The way out is another run, which previews
         // afresh: this run's token describes a state Checkly has left behind,
@@ -1044,7 +1170,6 @@ export default class Deploy extends AuthCommand {
             diff: err.diff,
             project,
             verbose,
-            pruneRelations,
           }))
           this.style.longError(
             // A plan with nothing to apply was confirmed by nobody.

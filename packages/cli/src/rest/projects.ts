@@ -51,7 +51,8 @@ export interface DiffChange {
   /**
    * `unmanaged` marks an alert channel or private location attached to this
    * project's check or group from outside the project: reported on the resource
-   * it belongs to, and only deleted with `--prune-unmanaged-relations`.
+   * it belongs to. The deploy deletes it only when the plan holds a pruned
+   * entry for it (a `DELETE` relation entry with `origin: 'unmanaged'`).
    */
   origin: 'code' | 'remote' | 'both' | 'unmanaged'
   before?: unknown
@@ -179,6 +180,31 @@ export interface ProjectPreviewResponse {
    *   `{ id, name, slugName }`.
    */
   auxiliary?: AuxiliaryResourceSync[]
+  /**
+   * The checks the deploy would leave with no location at all, because the
+   * plan prunes the private locations they run from; absent when there are
+   * none, and from an API that predates the check. Checkly refuses to deploy
+   * such a plan.
+   */
+  stranded?: StrandedCheck[]
+}
+
+/**
+ * A check a deploy would leave with no location. A check of the project is
+ * named by its logical id; one outside the project (a member of one of its
+ * groups) by its name and id. Private locations are named by their slug, or
+ * their id without one.
+ */
+export interface StrandedCheck {
+  /** `check`. */
+  type: string
+  logicalId?: string
+  physicalId?: string
+  name?: string
+  /** The pruned private locations that were the check's own. */
+  privateLocations: string[]
+  /** The check's group, when the group's pruned private locations are what the check would run from. */
+  group?: { logicalId: string, privateLocations: string[] }
 }
 
 export interface ResourceSync {

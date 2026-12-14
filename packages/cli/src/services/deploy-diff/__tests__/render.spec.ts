@@ -122,7 +122,6 @@ function render (
   entry: DiffEntry,
   local: ResourceSync[],
   extra: DiffEntry[] = [],
-  pruneRelations = false,
   auxiliary?: AuxiliaryResourceSync[],
 ) {
   const diff = plan(entry, ...extra)
@@ -133,7 +132,6 @@ function render (
     diff,
     project,
     ids: physicalIdsFromPlan(diff, local),
-    pruneRelations,
     auxiliary,
   }))
 }
@@ -388,7 +386,6 @@ describe('renderResourceDiff', () => {
         diff,
         project,
         ids: physicalIdsFromPlan(diff, local),
-        pruneRelations: false,
         spelledOut,
       }))
     }
@@ -442,7 +439,6 @@ describe('renderResourceDiff', () => {
         diff,
         project,
         ids: physicalIdsFromPlan(diff, local),
-        pruneRelations: false,
         spelledOut: new Set(['muted', 'request', 'request.headers', 'request.headers[x-a].locked']),
       }))
       expect(lines.filter(line => line.startsWith('+') || line.startsWith('-'))).toEqual([
@@ -479,7 +475,6 @@ describe('renderResourceDiff', () => {
         diff,
         project,
         ids: physicalIdsFromPlan(diff, local),
-        pruneRelations: false,
         variableNames,
       }))
     }
@@ -531,7 +526,6 @@ describe('renderResourceDiff', () => {
         diff,
         project,
         ids: physicalIdsFromPlan(diff, local),
-        pruneRelations: false,
         variableNames: new Map([[idKey('check-group', 'grp'), 'websiteTeam']]),
       }))
       expect(lines).toContain(' export const websiteTeam = new CheckGroupV2(\'grp\', {')
@@ -568,7 +562,6 @@ describe('renderResourceDiff', () => {
         diff: [entry],
         project,
         ids: physicalIdsFromPlan([entry], local),
-        pruneRelations: false,
         variableNames: variableNames && new Map([[idKey('check-group', 'website'), 'websiteGroup']]),
       }))
       expect(lines).toContain(` export const ${expected} = new CheckGroupV2('website', {`)
@@ -1247,7 +1240,36 @@ describe('renderResourceDiff', () => {
     )).toEqual(['/name: "API" -> "New"'])
   })
 
-  it('keeps an unmanaged subscription on both sides, and drops it under --prune-unmanaged-relations', () => {
+  it('keeps an unmanaged private location on both sides, and removes it when the plan prunes it', () => {
+    const { local } = scenario()
+    const entry: DiffEntry = {
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UNCHANGED',
+      changes: [{ path: '/privateLocations/x', origin: 'unmanaged', before: { privateLocation: { $id: 'pl-1' } } }],
+      before: deployed({
+        alertChannelSubscriptions: [{ id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true }],
+        privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-1', checkId: 'check-uuid' }],
+      }),
+      redactions: [],
+    }
+    const sides = (lines: string[]) => lines.filter(line => line.startsWith('-') || line.startsWith('+'))
+    const kept = render(entry, local)
+    expect(sides(kept)).toEqual([])
+    expect(kept).toContain('!    PrivateLocation.fromId(\'pl-1\'),')
+    const pruned = render(entry, local, [{
+      type: 'private-location-check-assignment',
+      logicalId: 'unmanaged:pa1',
+      physicalId: 'pa1',
+      action: 'DELETE',
+      origin: 'unmanaged',
+      foldedInto: { type: 'check', logicalId: 'api' },
+    }])
+    expect(sides(pruned)).toEqual(['-  privateLocations: [', '-    PrivateLocation.fromId(\'pl-1\'),', '-  ],'])
+  })
+
+  it('keeps an unmanaged subscription on both sides, and drops it when the plan prunes it', () => {
     const { local } = scenario()
     const entry: DiffEntry = {
       type: 'check',
@@ -1276,7 +1298,7 @@ describe('renderResourceDiff', () => {
     expect(kept.join('\n')).not.toContain('alertChannels/x')
     const pruned = render(entry, local, [
       { type: 'alert-channel-subscription', logicalId: 'unmanaged/check/api/2', physicalId: 2, action: 'DELETE', origin: 'unmanaged', foldedInto: { type: 'check', logicalId: 'api' } },
-    ], true).join('\n')
+    ]).join('\n')
     expect(pruned).toContain('-    AlertChannel.fromId(99)')
   })
 
@@ -1381,7 +1403,7 @@ describe('renderResourceDiff', () => {
       const auxiliary: AuxiliaryResourceSync[] = [
         { type: 'alert-channel', physicalId: 5, payload: { id: 5, name: 'Email to on-call@example.com' } },
       ]
-      const lines = render(entry, local, [pruned(50), pruned(60)], true, auxiliary)
+      const lines = render(entry, local, [pruned(50), pruned(60)], auxiliary)
       expect(changed(lines)).toEqual([
         '-    AlertChannel.fromId(5), // Email to on-call@example.com',
         '-    AlertChannel.fromId(6),',
@@ -1412,7 +1434,7 @@ describe('renderResourceDiff', () => {
       const auxiliary: AuxiliaryResourceSync[] = [
         { type: 'alert-channel', physicalId: 5, payload: { id: 5, name: 'Email to on-call@example.com' } },
       ]
-      const lines = render(entry, local, [], false, auxiliary)
+      const lines = render(entry, local, [], auxiliary)
       expect(lines.filter(line => line.startsWith('!'))).toEqual([
         '!    AlertChannel.fromId(5), // Email to on-call@example.com',
         '!    AlertChannel.fromId(6),',
@@ -1509,7 +1531,6 @@ describe('renderResourceDiff', () => {
       diff: [entry],
       project,
       ids: physicalIdsFromPlan([entry], local),
-      pruneRelations: false,
     }))
 
     it('renders a rotated incident.io API key as the masked key, marked', () => {
@@ -1691,7 +1712,6 @@ describe('renderResourceDiff for a Playwright check suite', () => {
       diff: [entry],
       project,
       ids: physicalIdsFromPlan([entry], local),
-      pruneRelations: false,
     }))
   }
 
@@ -2005,7 +2025,6 @@ describe('renderResourceDiff for a maintenance window linked to a v2 status page
       },
       sent(window, [service]),
       [],
-      false,
       auxiliary,
     )
     expect(lines.join('\n')).not.toContain('could not render')
@@ -2033,7 +2052,6 @@ describe('renderResourceDiff for a maintenance window linked to a v2 status page
       },
       sent(window, [page, service]),
       [],
-      false,
       [auxiliaryPage(3)],
     )
     expect(lines).toContain(`       StatusPage.fromId('${V2_PAGE_ID}'), // Legacy`)

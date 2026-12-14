@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest'
 import type { DiffChange, DiffEntry } from '../../../rest/projects.js'
 import {
   driftLines,
+  findDeployDrift,
   findDrift,
   planChangeLines,
   planHasNoChanges,
+  prunedOn,
   reducePlanForAgent,
   unbaselinedResources,
 } from '../plan-summary.js'
@@ -57,6 +59,14 @@ describe('planHasNoChanges', () => {
       type: 'alert-channel-subscription',
       logicalId: 'unmanaged:7',
       physicalId: 7,
+      action: 'DELETE',
+      origin: 'unmanaged',
+      foldedInto: { type: 'check', logicalId: 'api' },
+    }],
+    ['a pruned private location', {
+      type: 'private-location-check-assignment',
+      logicalId: 'unmanaged:pa1',
+      physicalId: 'pa1',
       action: 'DELETE',
       origin: 'unmanaged',
       foldedInto: { type: 'check', logicalId: 'api' },
@@ -384,5 +394,107 @@ describe('driftLines', () => {
       'Check: api was changed in Checkly (/frequency, /muted); this deploy would overwrite it',
       'Check: gone was deleted in Checkly; this deploy would create it again',
     ])
+  })
+})
+
+/**
+ * What the deploy prunes is read off the plan's pruned entries, per check or
+ * group, never off --prune-unmanaged-relations: Checkly removes the private
+ * locations the code does not declare without the flag.
+ */
+describe('pruned private locations', () => {
+  const pruned = (type: string, id: string, logicalId = 'api'): DiffEntry => ({
+    type,
+    logicalId: `unmanaged:${id}`,
+    physicalId: id,
+    action: 'DELETE',
+    origin: 'unmanaged',
+    foldedInto: { type: 'check', logicalId },
+  })
+  const owner: DiffEntry = {
+    type: 'check',
+    logicalId: 'api',
+    physicalId: 'a1',
+    action: 'UNCHANGED',
+    changes: [
+      { path: '/alertChannels/k1', origin: 'unmanaged', before: { alertChannel: { $id: 99 }, activated: true } },
+      { path: '/privateLocations/k2', origin: 'unmanaged', before: { privateLocation: { $id: 'pl-1' } } },
+    ],
+    before: {
+      privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-1', checkId: 'a1' }],
+    },
+  }
+
+  it('names the lists of an owner whose elements the plan prunes, and no other owner\'s', () => {
+    const diff = [owner, pruned('private-location-check-assignment', 'pa1'), pruned('alert-channel-subscription', '5', 'other')]
+    expect([...prunedOn(owner, diff)]).toEqual(['privateLocations'])
+    expect([...prunedOn({ type: 'check', logicalId: 'other' }, diff)]).toEqual(['alertChannels'])
+    expect(prunedOn({ type: 'check', logicalId: 'third' }, diff).size).toBe(0)
+  })
+
+  it('names a removed private location by its slug and name, and the check it is removed from', () => {
+    const diff = [owner, pruned('private-location-check-assignment', 'pa1')]
+    const auxiliary = [{ type: 'private-location', physicalId: 'pl-1', payload: { id: 'pl-1', name: 'Basement', slugName: 'basement' } }]
+    expect(planChangeLines(diff, options, { auxiliary })).toEqual([
+      'Remove the private location \'basement\' (Basement), which is not in the code, from Check: api',
+    ])
+    // By its id without names, and without the deployed rows as "a private location".
+    expect(planChangeLines(diff, options)).toEqual([
+      'Remove the private location pl-1, which is not in the code, from Check: api',
+    ])
+    expect(planChangeLines([{ ...owner, before: undefined }, diff[1]], options)).toEqual([
+      'Remove a private location, which is not in the code, from Check: api',
+    ])
+  })
+
+  it('counts a check\'s private location the deploy prunes as drift, whatever the flags, for the deploy only', () => {
+    const remote: DiffEntry = {
+      type: 'check', logicalId: 'b', physicalId: 'b1', action: 'UPDATE',
+      changes: [{ path: '/name', origin: 'remote', before: 'B', after: 'B2' }],
+    }
+    const diff = [owner, pruned('private-location-check-assignment', 'pa1'), pruned('alert-channel-subscription', '5'),
+      remote, pruned('private-location-check-assignment', 'pb1', 'b')]
+    expect(findDeployDrift(diff, options)).toEqual([
+      { type: 'check', logicalId: 'api', deleted: false, paths: ['/privateLocations'] },
+      { type: 'check', logicalId: 'b', deleted: false, paths: ['/name', '/privateLocations'] },
+    ])
+    // The drift `checkly pull` shares leaves them out: a pull writes them into the code.
+    expect(findDrift(diff, options)).toEqual([
+      { type: 'check', logicalId: 'b', deleted: false, paths: ['/name'] },
+    ])
+  })
+
+  describe('of a check group', () => {
+    const group: DiffEntry = {
+      type: 'check-group',
+      logicalId: 'grp',
+      physicalId: 42,
+      action: 'UNCHANGED',
+      changes: [{ path: '/privateLocations/k1', origin: 'unmanaged', before: { privateLocation: { $id: 'pl-1' } } }],
+      before: { privateLocationAssignments: [{ id: 'ga1', privateLocationId: 'pl-1', groupId: 42 }] },
+    }
+    const assignment: DiffEntry = {
+      type: 'private-location-group-assignment',
+      logicalId: 'unmanaged:ga1',
+      physicalId: 'ga1',
+      action: 'DELETE',
+      origin: 'unmanaged',
+      foldedInto: { type: 'check-group', logicalId: 'grp' },
+    }
+    const groupOptions = { prettyTypes: { 'check-group': 'CheckGroup' }, foldedTypes: [] }
+
+    it('names the location removed from the group, and the group', () => {
+      const auxiliary = [{ type: 'private-location', physicalId: 'pl-1', payload: { id: 'pl-1', name: 'Basement', slugName: 'basement' } }]
+      expect(planChangeLines([group, assignment], groupOptions, { auxiliary })).toEqual([
+        'Remove the private location \'basement\' (Basement), which is not in the code, from CheckGroup: grp',
+      ])
+      expect([...prunedOn(group, [group, assignment])]).toEqual(['privateLocations'])
+    })
+
+    it('counts it as drift of the group', () => {
+      expect(findDeployDrift([group, assignment], groupOptions)).toEqual([
+        { type: 'check-group', logicalId: 'grp', deleted: false, paths: ['/privateLocations'] },
+      ])
+    })
   })
 })
