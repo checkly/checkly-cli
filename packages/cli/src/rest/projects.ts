@@ -102,6 +102,14 @@ export interface DiffEntry extends Change {
    * listing it separately.
    */
   foldedInto?: { type: string, logicalId: string }
+  /**
+   * Set on the entry of a reference: a resource the project points at by id
+   * (`AlertChannel.fromId()`, `CheckGroupV2.fromId()` and the like, sent
+   * with `member: false`), which the deploy never writes or deletes. A
+   * DELETE or DETACH of such an entry drops only the project's reference;
+   * the resource stays in Checkly. Absent from an API that predates it.
+   */
+  member?: false
   /** The file Checkly has recorded for the resource, or null if none. */
   sourceFile?: string | null
   /**

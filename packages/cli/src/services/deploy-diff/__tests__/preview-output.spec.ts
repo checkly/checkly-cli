@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiCheck } from '../../../constructs/api-check.js'
+import { AlertChannel, AlertChannelRef } from '../../../constructs/alert-channel.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
 import { EmailAlertChannel } from '../../../constructs/email-alert-channel.js'
 import { MaintenanceWindow } from '../../../constructs/maintenance-window.js'
@@ -846,6 +847,140 @@ new ApiCheck('api-health', {
       '~ ApiCheck api-health  src/api-health.check.ts',
       '  +   muted: true,',
     ].join('\n'))
+  })
+
+  /**
+   * References: resources the project points at by id (`fromId()`), sent
+   * with `member: false`. Checkly flags their entries `member: false`; adding
+   * one adds the project's reference, removing one drops it and leaves the
+   * resource in Checkly.
+   */
+  describe('references', () => {
+    const LOCATION = '7f1c0c1e-5c4d-4b0a-9f2e-0123456789ab'
+    const auxiliary = [
+      { type: 'alert-channel', physicalId: 5, payload: { id: 5, name: 'Email to on-call@example.com' } },
+      { type: 'alert-channel', physicalId: 4625, payload: { id: 4625, name: 'Email to throwaway@example.com' } },
+      { type: 'private-location', physicalId: LOCATION, payload: { id: LOCATION, name: 'Basement', slugName: 'basement' } },
+    ]
+    const removed: DiffEntry = {
+      type: 'alert-channel', logicalId: 'alert-channel-5', physicalId: 5, action: 'DELETE', member: false,
+      sourceFile: 'src/api-health.check.ts',
+    }
+
+    it('names an added and a removed alert channel reference by fromId() and the name Checkly gives the channel', () => {
+      const { local } = scenario()
+      AlertChannel.fromId(4625)
+      const diff: DiffEntry[] = [
+        ...unchangedEntries,
+        updateEntry,
+        { type: 'check', logicalId: 'signup', physicalId: 'a2', action: 'UNCHANGED' },
+        { type: 'alert-channel', logicalId: 'alert-channel-4625', physicalId: 4625, action: 'CREATE', member: false },
+        removed,
+      ]
+      const text = uncoloured(formatPreview({
+        diff,
+        project,
+        rendering: {
+          plan: diff,
+          local: [...local, {
+            type: 'alert-channel', logicalId: 'alert-channel-4625', member: false, payload: null,
+            sourceFile: 'src/api-health.check.ts',
+          }],
+          auxiliary,
+        },
+      }))
+      expect(text).toBe([
+        '  + AlertChannelRef  fromId(4625)  → Email to throwaway@example.com  src/api-health.check.ts',
+        '  ~ ApiCheck         api-health                                      src/api-health.check.ts',
+        '  - AlertChannelRef  fromId(5)     → Email to on-call@example.com    '
+        + 'reference removed, the alert channel stays in Checkly',
+        '    3 unchanged',
+        '',
+        '1 to create, 1 to update, 1 reference to remove, 3 unchanged',
+        '',
+      ].join('\n'))
+    })
+
+    it('leaves out the arrow when Checkly names no resource', () => {
+      scenario()
+      const text = uncoloured(formatPreview({ diff: [...unchangedEntries, removed], project }))
+      expect(text).toContain('  - AlertChannelRef  fromId(5)  reference removed, the alert channel stays in Checkly\n')
+    })
+
+    it('recognises an added reference by its construct from an API that does not flag it', () => {
+      const { local } = scenario()
+      AlertChannel.fromId(4625)
+      const diff: DiffEntry[] = [
+        ...unchangedEntries,
+        { type: 'alert-channel', logicalId: 'alert-channel-4625', physicalId: 4625, action: 'CREATE' },
+      ]
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local, auxiliary } }))
+      expect(text).toContain('  + AlertChannelRef  fromId(4625)  → Email to throwaway@example.com\n')
+    })
+
+    it('keeps the logical id of a reference constructed with one of its own', () => {
+      scenario()
+      new AlertChannelRef('primary', 4625)
+      const diff: DiffEntry[] = [
+        ...unchangedEntries,
+        { type: 'alert-channel', logicalId: 'primary', physicalId: 4625, action: 'CREATE', member: false },
+      ]
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local: [], auxiliary } }))
+      expect(text).toContain('  + AlertChannelRef  primary  → Email to throwaway@example.com\n')
+    })
+
+    it('shortens a private location id and names the location with its slug', () => {
+      scenario()
+      const diff: DiffEntry[] = [
+        ...unchangedEntries,
+        {
+          type: 'private-location', logicalId: `private-location-${LOCATION}`, physicalId: LOCATION, action: 'DELETE',
+          member: false,
+        },
+      ]
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local: [], auxiliary } }))
+      expect(text).toContain('  - PrivateLocationRef  fromId(\'7f1c0c1e…\')  → Basement (basement)  '
+        + 'reference removed, the private location stays in Checkly\n')
+    })
+
+    it('lists a reference removed under --preserve-resources as removed, not as kept in the account', () => {
+      scenario()
+      const text = uncoloured(formatPreview({
+        diff: [...unchangedEntries, { ...removed, action: 'DETACH' }],
+        project,
+        done: true,
+      }))
+      expect(text).toContain('  - AlertChannelRef  fromId(5)  reference removed, the alert channel stays in Checkly\n')
+      expect(text).toContain('1 reference removed, 2 unchanged')
+      expect(text).not.toContain('kept in your account')
+    })
+
+    it('names a removed reference of another type by its logical id', () => {
+      scenario()
+      const text = uncoloured(formatPreview({
+        diff: [
+          ...unchangedEntries,
+          { type: 'check-group', logicalId: 'shared-group', physicalId: 12, action: 'DELETE', member: false },
+        ],
+        project,
+      }))
+      expect(text).toContain('  - CheckGroupRef  shared-group  reference removed, the check group stays in Checkly\n')
+      expect(text).not.toContain('permanently deleted')
+    })
+
+    it('lists a plan whose only change is a removed reference as a change', () => {
+      scenario()
+      const text = uncoloured(formatPreview({ diff: [...unchangedEntries, removed], project }))
+      expect(text).not.toContain('No changes.')
+      expect(text).not.toContain('No checks were detected')
+      expect(text).toContain('1 reference to remove, 2 unchanged')
+    })
+
+    it('lists a removed reference in a project with nothing else in it', () => {
+      const text = uncoloured(formatPreview({ diff: [removed, { ...removed, logicalId: 'alert-channel-6', physicalId: 6 }], project }))
+      expect(text).not.toContain('No checks were detected')
+      expect(text).toContain('2 references to remove, 0 unchanged')
+    })
   })
 
   it('says so when the plan is empty', () => {

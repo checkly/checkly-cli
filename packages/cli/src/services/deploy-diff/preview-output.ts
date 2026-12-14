@@ -15,6 +15,9 @@ import {
 } from './import-shape.js'
 import { isPrunedRelation, onlyUnmanagedChanges, planHasNoChanges, writtenForBaseline } from './plan-summary.js'
 import {
+  fromIdArgument, fromIdOf, isReference, isRemovedReference, referenceKeys, removedReferenceNote,
+} from './reference-label.js'
+import {
   auxiliaryRelationNames, relationNoun, type RelationNames, unmanagedRelationKinds, unmanagedRelations,
 } from './relation-spelling.js'
 import { changedByCauseAlone, renderResourceDiff, type RenderedLine } from './render.js'
@@ -111,6 +114,10 @@ interface Row {
   marker: string
   type: string
   logicalId: string
+  /** The id column as printed, when it is not the bold logical id: a reference's `fromId(<id>)`. */
+  idCell?: string
+  /** The dim `→ <name>` of a reference, naming the resource as Checkly does. */
+  target?: string
   /** The dim source file, or the note that says what happens to the resource. */
   detail: string
   /** Lines printed under the row with `verbose`. */
@@ -192,9 +199,16 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   // marker and count, so that the overview does not announce updates the
   // reader then looks for a diff of in vain.
   const baselining: Listed[] = []
+  // References the code no longer declares: the deploy drops the reference
+  // only, so they are listed apart from the resources it deletes.
+  const unreferencing: Listed[] = []
   let unchanged = 0
   for (const change of diff) {
     const { type, logicalId, physicalId, action, changes } = change
+    if (isRemovedReference(change)) {
+      unreferencing.push({ resourceType: type, logicalId, physicalId })
+      continue
+    }
     if (NON_REPORTED_TYPES.some(t => t === type)) {
       // A relation the project manages is reported as part of the check or
       // group it belongs to, since users do not declare these directly. One
@@ -290,6 +304,7 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   const sortedBaselining = baselining.filter(({ construct }) => Boolean(construct)).sort(compareEntries)
   const sortedDeleting = deleting.sort(compareEntries)
   const sortedDetaching = detaching.sort(compareEntries)
+  const sortedUnreferencing = unreferencing.sort(compareEntries)
   // Reading the variable names parses source files, so they are read once,
   // and only for what needs them: a diff to render, or a relation to name.
   // Without the rendering the deploy did not plan in full, so the relations
@@ -399,7 +414,7 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   const prunedRows = sortedPruning.filter(listed => !shownInDiff(listed))
   const sortedUnmanaged = unmanaged.sort(compareEntries)
 
-  if (!sortedCreating.length && !sortedDeleting.length && !sortedDetaching.length
+  if (!sortedCreating.length && !sortedDeleting.length && !sortedDetaching.length && !sortedUnreferencing.length
     && !sortedUpdating.length && !sortedBaselining.length && !sortedPruning.length && !sortedUnmanaged.length
     && !unchanged && !skipping.length) {
     return {
@@ -430,10 +445,33 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
     }
     return lines
   }
+  // The keys of the references the deploy sends, for an API that does not
+  // flag a reference's entry itself.
+  const references = referenceKeys(rendering?.local ?? [])
+  // An alert channel or private location reference goes by its `fromId()`
+  // and the name Checkly gives the resource; any other is listed as is.
+  const referenceCells = (listed: Listed): Pick<Row, 'idCell' | 'target'> => {
+    const entry = entryOf(listed)
+    const referenced = listed.construct?.member === false || (entry !== undefined && isReference(entry, references))
+    const reference = referenced
+      ? fromIdOf({ type: listed.resourceType, logicalId: listed.logicalId, physicalId: listed.physicalId },
+          rendering?.auxiliary, listed.construct?.physicalId)
+      : undefined
+    if (reference === undefined) {
+      return {}
+    }
+    return {
+      ...reference.fromId
+        ? { idCell: `${chalk.dim('fromId(')}${chalk.bold(fromIdArgument(reference, { short: true }))}${chalk.dim(')')}` }
+        : {},
+      ...reference.name !== undefined ? { target: chalk.dim(`→ ${reference.name}`) } : {},
+    }
+  }
   const withConstruct = (marker: string, listed: Listed): Row => ({
     marker,
     type: listed.construct.constructor.name,
     logicalId: listed.logicalId,
+    ...referenceCells(listed),
     detail: chalk.dim(sourceFileOf(listed) ?? ''),
     sub: subLines(listed),
   })
@@ -569,6 +607,14 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
     ...sortedDetaching.map(listed => withNote(
       MARKER.detach, listed, chalk.yellow('kept in your Checkly account, now managed from the Checkly web app'),
     )),
+    ...sortedUnreferencing.map(listed => ({
+      // Named as the code named it: by the class of the reference construct.
+      ...withNote(
+        MARKER.detach, listed, chalk.yellow(removedReferenceNote(listed.resourceType, PRETTY_RESOURCE_TYPES)),
+      ),
+      type: `${PRETTY_RESOURCE_TYPES[listed.resourceType] ?? listed.resourceType}Ref`,
+      ...referenceCells(listed),
+    })),
     ...sortedPruneOwners.map(listed => withConstruct(MARKER.update, listed)),
     ...prunedRows.map(listed => withNote(
       MARKER.prune, listed,
@@ -608,11 +654,15 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   }
 
   const typeWidth = Math.max(0, ...rows.map(row => visWidth(row.type)))
-  const idWidth = Math.max(0, ...rows.map(row => visWidth(row.logicalId)))
+  const idCell = (row: Row): string => row.idCell ?? chalk.bold(row.logicalId)
+  const idWidth = Math.max(0, ...rows.map(row => visWidth(idCell(row))))
+  // The names of references, in a column of their own when any row has one.
+  const targetWidth = Math.max(0, ...rows.map(row => visWidth(row.target ?? '')))
   for (const row of rows) {
     const type = padColumn(row.type, typeWidth)
-    const logicalId = padColumn(chalk.bold(row.logicalId), idWidth)
-    output.push(`  ${row.marker} ${type}  ${logicalId}  ${row.detail}`.trimEnd())
+    const logicalId = padColumn(idCell(row), idWidth)
+    const target = targetWidth > 0 ? `${padColumn(row.target ?? '', targetWidth)}  ` : ''
+    output.push(`  ${row.marker} ${type}  ${logicalId}  ${target}${row.detail}`.trimEnd())
     for (const line of row.sub) {
       output.push(`      ${line}`)
     }
@@ -683,6 +733,11 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
     ...counted(sortedDeleting.length, done ? 'deleted' : 'to delete', chalk.red),
     ...counted(sortedBaselining.length, done ? 'set a baseline' : 'to set a baseline', chalk.dim),
     ...counted(sortedDetaching.length, 'kept in your account', chalk.yellow),
+    ...counted(
+      sortedUnreferencing.length,
+      `${sortedUnreferencing.length === 1 ? 'reference' : 'references'} ${done ? 'removed' : 'to remove'}`,
+      chalk.yellow,
+    ),
     ...[...prunedByKind].flatMap(([noun, count]) => counted(count, `${noun}${count === 1 ? '' : 's'} pruned`, chalk.red)),
     ...counted(skipping.length, 'skipped (testOnly)', chalk.dim),
     // The `!` rows only: the totals count each resource once, so an update

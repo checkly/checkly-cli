@@ -116,6 +116,88 @@ describe('planChangeLines', () => {
 })
 
 /**
+ * References (`fromId()`, sent with `member: false`): adding one adds the
+ * project's reference, removing one drops it, and the resource stays in
+ * Checkly whatever the deploy does.
+ */
+describe('planChangeLines of references', () => {
+  const LOCATION = '7f1c0c1e-5c4d-4b0a-9f2e-0123456789ab'
+  const withTypes = {
+    ...options,
+    prettyTypes: {
+      'check': 'Check', 'alert-channel': 'AlertChannel', 'private-location': 'PrivateLocation', 'check-group': 'CheckGroup',
+    },
+  }
+  const auxiliary = [
+    { type: 'alert-channel', physicalId: 5, payload: { id: 5, name: 'Email to on-call@example.com' } },
+    { type: 'alert-channel', physicalId: 4625, payload: { id: 4625, name: 'Email to throwaway@example.com' } },
+    { type: 'private-location', physicalId: LOCATION, payload: { id: LOCATION, name: 'Basement', slugName: 'basement' } },
+  ]
+
+  it('names an added and a removed alert channel reference by fromId() and the channel\'s name', () => {
+    expect(planChangeLines([
+      { type: 'alert-channel', logicalId: 'alert-channel-4625', physicalId: 4625, action: 'CREATE', member: false },
+      { type: 'alert-channel', logicalId: 'alert-channel-5', physicalId: 5, action: 'DELETE', member: false },
+      { type: 'alert-channel', logicalId: 'pager', physicalId: 8, action: 'DELETE' },
+    ], withTypes, { auxiliary })).toEqual([
+      'Permanently delete AlertChannel: pager, losing its run history',
+      'Remove AlertChannel.fromId(5) (Email to on-call@example.com). The alert channel stays in Checkly',
+      'Create AlertChannel.fromId(4625) (Email to throwaway@example.com)',
+    ])
+  })
+
+  it('names a reference without a name when Checkly gives none', () => {
+    expect(planChangeLines([
+      { type: 'alert-channel', logicalId: 'alert-channel-5', physicalId: 5, action: 'DELETE', member: false },
+    ], withTypes)).toEqual(['Remove AlertChannel.fromId(5). The alert channel stays in Checkly'])
+  })
+
+  it('recognises an added reference from the payload when the API does not flag it', () => {
+    const entry: DiffEntry = { type: 'alert-channel', logicalId: 'alert-channel-4625', physicalId: 4625, action: 'CREATE' }
+    expect(planChangeLines([entry], withTypes, { auxiliary, references: new Set(['alert-channel:alert-channel-4625']) }))
+      .toEqual(['Create AlertChannel.fromId(4625) (Email to throwaway@example.com)'])
+    expect(planChangeLines([entry], withTypes, { auxiliary })).toEqual(['Create AlertChannel: alert-channel-4625'])
+  })
+
+  it('names a reference with a logical id of its own by that id', () => {
+    expect(planChangeLines([
+      { type: 'alert-channel', logicalId: 'primary', physicalId: 4625, action: 'CREATE', member: false },
+      { type: 'alert-channel', logicalId: 'secondary', physicalId: 5, action: 'DELETE', member: false },
+    ], withTypes, { auxiliary })).toEqual([
+      'Remove AlertChannel reference: secondary (Email to on-call@example.com). The alert channel stays in Checkly',
+      'Create AlertChannel reference: primary (Email to throwaway@example.com)',
+    ])
+  })
+
+  it('spells a private location reference with its whole id, quoted', () => {
+    expect(planChangeLines([
+      {
+        type: 'private-location', logicalId: `private-location-${LOCATION}`, physicalId: LOCATION, action: 'DETACH',
+        member: false,
+      },
+    ], withTypes, { auxiliary })).toEqual([
+      `Remove PrivateLocation.fromId('${LOCATION}') (Basement (basement)). The private location stays in Checkly`,
+    ])
+  })
+
+  it('names a reference of another type by its logical id', () => {
+    expect(planChangeLines([
+      { type: 'check-group', logicalId: 'shared-group', physicalId: 12, action: 'DELETE', member: false },
+      { type: 'check-group', logicalId: 'other-group', physicalId: 13, action: 'CREATE', member: false },
+    ], withTypes)).toEqual([
+      'Remove CheckGroup reference: shared-group. The check group stays in Checkly',
+      'Create CheckGroup reference: other-group',
+    ])
+  })
+
+  it('counts a removed reference as a change', () => {
+    expect(planHasNoChanges([
+      { type: 'alert-channel', logicalId: 'alert-channel-5', physicalId: 5, action: 'DELETE', member: false },
+    ], withTypes)).toBe(false)
+  })
+})
+
+/**
  * The plan as the agent envelope carries it: every entry and every changed
  * property, without the state the terminal rendering needs.
  */

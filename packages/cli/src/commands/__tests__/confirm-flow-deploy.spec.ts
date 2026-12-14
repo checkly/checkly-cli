@@ -354,6 +354,21 @@ describe('deploy confirmation flow', () => {
       expect(changes).toContain('Update AlertChannel: ops')
     })
 
+    it('is not announced when the plan only removes a reference, which deletes nothing', async () => {
+      vi.mocked(api.projects.preview).mockResolvedValue({
+        planToken: PLAN_TOKEN,
+        diff: [CHANGED, {
+          type: 'alert-channel', logicalId: 'alert-channel-5', physicalId: 5, action: 'DELETE', member: false,
+        }],
+        auxiliary: [{ type: 'alert-channel', physicalId: 5, payload: { id: 5, name: 'Email to on-call@example.com' } }],
+      })
+      const changes = await changesOf(createCommandContext())
+      expect(changes).not.toContain(DELETE_LINE)
+      expect(changes)
+        .toContain('Remove AlertChannel.fromId(5) (Email to on-call@example.com). The alert channel stays in Checkly')
+      expect(changes.some(line => line.startsWith('Permanently delete'))).toBe(false)
+    })
+
     it('is not announced for relations a pruning deploy deletes', async () => {
       planResolves([CHANGED, {
         type: 'alert-channel-subscription',

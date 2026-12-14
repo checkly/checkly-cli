@@ -44,6 +44,7 @@ import {
   unbaselinedResources,
 } from '../services/deploy-diff/plan-summary.js'
 import { nodeVersionLines, nodeVersionRequests } from '../services/deploy-diff/node-versions.js'
+import { referenceKeys } from '../services/deploy-diff/reference-label.js'
 import { formatWriteBackPreview, formatWriteBackSkipped, writeBackExtent } from '../services/write-back/output.js'
 import { prompt } from '../helpers/prompts.js'
 import { applyWriteBack, hasWritableChanges, planWriteBack } from '../services/write-back/plan.js'
@@ -795,7 +796,10 @@ export default class Deploy extends AuthCommand {
     // With a plan, every touched resource has a line; without one, only the
     // deletions the dry run found are known.
     const planLines = plan !== undefined
-      ? planChangeLines(plan.diff, summaryOptions)
+      ? planChangeLines(plan.diff, summaryOptions, {
+          auxiliary: plan.auxiliary,
+          references: referenceKeys(projectPayload.resources),
+        })
       : (deletions ?? [])
           .map(({ resourceType, logicalId }) =>
             `Permanently delete ${PRETTY_RESOURCE_TYPES[resourceType] ?? resourceType}: ${logicalId}, `
@@ -1093,6 +1097,9 @@ function collectDeletions (diff: DiffEntry[]): Array<{ resourceType: string, log
       // A resource the project no longer declares, not a relation it never
       // managed: pruning those is reported under its own heading.
       && change.origin !== 'unmanaged'
+      // A reference (`fromId()`) removed from code: the deploy drops the
+      // reference only, and the resource stays in Checkly.
+      && change.member !== false
       && !NON_REPORTED_TYPES.some(t => t === change.type),
     )
     .map(({ type, logicalId }) => ({ resourceType: type, logicalId }))

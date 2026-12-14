@@ -3,7 +3,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { AlertChannelSubscription } from '../../constructs/alert-channel-subscription.js'
 import { PrivateLocationCheckAssignment } from '../../constructs/private-location-check-assignment.js'
 import { PrivateLocationGroupAssignment } from '../../constructs/private-location-group-assignment.js'
-import type { DiffChange, DiffEntry } from '../../rest/projects.js'
+import type { AuxiliaryResourceSync, DiffChange, DiffEntry } from '../../rest/projects.js'
+import { isReference, isRemovedReference, referenceLabel, typeNoun } from './reference-label.js'
 
 /**
  * Turns a deploy plan into the two forms `confirmOrAbort` needs: the
@@ -114,22 +115,40 @@ function label (entry: DiffEntry, { prettyTypes }: PlanSummaryOptions): string {
   return `${prettyTypes[entry.type] ?? entry.type}: ${entry.logicalId}`
 }
 
+/** What {@link planChangeLines} names references by. */
+export interface PlanReferences {
+  /** The plan's auxiliary resources, which name the alert channels and private locations referenced by id. */
+  auxiliary?: AuxiliaryResourceSync[]
+  /**
+   * The `<type>:<logicalId>` keys of the resources the payload sends as
+   * references (see `referenceKeys`), for an API that does not flag them.
+   */
+  references?: ReadonlySet<string>
+}
+
 /**
  * One line per resource the deploy would touch, deletions first and in full,
- * for the confirmation prompt and the agent envelope.
+ * for the confirmation prompt and the agent envelope. A reference (see
+ * `reference-label.ts`) is named as one: removing it deletes nothing.
  */
-export function planChangeLines (diff: DiffEntry[], options: PlanSummaryOptions): string[] {
+export function planChangeLines (
+  diff: DiffEntry[], options: PlanSummaryOptions, { auxiliary, references }: PlanReferences = {},
+): string[] {
   const shown = diff.filter(entry => reportable(entry, options))
-  const deletions = shown.filter(entry => entry.action === 'DELETE')
+  const removedReferences = shown.filter(isRemovedReference)
+  const deletions = shown.filter(entry => entry.action === 'DELETE' && !isRemovedReference(entry))
   // `DETACHED` is what an API older than the deploy diff calls the same thing.
   const detached = (entry: DiffEntry) => entry.action === 'DETACH' || entry.action === 'DETACHED'
-  const detachments = shown.filter(detached)
+  const detachments = shown.filter(entry => detached(entry) && !isRemovedReference(entry))
   // What the deploy changes comes first, so that a long first plan does not
   // push its few real edits past the window with resources it only baselines.
   const rest = [
     ...shown.filter(entry => entry.action !== 'DELETE' && !detached(entry) && !writtenForBaseline(entry)),
     ...shown.filter(writtenForBaseline),
   ]
+  const named = (entry: DiffEntry): string => isReference(entry, references)
+    ? referenceLabel(entry, options.prettyTypes, auxiliary)
+    : label(entry, options)
 
   const lines = [
     ...deletions.map(entry => (isPrunedRelation(entry)
@@ -143,11 +162,13 @@ export function planChangeLines (diff: DiffEntry[], options: PlanSummaryOptions)
       + 'which this project does not manage'
       : `Permanently delete ${label(entry, options)}, losing its run history`)),
     ...detachments.map(entry => `Keep ${label(entry, options)} in your Checkly account, managed from the web app`),
+    ...removedReferences.map(entry => `Remove ${referenceLabel(entry, options.prettyTypes, auxiliary)}. `
+      + `The ${typeNoun(entry.type, options.prettyTypes)} stays in Checkly`),
     ...rest.slice(0, MAX_LISTED_CHANGES).map(entry => {
       const verb = entry.action === 'CREATE'
         ? 'Create'
         : writtenForBaseline(entry) ? 'Set a baseline for' : 'Update'
-      return `${verb} ${label(entry, options)}`
+      return `${verb} ${named(entry)}`
     }),
   ]
 

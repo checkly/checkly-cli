@@ -125,14 +125,22 @@ export function auxiliaryRelationNames (auxiliary: readonly AuxiliaryResourceSyn
       continue
     }
     const id: unknown = entry.payload?.id ?? entry.physicalId
-    const raw: unknown = entry.payload?.name
-    // eslint-disable-next-line no-control-regex
-    const name = typeof raw === 'string' ? raw.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim() : ''
+    const name = printableName(entry.payload?.name)
     if ((typeof id === 'string' || typeof id === 'number') && name !== '') {
       names[entry.type][String(id)] = name
     }
   }
   return names
+}
+
+/**
+ * A name set in Checkly as one printable line: whitespace runs and the
+ * control characters a terminal would act on become one space. The empty
+ * string for anything but a string.
+ */
+export function printableName (raw: unknown): string {
+  // eslint-disable-next-line no-control-regex
+  return typeof raw === 'string' ? raw.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim() : ''
 }
 
 /**
