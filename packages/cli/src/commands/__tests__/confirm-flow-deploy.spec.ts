@@ -1735,7 +1735,7 @@ new ApiCheck('api', {
       })
       // The plan is the question's context, so it goes to stderr with it.
       const asked = ctx.loggedToStderr.join('\n')
-      expect(asked).toContain('      alertChannels: AlertChannel.fromId(99)')
+      expect(asked).toContain('      ! alertChannels: AlertChannel.fromId(99)')
       expect(asked).toContain('No changes.')
       expect(await fs.readFile(path.join(dir, 'api.check.ts'), 'utf8')).toBe(SOURCE)
       expect(api.projects.deploy).toHaveBeenCalledOnce()
@@ -2220,8 +2220,8 @@ describe('deploy of a plan with nothing to apply', () => {
     expect(prompts).not.toHaveBeenCalled()
     const printed = ctx.logged.join('\n')
     expect(printed).toMatch(/^ {2}! Check {2}chk {2}has alert channels or private locations this project does not/m)
-    expect(printed).toContain('      alertChannels: AlertChannel.fromId(7)')
-    expect(printed).toContain('! Deploys keep these. `npx checkly pull` can add them to your code')
+    expect(printed).toContain('      ! alertChannels: AlertChannel.fromId(7)')
+    expect(printed).toContain('Deploys keep them: `npx checkly pull` adds them to your code')
     // The check differs from the code by the relation, so it is not counted as matching it.
     expect(printed).toMatch(/^No changes\.$/m)
     expect(api.projects.deploy).toHaveBeenCalledOnce()

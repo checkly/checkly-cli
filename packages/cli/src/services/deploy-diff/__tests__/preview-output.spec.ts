@@ -207,7 +207,7 @@ describe('formatPreview', () => {
     // The check itself gets no row: its only change is the relation.
     expect(pruning).not.toContain('! Check')
     expect(pruning).not.toContain('alertChannels:')
-    expect(pruning).not.toContain('Deploys keep these')
+    expect(pruning).not.toContain('Deploys keep them')
     expect(pruning).toContain('1 relation pruned, 0 unchanged')
 
     // Left alone, the relation is no change: the row still warns about it, and
@@ -217,10 +217,10 @@ describe('formatPreview', () => {
     // the sentence counts nothing.
     expect(leaving).toBe([
       '  ! Check  api-health  has alert channels or private locations this project does not manage',
-      '      alertChannels: AlertChannel.fromId(77)',
+      '      ! alertChannels: AlertChannel.fromId(77)',
       '',
-      '! Deploys keep these. `npx checkly pull` can add them to your code, '
-      + 'or pass --prune-unmanaged-relations to delete them.',
+      'The alert channels and private locations marked ! are in Checkly only. Deploys keep them: '
+      + '`npx checkly pull` adds them to your code, or pass --prune-unmanaged-relations to delete them.',
       '',
       'No changes.',
       '',
@@ -271,15 +271,15 @@ describe('formatPreview', () => {
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
       expect(text).toBe([
         '  ! Check  api-health  has alert channels or private locations this project does not manage',
-        '      alertChannels: onCall',
-        '      alertChannels: onCall',
-        '      alertChannels: AlertChannel.fromId(99)',
-        '      alertChannels: AlertChannel.fromId(98) (switched off)',
-        '      privateLocations: officeLocation',
-        '      privateLocations: PrivateLocation.fromId(\'pl-elsewhere\')',
+        '      ! alertChannels: onCall',
+        '      ! alertChannels: onCall',
+        '      ! alertChannels: AlertChannel.fromId(99)',
+        '      ! alertChannels: AlertChannel.fromId(98) (switched off)',
+        '      ! privateLocations: officeLocation',
+        '      ! privateLocations: PrivateLocation.fromId(\'pl-elsewhere\')',
         '',
-        '! Deploys keep these. `npx checkly pull` can add them to your code, '
-        + 'or pass --prune-unmanaged-relations to delete them.',
+        'The alert channels and private locations marked ! are in Checkly only. Deploys keep them: '
+        + '`npx checkly pull` adds them to your code, or pass --prune-unmanaged-relations to delete them.',
         '',
         'No changes. All 2 resources match your code.',
         '',
@@ -303,7 +303,7 @@ describe('formatPreview', () => {
       }
       const diff = [...unchangedEntries, check]
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local: withPager } }))
-      expect(text).toContain(`      alertChannels: AlertChannel.fromId(${synthetic})\n`)
+      expect(text).toContain(`      ! alertChannels: AlertChannel.fromId(${synthetic})\n`)
     })
 
     it('names a construct of the project by its noun without the rendering', () => {
@@ -318,8 +318,8 @@ describe('formatPreview', () => {
       // Without the plan in full the variable names are not read.
       const text = uncoloured(formatPreview({ diff: [check], project }))
       expect(text).toContain([
-        '      alertChannels: alert channel \'email\'',
-        '      privateLocations: private location \'office\'',
+        '      ! alertChannels: alert channel \'email\'',
+        '      ! privateLocations: private location \'office\'',
       ].join('\n'))
     })
 
@@ -333,8 +333,8 @@ describe('formatPreview', () => {
         '      ! alertChannels: AlertChannel.fromId(99)',
         '    2 unchanged',
         '',
-        '! Deploys keep these. `npx checkly pull` can add them to your code, '
-        + 'or pass --prune-unmanaged-relations to delete them.',
+        'The alert channels and private locations marked ! are in Checkly only. Deploys keep them: '
+        + '`npx checkly pull` adds them to your code, or pass --prune-unmanaged-relations to delete them.',
         '',
       ].join('\n'))
       expect(text).toContain('1 to update, 2 unchanged')
@@ -347,7 +347,7 @@ describe('formatPreview', () => {
       const text = uncoloured(formatPreview({ done: true, diff, project, rendering: { plan: diff, local } }))
       expect(text).toContain('  ~ ApiCheck  api-health  src/api-health.check.ts\n      ! alertChannels: AlertChannel.fromId(99)\n')
       expect(text.split('AlertChannel.fromId(99)')).toHaveLength(2)
-      expect(text.split('Deploys keep these.')).toHaveLength(2)
+      expect(text.split('Deploys keep them:')).toHaveLength(2)
       expect(text).toContain('1 updated, 2 unchanged')
     })
 
@@ -378,11 +378,11 @@ describe('formatPreview', () => {
       ]
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local, auxiliary } }))
       expect(text).toContain([
-        '      alertChannels: onCall',
-        '      alertChannels: AlertChannel.fromId(99) // On-call Slack',
-        '      alertChannels: AlertChannel.fromId(98) (switched off) // Old [31mpager',
-        '      privateLocations: PrivateLocation.fromId(\'pl-elsewhere\') // Elsewhere',
-        '      alertChannels: alert channel not-a-number',
+        '      ! alertChannels: onCall',
+        '      ! alertChannels: AlertChannel.fromId(99) // On-call Slack',
+        '      ! alertChannels: AlertChannel.fromId(98) (switched off) // Old [31mpager',
+        '      ! privateLocations: PrivateLocation.fromId(\'pl-elsewhere\') // Elsewhere',
+        '      ! alertChannels: alert channel not-a-number',
         '',
       ].join('\n'))
     })
@@ -419,9 +419,10 @@ describe('formatPreview', () => {
         '  ~ ApiCheck  api-health  src/api-health.check.ts',
         '    2 unchanged',
         '',
+        '  - live in Checkly   replaced or removed by this deploy',
+        '  + in your code      added or changed by this deploy',
+        '',
         '~ ApiCheck api-health  src/api-health.check.ts',
-        '    - live in Checkly   replaced or removed by this deploy',
-        '    + in your code      added or changed by this deploy',
         '  -   alertChannels: [AlertChannel.fromId(99)],',
         '',
         '1 relation pruned, 2 unchanged',
@@ -506,21 +507,23 @@ describe('formatPreview', () => {
       expect(text).toBe([
         '  ! Check  api-health  has alert channels or private locations this project does not manage',
         // Switched off, no diff shows it; and the diff shows the last as added.
-        '      alertChannels: AlertChannel.fromId(98) (switched off)',
-        '      alertChannels: AlertChannel.fromId(97)',
+        '      ! alertChannels: AlertChannel.fromId(98) (switched off)',
+        '      ! alertChannels: AlertChannel.fromId(97)',
         '',
-        '! Deploys keep these. `npx checkly pull` can add them to your code, '
-        + 'or pass --prune-unmanaged-relations to delete them.',
+        '  - live in Checkly   replaced or removed by this deploy',
+        '  + in your code      added or changed by this deploy',
+        '  ! in Checkly only   not in your code, kept by this deploy',
         '',
         '! ApiCheck api-health  src/api-health.check.ts',
-        '    - live in Checkly   replaced or removed by this deploy',
-        '    + in your code      added or changed by this deploy',
-        '    ! in Checkly only   not in your code, kept by this deploy',
         '      group: grp,',
         '  !   alertChannels: [',
         '  !     AlertChannel.fromId(99), // On-call Slack',
         '  !   ],',
         '  +   privateLocations: [AlertChannel.fromId(97)],',
+        '',
+        // After the diffs, which show what it is about.
+        'The alert channels and private locations marked ! are in Checkly only. Deploys keep them: '
+        + '`npx checkly pull` adds them to your code, or pass --prune-unmanaged-relations to delete them.',
         '',
         'No changes. All 2 resources match your code.',
         '',
@@ -531,9 +534,36 @@ describe('formatPreview', () => {
       const updating = [...unchangedEntries, mixed]
       const updated = uncoloured(formatPreview({ diff: updating, project, rendering: { plan: updating, local } }))
       expect(updated).toContain('  ~ ApiCheck  api-health  src/api-health.check.ts\n    2 unchanged\n')
-      expect(updated).toContain('Deploys keep these.')
+      expect(updated).toContain('Deploys keep them:')
       expect(updated).toContain('  !     AlertChannel.fromId(99), // On-call Slack')
       expect(updated).toContain('1 to update, 2 unchanged')
+    })
+
+    it('prints one legend for all the diffs, above the first', () => {
+      const { local } = withExports()
+      vi.mocked(renderResourceDiff).mockImplementation(({ entry }) => entry.logicalId === 'signup'
+        ? [{ kind: 'kept', text: '    AlertChannel.fromId(99),' }]
+        : [{ kind: 'remove', text: '  muted: false,' }, { kind: 'add', text: '  muted: true,' }])
+      const keeping: DiffEntry = {
+        type: 'check',
+        logicalId: 'signup',
+        physicalId: 's1',
+        action: 'UNCHANGED',
+        changes: [subscription(1, { $id: 99 })],
+        before: { id: 's1', checkType: 'API', name: 'Signup' },
+        redactions: [],
+      }
+      const diff = [...unchangedEntries, updateEntry, keeping]
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
+      expect(text).toContain([
+        '  - live in Checkly   replaced or removed by this deploy',
+        '  + in your code      added or changed by this deploy',
+        '  ! in Checkly only   not in your code, kept by this deploy',
+        '',
+        '~ ApiCheck api-health  src/api-health.check.ts',
+      ].join('\n'))
+      expect(text.split('live in Checkly')).toHaveLength(2)
+      expect(text.split('! ApiCheck signup')).toHaveLength(2)
     })
 
     it('names none of them, and gives no hint, when the deploy prunes them', () => {
@@ -543,7 +573,7 @@ describe('formatPreview', () => {
       const text = uncoloured(formatPreview({ diff, project, pruneRelations: true, rendering: { plan: diff, local } }))
       expect(text).toContain('  ~ ApiCheck  api-health  src/api-health.check.ts\n    2 unchanged')
       expect(text).not.toContain('alertChannels:')
-      expect(text).not.toContain('Deploys keep these')
+      expect(text).not.toContain('Deploys keep them')
     })
   })
 
@@ -620,9 +650,10 @@ describe('formatPreview', () => {
     const diff = [...unchangedEntries, updateEntry]
     const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
     expect(text).toContain([
+      '  - live in Checkly   replaced or removed by this deploy',
+      '  + in your code      added or changed by this deploy',
+      '',
       '~ ApiCheck api-health  src/api-health.check.ts',
-      '    - live in Checkly   replaced or removed by this deploy',
-      '    + in your code      added or changed by this deploy',
       '      name: \'API health\',',
       '  -   url: \'https://api.example.com/v1/health\',',
       '  +   url: \'https://api.example.com/v2/health\',',
@@ -719,9 +750,10 @@ new ApiCheck('api-health', {
     const diff = [...unchangedEntries, updateEntry]
     const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local }, done: true }))
     expect(text).toContain([
+      '  - was live in Checkly   replaced or removed by the deploy',
+      '  + now live in Checkly   added or changed by the deploy',
+      '',
       '~ ApiCheck api-health  src/api-health.check.ts',
-      '    - was live in Checkly   replaced or removed by the deploy',
-      '    + now live in Checkly   added or changed by the deploy',
       '  +   muted: true,',
     ].join('\n'))
   })
@@ -804,9 +836,10 @@ new ApiCheck('api-health', {
         '',
         NOTE(3),
         '',
+        '  - live in Checkly   replaced or removed by this deploy',
+        '  + in your code      added or changed by this deploy',
+        '',
         '~ ApiCheck api-health  src/api-health.check.ts',
-        '    - live in Checkly   replaced or removed by this deploy',
-        '    + in your code      added or changed by this deploy',
         '  -   name: \'Edited in Checkly\',',
         '  +   name: \'API health\',',
       ].join('\n'))
