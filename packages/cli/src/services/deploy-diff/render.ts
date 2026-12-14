@@ -2,7 +2,7 @@ import type { Context } from '../../constructs/internal/codegen/index.js'
 import type { Project } from '../../constructs/project.js'
 import { Session } from '../../constructs/session.js'
 import { StatusPage, StatusPageRef } from '../../constructs/status-page.js'
-import { registerValidAuxiliaryStatusPages } from '../../codegen/generate.js'
+import { registerValidAuxiliaryPrivateLocationSlugs, registerValidAuxiliaryStatusPages } from '../../codegen/generate.js'
 import type { AuxiliaryResourceSync, DiffChange, DiffEntry, ResourceSync } from '../../rest/projects.js'
 import {
   blankRedacted,
@@ -255,6 +255,9 @@ function renderShown (
         // first version registered for a page is the one kept.
         registerProjectStatusPageVersions(context, project, ids)
         registerValidAuxiliaryStatusPages(context, auxiliary)
+        // A private location the code does not hold as a variable reads by
+        // its slug, as `checkly pull` writes it.
+        registerValidAuxiliaryPrivateLocationSlugs(context, auxiliary)
         registerProject(context, program, project, ids, variableNames)
       },
     },

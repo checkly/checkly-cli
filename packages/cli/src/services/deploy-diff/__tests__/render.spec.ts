@@ -1269,6 +1269,26 @@ describe('renderResourceDiff', () => {
     expect(sides(pruned)).toEqual(['-  privateLocations: [', '-    PrivateLocation.fromId(\'pl-1\'),', '-  ],'])
   })
 
+  it('spells a private location by the slug the preview names, as pull writes it', () => {
+    const { local } = scenario()
+    const entry: DiffEntry = {
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UNCHANGED',
+      changes: [{ path: '/privateLocations/x', origin: 'unmanaged', before: { privateLocation: { $id: 'pl-1' } } }],
+      before: deployed({
+        alertChannelSubscriptions: [{ id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true }],
+        privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-1', checkId: 'check-uuid' }],
+      }),
+      redactions: [],
+    }
+    const auxiliary: AuxiliaryResourceSync[] = [
+      { type: 'private-location', physicalId: 'pl-1', payload: { id: 'pl-1', name: 'Basement', slugName: 'basement' } },
+    ]
+    expect(render(entry, local, [], auxiliary)).toContain('!    \'basement\',')
+  })
+
   it('keeps an unmanaged subscription on both sides, and drops it when the plan prunes it', () => {
     const { local } = scenario()
     const entry: DiffEntry = {

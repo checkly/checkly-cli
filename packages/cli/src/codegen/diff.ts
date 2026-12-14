@@ -12,7 +12,11 @@ import { importVariableNames, type RenderedLine } from '../services/deploy-diff/
 import type { DiffLine } from '../services/deploy-diff/diff-lines.js'
 import { renderDriftDiff } from '../services/deploy-diff/drift.js'
 import { idKey } from '../services/deploy-diff/import-shape.js'
-import { auxiliaryPrivateLocation, type GenerateResource, registerValidAuxiliaryStatusPages } from './generate.js'
+import {
+  type GenerateResource,
+  registerValidAuxiliaryPrivateLocationSlugs,
+  registerValidAuxiliaryStatusPages,
+} from './generate.js'
 
 /**
  * One property of the resource that changed since its last deploy, as a
@@ -214,21 +218,8 @@ function playwrightConfigRelativeTo (resource: GenerateResource | undefined): Pl
 function registerAuxiliary (
   auxiliary: AuxiliaryResourceSync[] | undefined,
 ): (context: Context) => void {
-  const slugs: { physicalId: string, slugName: string }[] = []
-  for (const resource of Array.isArray(auxiliary) ? auxiliary.filter(isObject) : []) {
-    if (resource.type !== 'private-location') {
-      continue
-    }
-    try {
-      slugs.push(auxiliaryPrivateLocation(resource))
-    } catch {
-      // Not a private location: its references stay `fromId()`.
-    }
-  }
   return context => {
-    for (const { physicalId, slugName } of slugs) {
-      context.registerAuxiliaryPrivateLocationSlug(physicalId, slugName)
-    }
+    registerValidAuxiliaryPrivateLocationSlugs(context, auxiliary)
     registerValidAuxiliaryStatusPages(context, auxiliary)
   }
 }

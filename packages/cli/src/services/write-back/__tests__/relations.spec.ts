@@ -796,13 +796,23 @@ new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method
     ])
   })
 
-  it('names a private location', async () => {
+  it('writes a private location the preview gives a slug for by that slug, as pull does', async () => {
     Session.privateLocations = [{ id: 'pl-office', slugName: 'office' }] as typeof Session.privateLocations
     await declareCheck('\n  privateLocations: [\n    \'office\',\n  ],', { privateLocations: ['office'] })
     const result = await named([checkEntry([
       unmanaged('privateLocations', { $id: 'pl-new' }, location({ $id: 'pl-new' })),
     ])])
     expect(result.nameable).toEqual({ 'alert-channel': [], 'private-location': ['pl-new'] })
+    expect(result.files[0].text).toContain(
+      '  privateLocations: [\n    \'office\',\n    \'slug-pl-new\',\n  ],')
+  })
+
+  it('names a private location the preview gives no slug for', async () => {
+    Session.privateLocations = [{ id: 'pl-office', slugName: 'office' }] as typeof Session.privateLocations
+    await declareCheck('\n  privateLocations: [\n    \'office\',\n  ],', { privateLocations: ['office'] })
+    const result = await named([checkEntry([
+      unmanaged('privateLocations', { $id: 'pl-new' }, location({ $id: 'pl-new' })),
+    ])], [{ type: 'private-location', physicalId: 'pl-new', payload: { id: 'pl-new', name: 'Office DC' } }])
     expect(result.files[0].text).toContain(
       '  privateLocations: [\n    \'office\',\n    PrivateLocation.fromId(\'pl-new\'), // Office DC\n  ],')
   })

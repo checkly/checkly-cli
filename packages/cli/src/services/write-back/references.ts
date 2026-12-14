@@ -10,7 +10,8 @@ import {
 } from '../../constructs/internal/codegen/index.js'
 import type { FriendVariableLocator } from '../../constructs/internal/codegen/context.js'
 import {
-  type FriendRegistration, type FriendType, registerFriend, registerValidAuxiliaryStatusPages,
+  type FriendRegistration, type FriendType, registerFriend, registerValidAuxiliaryPrivateLocationSlugs,
+  registerValidAuxiliaryStatusPages,
 } from '../../codegen/generate.js'
 import type { Project, ProjectData } from '../../constructs/project.js'
 import { type ConstructExport, Session } from '../../constructs/session.js'
@@ -385,6 +386,9 @@ export class WriteBackReferences {
     // first, then the pages the preview reported.
     registerProjectStatusPageVersions(context, this.#project, this.#ids)
     registerValidAuxiliaryStatusPages(context, this.#auxiliary)
+    // A private location the code does not hold as a variable is written by
+    // its slug, as `checkly pull` writes it.
+    registerValidAuxiliaryPrivateLocationSlugs(context, this.#auxiliary)
     const friends: ReferenceFriend[] = []
     for (const member of this.#members) {
       const classification = classify(member.type, member.physicalId)
