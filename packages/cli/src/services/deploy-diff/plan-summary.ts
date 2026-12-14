@@ -5,6 +5,7 @@ import { PrivateLocationCheckAssignment } from '../../constructs/private-locatio
 import { PrivateLocationGroupAssignment } from '../../constructs/private-location-group-assignment.js'
 import type { AuxiliaryResourceSync, DiffChange, DiffEntry } from '../../rest/projects.js'
 import { isReference, isRemovedReference, referenceLabel, typeNoun } from './reference-label.js'
+import { auxiliaryRelationNames } from './relation-spelling.js'
 
 /**
  * Turns a deploy plan into the two forms `confirmOrAbort` needs: the
@@ -135,6 +136,7 @@ export function planChangeLines (
   diff: DiffEntry[], options: PlanSummaryOptions, { auxiliary, references }: PlanReferences = {},
 ): string[] {
   const shown = diff.filter(entry => reportable(entry, options))
+  const names = auxiliaryRelationNames(auxiliary)
   const removedReferences = shown.filter(isRemovedReference)
   const deletions = shown.filter(entry => entry.action === 'DELETE' && !isRemovedReference(entry))
   // `DETACHED` is what an API older than the deploy diff calls the same thing.
@@ -147,7 +149,7 @@ export function planChangeLines (
     ...shown.filter(writtenForBaseline),
   ]
   const named = (entry: DiffEntry): string => isReference(entry, references)
-    ? referenceLabel(entry, options.prettyTypes, auxiliary)
+    ? referenceLabel(entry, options.prettyTypes, names)
     : label(entry, options)
 
   const lines = [
@@ -162,7 +164,7 @@ export function planChangeLines (
       + 'which this project does not manage'
       : `Permanently delete ${label(entry, options)}, losing its run history`)),
     ...detachments.map(entry => `Keep ${label(entry, options)} in your Checkly account, managed from the web app`),
-    ...removedReferences.map(entry => `Remove ${referenceLabel(entry, options.prettyTypes, auxiliary)}. `
+    ...removedReferences.map(entry => `Remove ${referenceLabel(entry, options.prettyTypes, names)}. `
       + `The ${typeNoun(entry.type, options.prettyTypes)} stays in Checkly`),
     ...rest.slice(0, MAX_LISTED_CHANGES).map(entry => {
       const verb = entry.action === 'CREATE'

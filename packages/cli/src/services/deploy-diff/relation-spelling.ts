@@ -16,6 +16,33 @@ import type { VariableNames } from './variable-names.js'
  */
 
 /**
+ * The alert channels and private locations the code refers to by id, as
+ * `AlertChannel.fromId(5)` or `PrivateLocation.fromId('<uuid>')`: the
+ * construct, what one is called, and the call's argument for an id, quoted
+ * for a private location; undefined for an id the call cannot take.
+ */
+export const FROM_ID = {
+  'alert-channel': {
+    construct: 'AlertChannel',
+    noun: 'alert channel',
+    argument: (id: string): string | undefined => /^\d+$/.test(id) ? id : undefined,
+  },
+  'private-location': {
+    construct: 'PrivateLocation',
+    noun: 'private location',
+    argument: (id: string): string | undefined => `'${id.replace(/[\\']/g, '\\$&')}'`,
+  },
+} as const
+
+export type FromIdType = keyof typeof FROM_ID
+
+/** `AlertChannel.fromId(5)`, `PrivateLocation.fromId('<uuid>')`; undefined for an id the call cannot take. */
+export function fromIdCall (type: FromIdType, id: string): string | undefined {
+  const argument = FROM_ID[type].argument(id)
+  return argument !== undefined ? `${FROM_ID[type].construct}.fromId(${argument})` : undefined
+}
+
+/**
  * The lists of a check or group whose elements are relations of their own
  * in Checkly. The plan folds each relation onto its owner as a change at
  * `/<list>/<key>` whose value is `{ <member>: { $ref } | { $id }, activated? }`.
@@ -24,16 +51,12 @@ const LISTS = {
   alertChannels: {
     type: 'alert-channel',
     member: 'alertChannel',
-    noun: 'alert channel',
     relation: 'alert channel subscription',
-    fromId: (id: string) => /^\d+$/.test(id) ? `AlertChannel.fromId(${id})` : undefined,
   },
   privateLocations: {
     type: 'private-location',
     member: 'privateLocation',
-    noun: 'private location',
     relation: 'private location assignment',
-    fromId: (id: string) => `PrivateLocation.fromId('${id.replace(/[\\']/g, '\\$&')}')`,
   },
 } as const
 
@@ -106,8 +129,20 @@ export interface RelationSpellingInput {
   names?: RelationNames
 }
 
-/** The name of each alert channel and private location by its id, as Checkly names it. */
-export type RelationNames = Record<'alert-channel' | 'private-location', Record<string, string>>
+/**
+ * The name of each alert channel and private location by its id, as Checkly
+ * names it, and each private location's slug, which a plan line puts after
+ * the name to tell two locations of one name apart. The comments written into
+ * the code give the name alone.
+ */
+export type RelationNames = Record<'alert-channel' | 'private-location', Record<string, string>> & {
+  slugs: Record<string, string>
+}
+
+/** An empty record without a prototype, so that no id (`constructor`, `__proto__`) finds an inherited value. */
+function byId (): Record<string, string> {
+  return Object.create(null) as Record<string, string>
+}
 
 /**
  * The names of the alert channels and private locations among a preview's
@@ -118,7 +153,7 @@ export type RelationNames = Record<'alert-channel' | 'private-location', Record<
  * reason to fail.
  */
 export function auxiliaryRelationNames (auxiliary: readonly AuxiliaryResourceSync[] | undefined): RelationNames {
-  const names: RelationNames = { 'alert-channel': {}, 'private-location': {} }
+  const names: RelationNames = { 'alert-channel': byId(), 'private-location': byId(), 'slugs': byId() }
   const entries: readonly AuxiliaryResourceSync[] = Array.isArray(auxiliary) ? auxiliary : []
   for (const entry of entries) {
     if (entry?.type !== 'alert-channel' && entry?.type !== 'private-location') {
@@ -128,6 +163,10 @@ export function auxiliaryRelationNames (auxiliary: readonly AuxiliaryResourceSyn
     const name = printableName(entry.payload?.name)
     if ((typeof id === 'string' || typeof id === 'number') && name !== '') {
       names[entry.type][String(id)] = name
+      const slug = entry.type === 'private-location' ? printableName(entry.payload?.slugName) : ''
+      if (slug !== '') {
+        names.slugs[String(id)] = slug
+      }
     }
   }
   return names
@@ -201,7 +240,8 @@ function logicalIdsById ({ project, diff }: RelationSpellingInput): Map<string, 
 function spell (
   list: ListName, reference: unknown, input: RelationSpellingInput, byId: Map<string, string>,
 ): { spelling: string, byId?: string } | undefined {
-  const { type, noun, fromId } = LISTS[list]
+  const { type } = LISTS[list]
+  const { noun } = FROM_ID[type]
   const { $id, $ref } = (reference !== null && typeof reference === 'object' ? reference : {}) as
     { $id?: unknown, $ref?: unknown }
   if (typeof $ref === 'string') {
@@ -214,7 +254,7 @@ function spell (
     if (construct !== undefined) {
       return construct
     }
-    const spelling = fromId(id)
+    const spelling = fromIdCall(type, id)
     return spelling !== undefined ? { spelling, byId: id } : { spelling: `${noun} ${id}` }
   }
   return undefined
@@ -227,7 +267,8 @@ function spell (
  */
 function spellConstruct (list: ListName, logicalId: string, { project, variableNames }: RelationSpellingInput):
   { spelling: string, byId?: string } | undefined {
-  const { type, noun, fromId } = LISTS[list]
+  const { type } = LISTS[list]
+  const { noun } = FROM_ID[type]
   const construct: Construct | undefined = project.data[type][logicalId]
   if (construct === undefined) {
     return undefined
@@ -236,7 +277,7 @@ function spellConstruct (list: ListName, logicalId: string, { project, variableN
     const id = construct.physicalId !== undefined && construct.physicalId !== null
       ? String(construct.physicalId)
       : undefined
-    const spelling = id !== undefined ? fromId(id) : undefined
+    const spelling = id !== undefined ? fromIdCall(type, id) : undefined
     return spelling !== undefined ? { spelling, byId: id } : { spelling: `${noun} '${logicalId}'` }
   }
   return { spelling: variableNames?.get(idKey(type, logicalId)) ?? `${noun} '${logicalId}'` }

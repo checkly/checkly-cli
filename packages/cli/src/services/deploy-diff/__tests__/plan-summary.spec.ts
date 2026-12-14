@@ -190,6 +190,23 @@ describe('planChangeLines of references', () => {
     ])
   })
 
+  it('names an alert channel reference whose id fromId() cannot take by its logical id', () => {
+    expect(planChangeLines([
+      { type: 'alert-channel', logicalId: 'alert-channel-abc', physicalId: 'abc', action: 'DELETE', member: false },
+    ], withTypes)).toEqual(['Remove AlertChannel reference: alert-channel-abc. The alert channel stays in Checkly'])
+  })
+
+  it('finds no name for an id that is also an Object property', () => {
+    expect(planChangeLines([
+      {
+        type: 'private-location', logicalId: 'private-location-constructor', physicalId: 'constructor',
+        action: 'DELETE', member: false,
+      },
+    ], withTypes, { auxiliary })).toEqual([
+      'Remove PrivateLocation.fromId(\'constructor\'). The private location stays in Checkly',
+    ])
+  })
+
   it('counts a removed reference as a change', () => {
     expect(planHasNoChanges([
       { type: 'alert-channel', logicalId: 'alert-channel-5', physicalId: 5, action: 'DELETE', member: false },

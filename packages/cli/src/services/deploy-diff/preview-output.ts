@@ -455,7 +455,7 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
     const referenced = listed.construct?.member === false || (entry !== undefined && isReference(entry, references))
     const reference = referenced
       ? fromIdOf({ type: listed.resourceType, logicalId: listed.logicalId, physicalId: listed.physicalId },
-          rendering?.auxiliary, listed.construct?.physicalId)
+          relationNames, listed.construct?.physicalId)
       : undefined
     if (reference === undefined) {
       return {}
