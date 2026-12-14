@@ -329,6 +329,19 @@ describe('deploy confirmation flow', () => {
       return JSON.parse(ctx.logged[ctx.logged.length - 1]).changes
     }
 
+    it('is followed by what the deploy keeps, without the terminal\'s marker', async () => {
+      planResolves([CHANGED, {
+        type: 'check',
+        logicalId: 'chk',
+        physicalId: 1,
+        action: 'UNCHANGED',
+        changes: [{ path: '/alertChannels/7', origin: 'unmanaged', before: { ref: 'ops' } }],
+      }])
+      expect(await changesOf(createCommandContext())).toContain('Keep the alert channel subscriptions that exist in '
+        + 'Checkly only. Pass --prune-unmanaged-relations to delete them instead, or run `npx checkly pull` to add '
+        + 'them to your code')
+    })
+
     it('is announced when the plan deletes a resource', async () => {
       planResolves([CHANGED, DELETED])
       expect(await changesOf(createCommandContext())).toContain(DELETE_LINE)
@@ -888,6 +901,26 @@ describe('deploy confirmation in a terminal', () => {
 
   afterEach(() => {
     Session.reset()
+  })
+
+  it('says under "This will:" that the deploy keeps relations the project does not manage', async () => {
+    planResolves([{ ...CHANGED, redactions: [] }, {
+      type: 'check',
+      logicalId: 'chk',
+      physicalId: 1,
+      action: 'UNCHANGED',
+      changes: [{ path: '/alertChannels/7', origin: 'unmanaged', before: { ref: 'ops' } }],
+    }])
+    const ctx = createCommandContext()
+
+    await Deploy.prototype.run.call(ctx as any)
+
+    // The line takes the place of the plan's own hint.
+    const printed = ctx.loggedToStderr.join('\n')
+    expect(printed).not.toContain('Deploys keep them')
+    expect(printed).toContain('This will:\n')
+    expect(printed).toContain('\n  - Keep the alert channel subscriptions marked ! that exist in Checkly only. '
+      + 'Pass --prune-unmanaged-relations to delete them instead, or run `npx checkly pull` to add them to your code')
   })
 
   it('shows the rendered plan, then asks whether to apply it', async () => {

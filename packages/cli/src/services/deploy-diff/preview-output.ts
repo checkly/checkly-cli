@@ -88,6 +88,23 @@ export interface PreviewOutputInput {
   rendering?: { plan: DiffEntry[], local: DeployResourceSync[], auxiliary?: AuxiliaryResourceSync[] }
   /** Printed with the command that deploys exactly this plan. */
   planToken?: string
+  /**
+   * Print the hint on the relations the project does not manage. Off when
+   * the caller says what the deploy does with them itself (see
+   * `keptRelationsLine`).
+   */
+  hint?: boolean
+}
+
+/** A rendered preview, and the kinds of relations it shows the deploy keeping. */
+export interface PreviewOutput {
+  text: string
+  /**
+   * The kinds of the relations the project does not manage that the preview
+   * names and the deploy keeps, as `unmanagedRelationKinds` words them;
+   * undefined when it names none, or the deploy deletes them.
+   */
+  keptKinds?: string
 }
 
 interface Row {
@@ -122,6 +139,7 @@ const GAP = chalk.dim('⋯')
  * what they are (see `unmanagedRelationKinds`).
  */
 function unmanagedHint (kinds: string): string {
+  // Where the deploy asks for confirmation, `keptRelationsLine` says this instead.
   return `The ${kinds} marked ! exist in Checkly only. Deploys keep them: `
     + '`npx checkly pull` adds them to your code, or pass --prune-unmanaged-relations to delete them.'
 }
@@ -139,7 +157,25 @@ export const MARKER = {
 }
 
 export function formatPreview (input: PreviewOutputInput): string {
-  const { heading, diff, done = false, project, verbose = false, pruneRelations = false, rendering, planToken } = input
+  return renderPreview(input).text
+}
+
+/**
+ * What a deploy does with the relations a preview marks `!`, as a line of
+ * the deploy's confirmation ("This will:"), which replaces the preview's own
+ * hint there. `marked` names the marker, for a reader who sees the preview.
+ */
+export function keptRelationsLine (kinds: string, marked: boolean): string {
+  return `Keep the ${kinds}${marked ? ' marked !' : ''} that exist in Checkly only. `
+    + 'Pass --prune-unmanaged-relations to delete them instead, or run `npx checkly pull` to add them to your code'
+}
+
+/** {@link formatPreview}, with the kinds of the relations the deploy keeps. */
+export function renderPreview (input: PreviewOutputInput): PreviewOutput {
+  const {
+    heading, diff, done = false, project, verbose = false, pruneRelations = false, rendering, planToken,
+    hint: hinted = true,
+  } = input
 
   const updating: Listed[] = []
   const creating: Listed[] = []
@@ -366,7 +402,10 @@ export function formatPreview (input: PreviewOutputInput): string {
   if (!sortedCreating.length && !sortedDeleting.length && !sortedDetaching.length
     && !sortedUpdating.length && !sortedBaselining.length && !sortedPruning.length && !sortedUnmanaged.length
     && !unchanged && !skipping.length) {
-    return '\nNo checks were detected. More information on how to set up a Checkly CLI project is available at https://checklyhq.com/docs/cli/.\n'
+    return {
+      text: '\nNo checks were detected. More information on how to set up a Checkly CLI project is available at '
+        + 'https://checklyhq.com/docs/cli/.\n',
+    }
   }
 
   const sourceFileOf = ({ resourceType, logicalId, construct }: Listed): string | undefined => {
@@ -588,9 +627,8 @@ export function formatPreview (input: PreviewOutputInput): string {
   const namesAny = keptInDiff || sortedUnmanaged.length > 0 || namesUnmanaged
   // The kinds of every relation the rows and diffs name: the `!` rows' and
   // the updates'.
-  const hint = !pruneRelations && namesAny
-    ? [chalk.dim(unmanagedHint(kindsOf([...sortedUnmanaged, ...sortedUpdating]))), '']
-    : []
+  const keptKinds = !pruneRelations && namesAny ? kindsOf([...sortedUnmanaged, ...sortedUpdating]) : undefined
+  const hint = keptKinds !== undefined && hinted ? [chalk.dim(unmanagedHint(keptKinds)), ''] : []
   const hintAfterRows = keptInDiff ? [] : hint
   const hintAfterDiffs = keptInDiff ? hint : []
   if (nothingToApply) {
@@ -612,7 +650,7 @@ export function formatPreview (input: PreviewOutputInput): string {
     output.push(`${chalk.bold('No changes.')}${matches}`)
     // No totals and no plan token: there is no plan to pin.
     output.push('')
-    return output.join('\n')
+    return { text: output.join('\n'), keptKinds }
   }
   if (unchanged) {
     output.push(`    ${chalk.dim(`${unchanged} unchanged`)}`)
@@ -662,7 +700,7 @@ export function formatPreview (input: PreviewOutputInput): string {
   }
   // A blank line closes the plan, whatever follows it.
   output.push('')
-  return output.join('\n')
+  return { text: output.join('\n'), keptKinds }
 }
 
 /**

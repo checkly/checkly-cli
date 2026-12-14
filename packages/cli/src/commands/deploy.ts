@@ -12,8 +12,11 @@ import commonMessages from '../messages/common-messages.js'
 import { autoOrWholeNumberFlag, dryRunFlag, forceFlag } from '../helpers/flags.js'
 import {
   formatPreview,
+  keptRelationsLine,
   NON_REPORTED_TYPES,
   PRETTY_RESOURCE_TYPES,
+  type PreviewOutput,
+  renderPreview,
   ResourceDeployStatus,
 } from '../services/deploy-diff/preview-output.js'
 import {
@@ -694,7 +697,7 @@ export default class Deploy extends AuthCommand {
 
     // The plan as `--preview` prints it, which is also what a terminal sees
     // before it is asked. Without a plan, the dry run's findings are listed.
-    const renderPlan = (planToken?: string): string => formatPreview({
+    const previewOf = ({ planToken, hint }: { planToken?: string, hint?: boolean } = {}) => renderPreview({
       heading: { title: 'Deploy preview', projectName: project.name, accountName: account.name },
       diff: plan?.diff ?? fallbackDiff?.diff ?? [],
       project,
@@ -704,7 +707,9 @@ export default class Deploy extends AuthCommand {
         ? { plan: plan.diff, local: projectPayload.resources, auxiliary: plan.auxiliary }
         : undefined,
       planToken,
+      hint,
     })
+    const renderPlan = (planToken?: string): string => previewOf({ planToken }).text
 
     // Checked before anything is asked or uploaded, in every mode but a dry
     // run (see `failOnDrift`): a run that asked to be stopped by changes made
@@ -748,6 +753,22 @@ export default class Deploy extends AuthCommand {
     // What the deploy does as a whole, worded as the confirmation prompt words
     // it. The plan's own lines follow these. The scheduling threshold is left
     // out: few deploys reach it, and the deploy reports it when one does.
+    // The plan the confirmation shows, without its hint on the relations the
+    // project does not manage: the confirmation says what the deploy does
+    // with them, as it does for the resources removed from code.
+    // Rendered here, before it is known whether a terminal sees it, for the
+    // kinds the line names, which agents read too. A run that shows no plan
+    // must not fail on rendering one, so a failure leaves the line out and
+    // a terminal is shown the plan as `--preview` renders it.
+    let confirmPreview: PreviewOutput | undefined
+    if (plan !== undefined) {
+      try {
+        confirmPreview = previewOf({ hint: false })
+      } catch {
+        // Left undefined: see above.
+      }
+    }
+    const keptKinds = confirmPreview?.keptKinds
     const optionLines = [
       `Deploy project "${checklyConfig.projectName}" to account "${account.name}"`,
       scheduleOnDeploy
@@ -766,6 +787,10 @@ export default class Deploy extends AuthCommand {
           + 'and groups that the project does not manage']
         : [],
     ]
+    // Kept relations are marked `!` in the plan a terminal is shown; an
+    // agent reads no such marker.
+    const keptLine = (marked: boolean): string[] =>
+      keptKinds !== undefined ? [keptRelationsLine(keptKinds, marked)] : []
 
     // With a plan, every touched resource has a line; without one, only the
     // deletions the dry run found are known.
@@ -809,12 +834,12 @@ export default class Deploy extends AuthCommand {
       await this.confirmOrAbort({
         command: 'deploy',
         description: 'Deploy project to Checkly',
-        changes: [...optionLines, ...planLines],
+        changes: [...optionLines, ...keptLine(false), ...planLines],
         ...plan !== undefined
           ? {
               terminal: {
-                plan: renderPlan,
-                changes: optionLines,
+                plan: () => confirmPreview?.text ?? renderPlan(),
+                changes: [...optionLines, ...keptLine(true)],
                 ...onlyRecords
                   ? {
                       alternatives: nothingToApplyAlternatives,
