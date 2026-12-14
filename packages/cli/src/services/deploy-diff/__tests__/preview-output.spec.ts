@@ -943,6 +943,18 @@ new ApiCheck('api-health', {
         + 'reference removed, the private location stays in Checkly\n')
     })
 
+    it('names an alert channel reference whose id fromId() cannot take by its logical id', () => {
+      scenario()
+      const diff: DiffEntry[] = [
+        ...unchangedEntries,
+        { type: 'alert-channel', logicalId: 'alert-channel-abc', physicalId: 'abc', action: 'DELETE', member: false },
+      ]
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local: [], auxiliary } }))
+      expect(text).toContain('  - AlertChannelRef  alert-channel-abc  '
+        + 'reference removed, the alert channel stays in Checkly\n')
+      expect(text).not.toContain('fromId(')
+    })
+
     it('lists a reference removed under --preserve-resources as removed, not as kept in the account', () => {
       scenario()
       const text = uncoloured(formatPreview({
