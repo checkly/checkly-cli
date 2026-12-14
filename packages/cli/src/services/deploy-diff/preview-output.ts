@@ -436,12 +436,20 @@ export function formatPreview (input: PreviewOutputInput): string {
     const keeping = blocks.filter(({ role }) => role === 'keep').map(({ listed }) => listed)
     const pruned = blocks.filter(({ role }) => role === 'prune').map(({ listed }) => listed)
     const updates = listedBlocks.filter(({ role }) => role === 'update').length
+    // Updates whose diffs show kept lines too: said with the updates, so
+    // that the line names every kind of line the diffs below hold.
+    const updatesKeeping = blocks.filter(({ role, listed }) => role === 'update' && showsKept(listed))
+      .map(({ listed }) => listed)
+    const keepingToo = updatesKeeping.length === 0
+      ? ''
+      : `, ${updatesKeeping.length === updates ? '' : `${updatesKeeping.length} `}`
+        + `keeping ${kindsOf(updatesKeeping)} added in Checkly`
     const verb = (count: number, present: string, plural: string, past: string) =>
       done ? past : count === 1 ? present : plural
     // Counts of resources, the first spelled out with its noun: "1 resource
     // to update, 1 keeps …".
     const summary = ([
-      [updates, done ? 'updated' : 'to update'],
+      [updates, `${done ? 'updated' : 'to update'}${keepingToo}`],
       [pruned.length, `${verb(pruned.length, 'loses', 'lose', 'lost')} ${kindsOf(pruned)} this project does not manage`],
       [keeping.length, `${verb(keeping.length, 'keeps', 'keep', 'kept')} ${kindsOf(keeping)} added in Checkly`],
     ] as const)
@@ -504,7 +512,7 @@ export function formatPreview (input: PreviewOutputInput): string {
     ...sortedUnmanaged.map(listed => withRelations(
       withNote(
         MARKER.warn, listed,
-        chalk.yellow(`has ${kindsOf([listed])} this project does not manage`),
+        chalk.yellow(`keeps ${kindsOf([listed])} added in Checkly`),
       ),
       relationLines(listed),
       `${MARKER.warn} `,
@@ -610,7 +618,7 @@ export function formatPreview (input: PreviewOutputInput): string {
     ...counted(skipping.length, 'skipped (testOnly)', chalk.dim),
     ...counted(
       sortedUnmanaged.length,
-      `with ${kindsOf(sortedUnmanaged)} this project does not manage`,
+      `${done ? 'kept' : sortedUnmanaged.length === 1 ? 'keeps' : 'keep'} ${kindsOf(sortedUnmanaged)} added in Checkly`,
       chalk.yellow,
     ),
     chalk.dim(`${unchanged} unchanged`),

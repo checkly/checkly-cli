@@ -2219,7 +2219,7 @@ describe('deploy of a plan with nothing to apply', () => {
 
     expect(prompts).not.toHaveBeenCalled()
     const printed = ctx.logged.join('\n')
-    expect(printed).toMatch(/^ {2}! Check {2}chk {2}has alert channel subscriptions this project does not manage$/m)
+    expect(printed).toMatch(/^ {2}! Check {2}chk {2}keeps alert channel subscriptions added in Checkly$/m)
     expect(printed).toContain('      ! alertChannels: AlertChannel.fromId(7)')
     expect(printed).toContain('Deploys keep them: `npx checkly pull` adds them to your code')
     // The check differs from the code by the relation, so it is not counted as matching it.
