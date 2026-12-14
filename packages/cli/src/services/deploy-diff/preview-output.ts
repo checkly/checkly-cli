@@ -601,12 +601,14 @@ export function formatPreview (input: PreviewOutputInput): string {
     output.push(...diffBlocks(sortedUnmanaged.filter(showsKept).map(listed => ({ listed, role: 'keep' as const }))))
     output.push(...hintAfterDiffs)
     // A resource with relations the project does not manage differs from
-    // the code by those relations, so it is not counted as matching it.
+    // the code by those relations, so it is not counted as matching it, and
+    // the ones that do are "the other" resources rather than "all".
     const matching = unchanged
+    const others = sortedUnmanaged.length > 0
     const where = heading?.accountName !== undefined ? ` in account "${heading.accountName}"` : ''
     const matches = matching === 1
-      ? ` The 1 resource${where} matches your code.`
-      : matching > 1 ? ` All ${matching} resources${where} match your code.` : ''
+      ? ` The ${others ? 'other resource' : '1 resource'}${where} matches your code.`
+      : matching > 1 ? ` ${others ? 'The other' : 'All'} ${matching} resources${where} match your code.` : ''
     output.push(`${chalk.bold('No changes.')}${matches}`)
     // No totals and no plan token: there is no plan to pin.
     output.push('')

@@ -245,6 +245,12 @@ describe('formatPreview', () => {
       return { local }
     }
 
+    it('counts the one resource without a `!` row as the other one that matches the code', () => {
+      const check: DiffEntry = { ...updateEntry, action: 'UNCHANGED', changes: [subscription(3, { $id: 99 })] }
+      const text = uncoloured(formatPreview({ diff: [unchangedEntries[0], check], project }))
+      expect(text).toContain('\nNo changes. The other resource matches your code.\n')
+    })
+
     it('names each under its `!` row as the code would spell it', () => {
       const { local } = withExports()
       const check: DiffEntry = {
@@ -281,7 +287,7 @@ describe('formatPreview', () => {
         'The alert channel subscriptions and private location assignments marked ! exist in Checkly only. '
         + 'Deploys keep them: `npx checkly pull` adds them to your code, or pass --prune-unmanaged-relations to delete them.',
         '',
-        'No changes. All 2 resources match your code.',
+        'No changes. The other 2 resources match your code.',
         '',
       ].join('\n'))
     })
@@ -527,7 +533,7 @@ describe('formatPreview', () => {
         'The alert channel subscriptions marked ! exist in Checkly only. Deploys keep them: '
         + '`npx checkly pull` adds them to your code, or pass --prune-unmanaged-relations to delete them.',
         '',
-        'No changes. All 2 resources match your code.',
+        'No changes. The other 2 resources match your code.',
         '',
       ].join('\n'))
 
