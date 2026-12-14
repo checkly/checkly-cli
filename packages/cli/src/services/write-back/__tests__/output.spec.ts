@@ -168,6 +168,34 @@ describe('formatWriteBackUpdated', () => {
     ].join('\n'))
   })
 
+  it('closes a construct diff with a gap when the construct goes on past the change', () => {
+    const source = (name: string) => [
+      'new ApiCheck(\'api\', {',
+      `  name: '${name}',`,
+      ...Array.from({ length: 6 }, (_, index) => `  tag${index}: true,`),
+      '})',
+    ].join('\n')
+    const writeBack: WriteBackPlan = {
+      ...empty,
+      files: [{ path: path.join(cwd, 'src', 'api.check.ts'), text: '', original: '' }],
+      applied: [
+        { file: 'src/api.check.ts', type: 'check', logicalId: 'api', property: 'name', previous: '\'A\'', rendered: '\'B\'', replacesLocalEdit: false },
+      ],
+      constructs: [{ file: 'src/api.check.ts', type: 'check', logicalId: 'api', before: source('A'), after: source('B') }],
+    }
+    expect(uncoloured(formatWriteBackUpdated({ writeBack, project, cwd }))).toContain([
+      '~ ApiCheck api  src/api.check.ts',
+      '    new ApiCheck(\'api\', {',
+      '  -   name: \'A\',',
+      '  +   name: \'B\',',
+      '      tag0: true,',
+      '      tag1: true,',
+      '      tag2: true,',
+      '    ⋯',
+      '',
+    ].join('\n'))
+  })
+
   it('counts files and properties in the plural, and shows a file\'s imports under each of its constructs', () => {
     new CheckGroupV2('other', { name: 'Other Group' })
     const construct = (file: string, type: string, logicalId: string) =>

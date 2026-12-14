@@ -334,6 +334,8 @@ export interface DiffSidesInput {
    * however far from them it is (see `DiffLinesOptions.keepFirstLine`).
    */
   keepFirstLine?: boolean
+  /** Whether the construct diff ends with a gap when lines follow its last hunk (see `DiffLinesOptions.gapAtEnd`). */
+  gapAtEnd?: boolean
   /**
    * The lines for changes the two renderings agree on despite them, in
    * place of the generic notes; undefined falls through to those notes.
@@ -349,7 +351,8 @@ export interface DiffSidesInput {
  */
 export function diffSides (input: DiffSidesInput): RenderedLine[] {
   const {
-    type, shown, secrets, marked, before, after, render, originNote, maxLines, context, unavailable, keepFirstLine,
+    type, shown, secrets, marked, before, after, render, originNote, maxLines, context, unavailable,
+    keepFirstLine, gapAtEnd,
   } = input
   const { agreeingNote } = input
   // The element whose secret moved reads its side's label beside the mask,
@@ -392,7 +395,9 @@ export function diffSides (input: DiffSidesInput): RenderedLine[] {
   const kept = declaredRelations !== undefined && declaredRelations.length < after.relations.length
     ? addedLineIndexes(renderSide(after.resource, declaredRelations, maskedValues, render), afterText)
     : undefined
-  const rendered = diffLines(beforeText, afterText, { maxLines, context, pairProperties: true, kept, keepFirstLine })
+  const rendered = diffLines(beforeText, afterText, {
+    maxLines, context, pairProperties: true, kept, keepFirstLine, gapAtEnd,
+  })
   if (rendered === undefined) {
     return shown.length > 0 ? listing(shown, originNote, 'the construct diff is too large to show') : []
   }

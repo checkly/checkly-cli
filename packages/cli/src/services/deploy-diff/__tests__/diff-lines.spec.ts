@@ -185,6 +185,36 @@ describe('diffLines()', () => {
     })
   })
 
+  describe('with gapAtEnd', () => {
+    it('ends with a hunk boundary when lines follow the last hunk', () => {
+      const before = lines(11)
+      expect(unifiedDiff(before, before.replace('line5\n', 'five\n'), { context: 1, gapAtEnd: true })).toEqual([
+        '--- deployed',
+        '+++ local',
+        '@@',
+        ' line4',
+        '-line5',
+        '+five',
+        ' line6',
+        '@@',
+      ])
+    })
+
+    it('adds none when the last hunk reaches the end', () => {
+      const before = lines(11)
+      expect(unifiedDiff(before, before.replace('line10\n', 'ten\n'), { context: 1, gapAtEnd: true })).toEqual([
+        '--- deployed',
+        '+++ local',
+        '@@',
+        ' line9',
+        '-line10',
+        '+ten',
+        ' line11',
+      ])
+      expect(unifiedDiff(lines(5), lines(5), { gapAtEnd: true })).toEqual([])
+    })
+  })
+
   it('honours the context option', () => {
     const before = lines(11)
     const after = before.replace('line6\n', 'six\n')

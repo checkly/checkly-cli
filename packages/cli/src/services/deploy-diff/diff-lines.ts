@@ -52,6 +52,13 @@ export interface DiffLinesOptions {
    */
   keepFirstLine?: boolean
   /**
+   * End with a hunk boundary when the text goes on past the last hunk, so
+   * that a diff of part of a text does not read as the whole of it: the
+   * closing lines of a construct left out read as left out, not as missing.
+   * Off by default.
+   */
+  gapAtEnd?: boolean
+  /**
    * Lines of `after`, by index, that hold something the other text has too
    * but that is to be pointed out all the same: such a line is a `kept`
    * line rather than context, and is shown like a change. A line in the set
@@ -318,6 +325,8 @@ function pairSpans (removed: string[], added: string[]): Edit[] {
 
 interface Hunk {
   edits: Edit[]
+  /** The index of the hunk's last edit in the edit script. */
+  to: number
 }
 
 /**
@@ -342,7 +351,7 @@ function toHunks (edits: Edit[], context: number, keepFirstLine = false): Hunk[]
       ranges.push([from, to])
     }
   })
-  return ranges.map(([from, to]) => ({ edits: edits.slice(from, to + 1) }))
+  return ranges.map(([from, to]) => ({ edits: edits.slice(from, to + 1), to }))
 }
 
 /** One line of a diff: a hunk boundary (with no text of its own), or a line of either side. */
@@ -415,6 +424,7 @@ export function diffLines (
     maxLines = DEFAULT_MAX_LINES,
     pairProperties: byProperty = false,
     keepFirstLine = false,
+    gapAtEnd = false,
     kept,
   } = options
 
@@ -456,6 +466,9 @@ export function diffLines (
     for (const edit of hunk.edits) {
       lines.push({ kind: edit.kind, text: edit.line })
     }
+  }
+  if (gapAtEnd && hunks[hunks.length - 1].to < marked.length - 1) {
+    lines.push({ kind: 'hunk', text: '' })
   }
   return lines
 }

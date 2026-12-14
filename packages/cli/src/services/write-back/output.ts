@@ -73,8 +73,11 @@ function constructDiffs ({ writeBack, project }: WriteBackOutputInput, done: boo
     const imported = imports.find(entry => entry.file === construct.file)
     const importDiff = imported === undefined ? [] : diffLines(imported.before, imported.after) ?? []
     // The construct's first line (`new MaintenanceWindow('weekly', {`) says
-    // which call the changes are in, so it is shown even far from them.
-    const diff = diffLines(construct.before, construct.after, { pairProperties: true, keepFirstLine: true }) ?? []
+    // which call the changes are in, so it is shown even far from them, and
+    // a gap after the last change says when the construct goes on past it.
+    const diff = diffLines(construct.before, construct.after, {
+      pairProperties: true, keepFirstLine: true, gapAtEnd: true,
+    }) ?? []
     // A diff opens with a hunk boundary, which is shown as the gap between
     // two hunks, so the first one is left out.
     output.push(...[...importDiff, ...diff].slice(1).map(line => `  ${styled(line)}`.trimEnd()))
