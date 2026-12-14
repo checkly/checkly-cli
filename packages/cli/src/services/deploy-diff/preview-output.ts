@@ -425,7 +425,7 @@ export function formatPreview (input: PreviewOutputInput): string {
   // its marker, after a line that says what the diffs hold and one legend for
   // them all, as `checkly pull` prints its code diffs. A resource listed only
   // for the relations the deploy keeps (`keep`) is no update: its header has
-  // no marker, and its `!` lines say what is kept. One listed for the
+  // the `!` of its row in the overview. One listed for the
   // relations --prune-unmanaged-relations deletes (`prune`) is marked as
   // changed, and the line above the diffs says what it loses.
   const diffBlocks = (listedBlocks: Array<{ listed: Listed, role: 'update' | 'prune' | 'keep' }>): string[] => {
@@ -472,7 +472,7 @@ export function formatPreview (input: PreviewOutputInput): string {
       const { logicalId } = listed
       const file = sourceFileOf(listed)
       output.push(
-        `${role === 'keep' ? ' ' : MARKER.update} ${chalk.bold(listed.construct.constructor.name)} ${chalk.bold(logicalId)}`
+        `${role === 'keep' ? MARKER.warn : MARKER.update} ${chalk.bold(listed.construct.constructor.name)} ${chalk.bold(logicalId)}`
         + (file !== undefined ? `  ${chalk.dim(file)}` : ''),
       )
       // A hunk boundary is shown as the gap between two hunks of the same

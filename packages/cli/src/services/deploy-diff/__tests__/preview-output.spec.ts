@@ -516,7 +516,7 @@ describe('formatPreview', () => {
         '  + in your code      added or changed by this deploy',
         '  ! in Checkly only   not in your code, kept by this deploy',
         '',
-        '  ApiCheck api-health  src/api-health.check.ts',
+        '! ApiCheck api-health  src/api-health.check.ts',
         '      group: grp,',
         '  !   alertChannels: [',
         '  !     AlertChannel.fromId(99), // On-call Slack',
@@ -568,8 +568,8 @@ describe('formatPreview', () => {
         '~ ApiCheck api-health  src/api-health.check.ts',
       ].join('\n'))
       expect(text.split('live in Checkly')).toHaveLength(2)
-      // Listed only for what the deploy keeps, the check is no update: no marker.
-      expect(text).toMatch(/^ {2}ApiCheck signup {2}src\/signup.check.ts$/m)
+      // Listed only for what the deploy keeps, the check is no update: marked as its `!` row is.
+      expect(text).toMatch(/^! ApiCheck signup {2}src\/signup.check.ts$/m)
     })
 
     it('says above the diffs what they hold, naming only the kinds of relation present', () => {
