@@ -74,7 +74,20 @@ describe('skills install', () => {
       expect(getLogged(cmd).some(m => m.includes('Installed Checkly agent skill to:'))).toBe(true)
     })
 
-    it('installs to cursor target', async () => {
+    it('installs to grok-build target', async () => {
+      const cmd = createCommand('--target', 'grok-build', '--force')
+
+      await cmd.run()
+
+      const expectedDir = join(process.cwd(), '.cursor/skills/checkly')
+      expect(writeFile).toHaveBeenCalledWith(
+        join(expectedDir, 'SKILL.md'),
+        SKILL_CONTENT,
+        'utf8',
+      )
+    })
+
+    it('still accepts the former cursor target', async () => {
       const cmd = createCommand('--target', 'cursor', '--force')
 
       await cmd.run()
@@ -261,7 +274,8 @@ describe('skills install', () => {
       expect(getLogged(cmd)).toEqual([])
       const logged = getNotes(cmd)
       expect(logged.some(m => m.includes('--target claude'))).toBe(true)
-      expect(logged.some(m => m.includes('--target cursor'))).toBe(true)
+      expect(logged.some(m => m.includes('--target grok-build'))).toBe(true)
+      expect(logged.some(m => m.includes('--target cursor'))).toBe(false)
       expect(logged.some(m => m.includes('--target windsurf'))).toBe(true)
       expect(logged.some(m => m.includes('--target github-copilot'))).toBe(true)
       expect(logged.some(m => m.includes('--target goose'))).toBe(true)

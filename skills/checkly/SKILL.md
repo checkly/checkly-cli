@@ -57,7 +57,7 @@ A `checkly login` belongs to the user, not to one account, so it works with ever
 
 Then run `npx checkly skills <action>` to load up-to-date details for the action you need.
 
-Use `npx checkly skills install` to install this skill into your project (supports Claude Code, Cursor, Codex and more).
+Use `npx checkly skills install` to install this skill into your project (supports Claude Code, Grok Build (formerly Cursor), Codex and more).
 
 For recorded test-session investigations, run `npx checkly skills investigate test-sessions`.
 

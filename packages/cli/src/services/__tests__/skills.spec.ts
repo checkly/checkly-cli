@@ -15,6 +15,8 @@ import { mkdir, readFile, writeFile } from 'fs/promises'
 import { join } from 'path'
 import {
   PLATFORM_TARGETS,
+  canonicalPlatform,
+  resolvePlatformTarget,
   SKILL_FILE_PATH,
   readSkillFile,
   writeSkillToTarget,
@@ -36,12 +38,36 @@ beforeEach(() => {
 describe('PLATFORM_TARGETS', () => {
   it('has expected platform keys', () => {
     expect(PLATFORM_TARGETS).toHaveProperty('claude')
-    expect(PLATFORM_TARGETS).toHaveProperty('cursor')
+    expect(PLATFORM_TARGETS).toHaveProperty('grok-build')
     expect(PLATFORM_TARGETS).toHaveProperty('windsurf')
     expect(PLATFORM_TARGETS).toHaveProperty('github-copilot')
     expect(PLATFORM_TARGETS).toHaveProperty('goose')
     expect(PLATFORM_TARGETS).toHaveProperty('codex')
     expect(PLATFORM_TARGETS).toHaveProperty('gemini-cli')
+  })
+})
+
+describe('platform aliases', () => {
+  it('installs Grok Build to the .cursor/skills directory it reads', () => {
+    expect(PLATFORM_TARGETS['grok-build']).toBe('.cursor/skills/checkly')
+  })
+
+  it('no longer lists cursor as a platform', () => {
+    expect(PLATFORM_TARGETS).not.toHaveProperty('cursor')
+  })
+
+  it('maps the former cursor name to grok-build', () => {
+    expect(canonicalPlatform('cursor')).toBe('grok-build')
+    expect(resolvePlatformTarget('cursor')).toBe('.cursor/skills/checkly')
+  })
+
+  it('leaves current names unchanged', () => {
+    expect(canonicalPlatform('claude')).toBe('claude')
+    expect(resolvePlatformTarget('claude')).toBe('.claude/skills/checkly')
+  })
+
+  it('returns undefined for unknown names', () => {
+    expect(resolvePlatformTarget('unknown')).toBeUndefined()
   })
 })
 

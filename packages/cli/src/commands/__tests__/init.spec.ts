@@ -2,15 +2,20 @@ import { join } from 'path'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Init from '../init.js'
 
-vi.mock('../../services/skills', () => ({
-  PLATFORM_TARGETS: {
+vi.mock('../../services/skills', () => {
+  const targets: Record<string, string> = {
     claude: '.claude/skills/checkly',
     codex: '.agents/skills/checkly',
-  },
-  readSkillFile: vi.fn(),
-  writeSkillToTarget: vi.fn(),
-  findStaleSkills: vi.fn(),
-}))
+  }
+  return {
+    PLATFORM_TARGETS: targets,
+    canonicalPlatform: (platform: string) => platform,
+    resolvePlatformTarget: (platform: string) => targets[platform],
+    readSkillFile: vi.fn(),
+    writeSkillToTarget: vi.fn(),
+    findStaleSkills: vi.fn(),
+  }
+})
 vi.mock('../../helpers/onboarding/detect-project', () => ({
   detectProjectContext: vi.fn(),
 }))

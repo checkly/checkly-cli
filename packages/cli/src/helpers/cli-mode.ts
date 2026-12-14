@@ -128,7 +128,8 @@ export function detectOperator (fileExists: (path: string) => boolean = existsSy
 
 export const OPERATOR_TO_PLATFORM: Record<string, string> = {
   'claude-code': 'claude',
-  'cursor': 'cursor',
+  // Cursor is now Grok Build; the operator keeps its name for telemetry.
+  'cursor': 'grok-build',
   'windsurf': 'windsurf',
   'github-copilot': 'github-copilot',
   'github-copilot-cli': 'github-copilot',

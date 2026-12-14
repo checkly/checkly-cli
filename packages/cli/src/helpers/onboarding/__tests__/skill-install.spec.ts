@@ -2,8 +2,8 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 vi.mock('../../../services/skills', () => ({
   PLATFORM_TARGETS: {
-    claude: '.claude/skills/checkly',
-    cursor: '.cursor/skills/checkly',
+    'claude': '.claude/skills/checkly',
+    'grok-build': '.cursor/skills/checkly',
   },
   readSkillFile: vi.fn(),
   writeSkillToTarget: vi.fn(),
@@ -14,7 +14,7 @@ vi.mock('../../../services/skills', () => ({
 vi.mock('../../cli-mode', () => {
   const platforms: Record<string, string> = {
     'claude-code': 'claude',
-    'cursor': 'cursor',
+    'cursor': 'grok-build',
     'claude-code-2-1-273-agent': 'claude',
   }
   return {
