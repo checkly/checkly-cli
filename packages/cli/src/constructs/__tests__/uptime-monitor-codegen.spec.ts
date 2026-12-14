@@ -6,9 +6,10 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 
 import { GrpcMonitorCodegen, GrpcMonitorResource } from '../grpc-monitor-codegen.js'
 import { SslMonitorCodegen, SslMonitorResource } from '../ssl-monitor-codegen.js'
+import { valueForSslRequest } from '../ssl-request-codegen.js'
 import { TracerouteMonitorCodegen, TracerouteMonitorResource } from '../traceroute-monitor-codegen.js'
 import { Codegen, Context } from '../internal/codegen/index.js'
-import { Program } from '../../sourcegen/index.js'
+import { GeneratedFile, Output, Program } from '../../sourcegen/index.js'
 
 interface RenderEnv {
   rootDirectory: string
@@ -251,6 +252,19 @@ describe('SslMonitorCodegen', () => {
     // Must NOT use the old wire-format names
     expect(source).not.toContain('degradedResponseTimeMs:')
     expect(source).not.toContain('maxResponseTimeMs:')
+  })
+
+  it('emits no sslConfig for a request without one', () => {
+    const program = new Program({
+      rootDirectory: env.rootDirectory,
+      constructFileSuffix: '.check',
+      specFileSuffix: '.spec',
+      language: 'typescript',
+    })
+    const value = valueForSslRequest(program, new GeneratedFile('foo.ts'), new Context(), { hostname: 'example.com' })
+    const output = new Output()
+    value.render(output)
+    expect(output.finalize()).not.toContain('sslConfig')
   })
 
   it('does not emit self-healing settings because SslMonitor does not support them', async () => {
