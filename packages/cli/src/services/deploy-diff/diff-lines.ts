@@ -59,6 +59,13 @@ export interface DiffLinesOptions {
    */
   gapAtEnd?: boolean
   /**
+   * Leave out the leading context lines of a hunk, below a gap, that hold
+   * only brackets, commas or nothing (see {@link STRUCTURAL}), so that a
+   * hunk does not open with the closing `],` of a property it does not
+   * show. Off by default.
+   */
+  openOnContent?: boolean
+  /**
    * Lines of `after`, by index, that hold something the other text has too
    * but that is to be pointed out all the same: such a line is a `kept`
    * line rather than context, and is shown like a change. A line in the set
@@ -336,7 +343,7 @@ interface Hunk {
  * repeating the same lines under two headers. With `keepFirstLine` the first
  * line starts out as a range of its own, which a change near it absorbs.
  */
-function toHunks (edits: Edit[], context: number, keepFirstLine = false): Hunk[] {
+function toHunks (edits: Edit[], context: number, keepFirstLine = false, openOnContent = false): Hunk[] {
   const ranges: Array<[number, number]> = keepFirstLine && edits.length > 0 ? [[0, 0]] : []
   edits.forEach((edit, index) => {
     if (edit.kind === 'context') {
@@ -351,7 +358,14 @@ function toHunks (edits: Edit[], context: number, keepFirstLine = false): Hunk[]
       ranges.push([from, to])
     }
   })
-  return ranges.map(([from, to]) => ({ edits: edits.slice(from, to + 1), to }))
+  return ranges.map(([from, to]) => {
+    // Only below a gap: a hunk that starts at the first line shows the text's start.
+    const bracketsOnly = (edit: Edit) => edit.kind === 'context' && STRUCTURAL.test(edit.line)
+    while (openOnContent && from > 0 && from < to && bracketsOnly(edits[from])) {
+      from += 1
+    }
+    return { edits: edits.slice(from, to + 1), to }
+  })
 }
 
 /** One line of a diff: a hunk boundary (with no text of its own), or a line of either side. */
@@ -425,6 +439,7 @@ export function diffLines (
     pairProperties: byProperty = false,
     keepFirstLine = false,
     gapAtEnd = false,
+    openOnContent = false,
     kept,
   } = options
 
@@ -454,7 +469,7 @@ export function diffLines (
     afterIndex += 1
     return edit.kind === 'context' && kept?.has(index) === true ? { ...edit, kind: 'kept' as const } : edit
   })
-  const hunks = toHunks(marked, context, keepFirstLine)
+  const hunks = toHunks(marked, context, keepFirstLine, openOnContent)
   if (!hunks.some(hunk => hunk.edits.some(edit => edit.kind !== 'context'))) {
     // The texts differ only by the trailing newline that `toLines` dropped.
     return []

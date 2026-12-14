@@ -215,6 +215,53 @@ describe('diffLines()', () => {
     })
   })
 
+  describe('with openOnContent', () => {
+    const source = [
+      'new ApiCheck(\'api\', {',
+      '  name: \'API\',',
+      '  tags: [',
+      '    \'a\',',
+      '  ],',
+      '  frequency: 10,',
+      '  group: grp,',
+      '  muted: false,',
+      '  retries: 1,',
+      '  degraded: 5,',
+      '})',
+    ].join('\n')
+
+    it('opens a hunk below a gap after the bracket-only lines of its context', () => {
+      const after = source.replace('muted: false', 'muted: true')
+      expect(unifiedDiff(source, after, { pairProperties: true, openOnContent: true })).toEqual([
+        '--- deployed',
+        '+++ local',
+        '@@',
+        '   frequency: 10,',
+        '   group: grp,',
+        '-  muted: false,',
+        '+  muted: true,',
+        '   retries: 1,',
+        '   degraded: 5,',
+        ' })',
+      ])
+      // Without the option the hunk opens on the `],` of the list it leaves out.
+      expect(unifiedDiff(source, after, { pairProperties: true })[3]).toBe('   ],')
+    })
+
+    it('keeps a bracket-only line at the start of the text', () => {
+      const before = '],\na\nb'
+      expect(unifiedDiff(before, '],\na\nc', { openOnContent: true })).toEqual([
+        '--- deployed',
+        '+++ local',
+        '@@',
+        ' ],',
+        ' a',
+        '-b',
+        '+c',
+      ])
+    })
+  })
+
   it('honours the context option', () => {
     const before = lines(11)
     const after = before.replace('line6\n', 'six\n')

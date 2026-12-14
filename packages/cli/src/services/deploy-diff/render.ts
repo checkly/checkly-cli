@@ -223,6 +223,7 @@ function renderShown (
     // As `checkly pull` shows the code it changes.
     keepFirstLine: true,
     gapAtEnd: true,
+    openOnContent: true,
     before: {
       resource: deployed,
       relations: beforeRelations,
