@@ -89,6 +89,7 @@ import {
 } from '../deploy-diff/import-shape.js'
 import { asStoredRetryStrategy } from '../deploy-diff/double-check.js'
 import { RELATION_LISTS } from '../deploy-diff/plan-summary.js'
+import { auxiliaryRelationNames } from '../deploy-diff/relation-spelling.js'
 import { applyEdits, readsBack, type SourceEdit } from './apply-edits.js'
 import { importLines } from './imports.js'
 import { resolvePath, type SkippedEdit } from './literal-edit.js'
@@ -2205,33 +2206,16 @@ function propertyEdits (
 /**
  * The names of the `nameable` resources among the preview's auxiliary
  * `alert-channel` and `private-location` entries, keyed by id as `nameable`
- * lists them. An entry without an id or a non-empty string name is ignored,
- * so its element is written without one: the names are a courtesy to the
- * reader, never a reason to fail.
+ * lists them; one without a name is written without one.
  */
 function auxiliaryNames (
   auxiliary: readonly AuxiliaryResourceSync[] | undefined,
   nameable: NameableReferences,
 ): Pick<ReferencedNames, 'alert-channel' | 'private-location'> {
-  const names: Record<keyof NameableReferences, Record<string, string>> = {
-    'alert-channel': {},
-    'private-location': {},
-  }
-  const entries: readonly AuxiliaryResourceSync[] = Array.isArray(auxiliary) ? auxiliary : []
-  for (const entry of entries) {
-    if (entry?.type !== 'alert-channel' && entry?.type !== 'private-location') {
-      continue
-    }
-    const id: unknown = entry.payload?.id ?? entry.physicalId
-    const name: unknown = entry.payload?.name
-    if ((typeof id !== 'string' && typeof id !== 'number') || typeof name !== 'string' || name === '') {
-      continue
-    }
-    if (nameable[entry.type].includes(String(id))) {
-      names[entry.type][String(id)] = name
-    }
-  }
-  return names
+  const names = auxiliaryRelationNames(auxiliary)
+  const only = (type: keyof NameableReferences) =>
+    Object.fromEntries(Object.entries(names[type]).filter(([id]) => nameable[type].includes(id)))
+  return { 'alert-channel': only('alert-channel'), 'private-location': only('private-location') }
 }
 
 export async function planWriteBack ({

@@ -19,6 +19,7 @@ import {
 } from './import-shape.js'
 import type { Resource, ResourceType } from '../../constructs/construct-codegen.js'
 import { changedByCauseAlone, diffSides, listing, note, ruleReaches, valueAt, type RenderedLine } from './construct-diff.js'
+import { auxiliaryRelationNames } from './relation-spelling.js'
 import { isShapeChangePath } from './shape-changes.js'
 import type { VariableNames } from './variable-names.js'
 
@@ -57,7 +58,8 @@ export interface RenderResourceInput {
   /**
    * The preview's auxiliary resources: the status pages the deployed
    * maintenance windows link, whose versions and names the rendering refers
-   * to them by.
+   * to them by, and the names of the alert channels and private locations
+   * it refers to by id.
    */
   auxiliary?: readonly AuxiliaryResourceSync[]
 }
@@ -236,6 +238,9 @@ function renderShown (
       // The code is compared as it would read in the deployed project, so
       // a property its defaults supply reads as left out.
       projectDefaults: Session.projectDefaults(),
+      // An alert channel or private location rendered as `fromId(...)` is
+      // named as `checkly pull` names it, on both sides alike.
+      referencedNames: auxiliaryRelationNames(auxiliary),
       register: (context, program) => {
         // The project's own pages first: their classes are certain, and the
         // first version registered for a page is the one kept.

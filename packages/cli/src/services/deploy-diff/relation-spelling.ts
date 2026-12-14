@@ -1,6 +1,6 @@
 import type { Construct } from '../../constructs/construct.js'
 import type { Project } from '../../constructs/project.js'
-import type { DiffEntry } from '../../rest/projects.js'
+import type { AuxiliaryResourceSync, DiffEntry } from '../../rest/projects.js'
 import { idKey } from './import-shape.js'
 import type { VariableNames } from './variable-names.js'
 
@@ -44,6 +44,8 @@ export interface UnmanagedRelation {
   spelling: string
   /** A subscription that Checkly holds switched off. */
   switchedOff: boolean
+  /** The name Checkly gives the resource, for an element spelled with `fromId(...)`. */
+  name?: string
 }
 
 export interface RelationSpellingInput {
@@ -56,6 +58,37 @@ export interface RelationSpellingInput {
   diff: readonly DiffEntry[]
   /** The variable each construct goes by in the user's code; without it a project construct is named by noun. */
   variableNames?: VariableNames
+  /** The names of the resources referenced by id, from {@link auxiliaryRelationNames}. */
+  names?: RelationNames
+}
+
+/** The name of each alert channel and private location by its id, as Checkly names it. */
+export type RelationNames = Record<'alert-channel' | 'private-location', Record<string, string>>
+
+/**
+ * The names of the alert channels and private locations among a preview's
+ * auxiliary resources, keyed by id, each on one line without the control
+ * characters a terminal would act on: anyone in the account can set a name,
+ * and it is printed and written into the code as a comment. An entry without
+ * an id or a name is ignored: a name is a courtesy to the reader, never a
+ * reason to fail.
+ */
+export function auxiliaryRelationNames (auxiliary: readonly AuxiliaryResourceSync[] | undefined): RelationNames {
+  const names: RelationNames = { 'alert-channel': {}, 'private-location': {} }
+  const entries: readonly AuxiliaryResourceSync[] = Array.isArray(auxiliary) ? auxiliary : []
+  for (const entry of entries) {
+    if (entry?.type !== 'alert-channel' && entry?.type !== 'private-location') {
+      continue
+    }
+    const id: unknown = entry.payload?.id ?? entry.physicalId
+    const raw: unknown = entry.payload?.name
+    // eslint-disable-next-line no-control-regex
+    const name = typeof raw === 'string' ? raw.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim() : ''
+    if ((typeof id === 'string' || typeof id === 'number') && name !== '') {
+      names[entry.type][String(id)] = name
+    }
+  }
+  return names
 }
 
 /**
@@ -76,9 +109,16 @@ export function unmanagedRelations (entry: DiffEntry, input: RelationSpellingInp
     }
     byId ??= logicalIdsById(input)
     const value = change.before as Record<string, unknown> | null | undefined
-    const spelling = spell(list as ListName, value?.[LISTS[list as ListName].member], input, byId)
-    if (spelling !== undefined) {
-      relations.push({ list: list as ListName, spelling, switchedOff: value?.activated === false })
+    const spelled = spell(list as ListName, value?.[LISTS[list as ListName].member], input, byId)
+    if (spelled !== undefined) {
+      const { spelling, byId: id } = spelled
+      const name = id !== undefined ? input.names?.[LISTS[list as ListName].type][id] : undefined
+      relations.push({
+        list: list as ListName,
+        spelling,
+        switchedOff: value?.activated === false,
+        ...name !== undefined ? { name } : {},
+      })
     }
   }
   return relations
@@ -104,21 +144,29 @@ function logicalIdsById ({ project, diff }: RelationSpellingInput): Map<string, 
   return byId
 }
 
-/** The element naming `reference` (a folded `{ $ref } | { $id }`); undefined when Checkly named no resource. */
+/**
+ * The element naming `reference` (a folded `{ $ref } | { $id }`), with the
+ * id it is spelled by when that is a `fromId(...)`; undefined when Checkly
+ * named no resource.
+ */
 function spell (
   list: ListName, reference: unknown, input: RelationSpellingInput, byId: Map<string, string>,
-): string | undefined {
+): { spelling: string, byId?: string } | undefined {
   const { type, noun, fromId } = LISTS[list]
   const { $id, $ref } = (reference !== null && typeof reference === 'object' ? reference : {}) as
     { $id?: unknown, $ref?: unknown }
   if (typeof $ref === 'string') {
-    return spellConstruct(list, $ref, input) ?? `${noun} '${$ref}'`
+    return spellConstruct(list, $ref, input) ?? { spelling: `${noun} '${$ref}'` }
   }
   if (typeof $id === 'string' || typeof $id === 'number') {
     const id = String($id)
     const logicalId = byId.get(idKey(type, id))
-    return (logicalId !== undefined ? spellConstruct(list, logicalId, input) : undefined)
-      ?? fromId(id) ?? `${noun} ${id}`
+    const construct = logicalId !== undefined ? spellConstruct(list, logicalId, input) : undefined
+    if (construct !== undefined) {
+      return construct
+    }
+    const spelling = fromId(id)
+    return spelling !== undefined ? { spelling, byId: id } : { spelling: `${noun} ${id}` }
   }
   return undefined
 }
@@ -129,16 +177,18 @@ function spell (
  * Undefined when the project does not declare it.
  */
 function spellConstruct (list: ListName, logicalId: string, { project, variableNames }: RelationSpellingInput):
-  string | undefined {
+  { spelling: string, byId?: string } | undefined {
   const { type, noun, fromId } = LISTS[list]
   const construct: Construct | undefined = project.data[type][logicalId]
   if (construct === undefined) {
     return undefined
   }
-  const spelled = construct.member === false
-    ? construct.physicalId !== undefined && construct.physicalId !== null
-      ? fromId(String(construct.physicalId))
+  if (construct.member === false) {
+    const id = construct.physicalId !== undefined && construct.physicalId !== null
+      ? String(construct.physicalId)
       : undefined
-    : variableNames?.get(idKey(type, logicalId))
-  return spelled ?? `${noun} '${logicalId}'`
+    const spelling = id !== undefined ? fromId(id) : undefined
+    return spelling !== undefined ? { spelling, byId: id } : { spelling: `${noun} '${logicalId}'` }
+  }
+  return { spelling: variableNames?.get(idKey(type, logicalId)) ?? `${noun} '${logicalId}'` }
 }

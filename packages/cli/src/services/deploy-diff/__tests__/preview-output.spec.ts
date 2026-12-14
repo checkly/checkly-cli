@@ -340,6 +340,136 @@ describe('formatPreview', () => {
       expect(text).toContain('1 updated, 2 unchanged')
     })
 
+    it('names an element spelled by id as Checkly names it, from the plan\'s auxiliary resources', () => {
+      const { local } = withExports()
+      const check: DiffEntry = {
+        type: 'check',
+        logicalId: 'api-health',
+        physicalId: 'a1',
+        action: 'UNCHANGED',
+        changes: [
+          subscription(1, { $ref: 'email' }),
+          subscription(2, { $id: 99 }),
+          subscription(3, { $id: 98 }, false),
+          assignment(4, { $id: 'pl-elsewhere' }),
+          // Checkly names it, but the code has no spelling for it but the noun.
+          subscription(5, { $id: 'not-a-number' }),
+        ],
+      }
+      const diff = [...unchangedEntries, check]
+      const auxiliary = [
+        // The project's own channel goes by its variable, whatever Checkly calls it.
+        { type: 'alert-channel', physicalId: 7, payload: { id: 7, name: 'Ops email' } },
+        { type: 'alert-channel', physicalId: 99, payload: { id: 99, name: 'On-call\nSlack' } },
+        { type: 'alert-channel', physicalId: 98, payload: { id: 98, name: 'Old \u001b[31mpager' } },
+        { type: 'alert-channel', physicalId: 'not-a-number', payload: { id: 'not-a-number', name: 'Odd' } },
+        { type: 'private-location', physicalId: 'pl-elsewhere', payload: { id: 'pl-elsewhere', name: 'Elsewhere', slugName: 'elsewhere' } },
+      ]
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local, auxiliary } }))
+      expect(text).toContain([
+        '      alertChannels: onCall',
+        '      alertChannels: AlertChannel.fromId(99) // On-call Slack',
+        '      alertChannels: AlertChannel.fromId(98) (switched off) // Old [31mpager',
+        '      privateLocations: PrivateLocation.fromId(\'pl-elsewhere\') // Elsewhere',
+        '      alertChannels: alert channel not-a-number',
+        '',
+      ].join('\n'))
+    })
+
+    it('shows the check that loses them in a diff of its own when the deploy prunes them', () => {
+      const { local } = withExports()
+      vi.mocked(renderResourceDiff).mockReturnValue([{ kind: 'remove', text: '  alertChannels: [AlertChannel.fromId(99)],' }])
+      const check: DiffEntry = {
+        type: 'check',
+        logicalId: 'api-health',
+        physicalId: 'a1',
+        action: 'UNCHANGED',
+        sourceFile: 'src/api-health.check.ts',
+        changes: [subscription(1, { $id: 99 })],
+        before: {
+          id: 'a1',
+          checkType: 'API',
+          name: 'API health',
+          alertChannelSubscriptions: [{ id: 5, alertChannelId: 99, checkId: 'a1', activated: true }],
+        },
+        redactions: [],
+      }
+      const relation: DiffEntry = {
+        type: 'alert-channel-subscription',
+        logicalId: 'unmanaged:5',
+        physicalId: 5,
+        action: 'DELETE',
+        origin: 'unmanaged',
+        foldedInto: { type: 'check', logicalId: 'api-health' },
+      }
+      const diff = [...unchangedEntries, relation, check]
+      const text = uncoloured(formatPreview({ diff, project, pruneRelations: true, rendering: { plan: diff, local } }))
+      expect(text).toBe([
+        '  ~ ApiCheck  api-health  src/api-health.check.ts',
+        '    2 unchanged',
+        '',
+        '~ ApiCheck api-health  src/api-health.check.ts',
+        '    - live in Checkly   replaced or removed by this deploy',
+        '    + in your code      added or changed by this deploy',
+        '  -   alertChannels: [AlertChannel.fromId(99)],',
+        '',
+        '1 relation pruned, 2 unchanged',
+        '',
+      ].join('\n'))
+      expect(vi.mocked(renderResourceDiff).mock.lastCall?.[0]).toMatchObject({ entry: check, pruneRelations: true })
+
+      // Without the deployed state there is no diff, and the relation keeps its row.
+      const bare = { ...check, before: undefined }
+      const withoutState = [...unchangedEntries, relation, bare]
+      const listed = uncoloured(formatPreview({
+        diff: withoutState, project, pruneRelations: true, rendering: { plan: withoutState, local },
+      }))
+      expect(listed).toContain('  - alert-channel-subscription  unmanaged:5  relation on Check api-health')
+      expect(listed).not.toContain('~ ApiCheck')
+    })
+
+    it('keeps the row of a pruned relation the diff of its check does not show', () => {
+      const { local } = withExports()
+      vi.mocked(renderResourceDiff).mockReturnValue([{ kind: 'remove', text: '  alertChannels: [AlertChannel.fromId(99)],' }])
+      const relation = (id: number): DiffEntry => ({
+        type: 'alert-channel-subscription',
+        logicalId: `unmanaged:${id}`,
+        physicalId: id,
+        action: 'DELETE',
+        origin: 'unmanaged',
+        foldedInto: { type: 'check', logicalId: 'api-health' },
+      })
+      // An update of its own, and two pruned subscriptions: one the deployed
+      // side renders, and one switched off, which it never does.
+      const check: DiffEntry = {
+        ...updateEntry,
+        changes: [...updateEntry.changes!, subscription(1, { $id: 99 }), subscription(2, { $id: 98 }, false)],
+        before: {
+          ...updateEntry.before as object,
+          alertChannelSubscriptions: [
+            { id: 5, alertChannelId: 99, checkId: 'a1', activated: true },
+            { id: 6, alertChannelId: 98, checkId: 'a1', activated: false },
+          ],
+        },
+      }
+      const diff = [...unchangedEntries, relation(5), relation(6), check]
+      const text = uncoloured(formatPreview({ diff, project, pruneRelations: true, rendering: { plan: diff, local } }))
+      expect(text).not.toContain('unmanaged:5')
+      expect(text).toContain('  - alert-channel-subscription  unmanaged:6  relation on Check api-health')
+      expect(text).toContain('1 to update, 2 relations pruned, 2 unchanged')
+
+      // A check whose only change they are, with a diff that removes
+      // nothing, is not listed: the rows say it all.
+      vi.mocked(renderResourceDiff).mockReturnValue([{ kind: 'note', text: 'alertChannels/k1: changed' }])
+      const only: DiffEntry = { ...check, action: 'UNCHANGED', changes: [subscription(1, { $id: 99 })] }
+      const quiet = [...unchangedEntries, relation(5), only]
+      const listed = uncoloured(formatPreview({
+        diff: quiet, project, pruneRelations: true, rendering: { plan: quiet, local },
+      }))
+      expect(listed).not.toContain('~ ApiCheck')
+      expect(listed).toContain('  - alert-channel-subscription  unmanaged:5  relation on Check api-health')
+    })
+
     it('names none of them, and gives no hint, when the deploy prunes them', () => {
       const { local } = withExports()
       const mixed: DiffEntry = { ...updateEntry, changes: [...updateEntry.changes!, subscription(1, { $id: 99 })] }

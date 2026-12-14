@@ -1317,6 +1317,45 @@ describe('renderResourceDiff', () => {
       ]), switchedOff))).toEqual(['-  alertChannels: [', '-    emailAlert,', '-  ],'])
     })
 
+    it('shows the subscriptions --prune-unmanaged-relations deletes removed, named as Checkly names them', () => {
+      const { local } = scenario()
+      const unmanaged = (key: string, id: number): DiffChange =>
+        ({ path: `/alertChannels/${key}`, origin: 'unmanaged', before: { alertChannel: { $id: id }, activated: true } })
+      const entry: DiffEntry = {
+        type: 'check',
+        logicalId: 'api',
+        physicalId: 'check-uuid',
+        action: 'UNCHANGED',
+        changes: [unmanaged('k5', 5), unmanaged('k6', 6)],
+        before: deployed({
+          alertChannelSubscriptions: [
+            { id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true },
+            { id: 50, alertChannelId: 5, checkId: 'check-uuid', activated: true },
+            { id: 60, alertChannelId: 6, checkId: 'check-uuid', activated: true },
+          ],
+        }),
+        redactions: [],
+      }
+      const pruned = (id: number): DiffEntry => ({
+        type: 'alert-channel-subscription',
+        logicalId: `unmanaged:${id}`,
+        physicalId: id,
+        action: 'DELETE',
+        origin: 'unmanaged',
+        foldedInto: { type: 'check', logicalId: 'api' },
+      })
+      const auxiliary: AuxiliaryResourceSync[] = [
+        { type: 'alert-channel', physicalId: 5, payload: { id: 5, name: 'Email to on-call@example.com' } },
+      ]
+      const lines = render(entry, local, [pruned(50), pruned(60)], true, auxiliary)
+      expect(changed(lines)).toEqual([
+        '-    AlertChannel.fromId(5), // Email to on-call@example.com',
+        '-    AlertChannel.fromId(6),',
+      ])
+      // The code's own channel stays, on both sides.
+      expect(lines).toContain('     emailAlert,')
+    })
+
     it('shows a private location removed in Checkly as the code assigning it again', () => {
       const { local } = scenario()
       const lines = render(folded(

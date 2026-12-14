@@ -8,9 +8,9 @@ import {
 } from '../../constructs/index.js'
 import { padColumn, visWidth } from '../../formatters/render.js'
 import type { AuxiliaryResourceSync, DeployResourceSync, DiffEntry } from '../../rest/projects.js'
-import { physicalIdsFromPlan } from './import-shape.js'
+import { physicalIdsFromPlan, relationResourcesFromBefore } from './import-shape.js'
 import { isPrunedRelation, onlyUnmanagedChanges, planHasNoChanges, writtenForBaseline } from './plan-summary.js'
-import { unmanagedRelations } from './relation-spelling.js'
+import { auxiliaryRelationNames, type RelationNames, unmanagedRelations } from './relation-spelling.js'
 import { changedByCauseAlone, renderResourceDiff, type RenderedLine } from './render.js'
 import { SourceIndex } from './source-index.js'
 import { constructVariableNames, type VariableNames } from './variable-names.js'
@@ -98,8 +98,10 @@ interface Listed {
   logicalId: string
   physicalId?: string | number
   construct?: any
-  /** For a pruned relation: the check or group it belongs to. */
+  /** For a pruned relation: the check or group it belongs to, as the row names it. */
   owner?: string
+  /** For a pruned relation: the `<type>:<logicalId>` key of that check or group. */
+  ownerKey?: string
 }
 
 const compareEntries = (a: Listed, b: Listed): number =>
@@ -131,6 +133,10 @@ export function formatPreview (input: PreviewOutputInput): string {
   const deleting: Listed[] = []
   const detaching: Listed[] = []
   const pruning: Listed[] = []
+  // Checks and groups whose only change is the relations
+  // --prune-unmanaged-relations deletes: listed, with their diff, so that
+  // the relations show in the construct they are removed from.
+  const pruneOwners: Listed[] = []
   const unmanaged: Listed[] = []
   // Written only to set a baseline: compared with what is live, for want of
   // an earlier planned deploy, and found the same. Listed with their own
@@ -154,6 +160,8 @@ export function formatPreview (input: PreviewOutputInput): string {
           resourceType: type,
           logicalId,
           owner: owner ? `${PRETTY_RESOURCE_TYPES[owner.type] ?? owner.type} ${owner.logicalId}` : undefined,
+          ownerKey: owner ? `${owner.type}:${owner.logicalId}` : undefined,
+          physicalId,
         })
       }
       continue
@@ -176,7 +184,12 @@ export function formatPreview (input: PreviewOutputInput): string {
       baselining.push({ resourceType: type, logicalId, physicalId, construct })
     } else if (onlyUnmanagedChanges(change)) {
       // Never an update: what the deploy deletes, if anything, is the
-      // relation, not the check or group it hangs off.
+      // relation, not the check or group it hangs off. With the deployed
+      // state to render it from, a check or group that loses such relations
+      // is listed for its diff, which shows them removed.
+      if (pruneRelations && construct !== undefined) {
+        pruneOwners.push({ resourceType: type, logicalId, physicalId, construct })
+      }
       continue
     } else if (action === ResourceDeployStatus.UPDATE) {
       updating.push({ resourceType: type, logicalId, physicalId, construct })
@@ -228,7 +241,80 @@ export function formatPreview (input: PreviewOutputInput): string {
   const sortedBaselining = baselining.filter(({ construct }) => Boolean(construct)).sort(compareEntries)
   const sortedDeleting = deleting.sort(compareEntries)
   const sortedDetaching = detaching.sort(compareEntries)
+  // Reading the variable names parses source files, so they are read once,
+  // and only for what needs them: a diff to render, or a relation to name.
+  // Without the rendering the deploy did not plan in full, so the relations
+  // are named without them.
+  const sources = new SourceIndex()
+  let variableNames: VariableNames | undefined
+  const namesOf = (): VariableNames => variableNames ??= constructVariableNames(project, undefined, sources)
+  // The names Checkly gives the alert channels and private locations
+  // referenced by id, from the plan's auxiliary resources.
+  const relationNames: RelationNames = auxiliaryRelationNames(rendering?.auxiliary)
+
+  // The construct diff of a resource listed for one, rendered once: what the
+  // overview leaves out depends on what the diff shows. Undefined without
+  // the plan entry's deployed state, which the diff is rendered from.
+  const rendered = new Map<string, RenderedLine[] | undefined>()
+  let ids: ReturnType<typeof physicalIdsFromPlan> | undefined
+  const diffOf = (listed: Listed): RenderedLine[] | undefined => {
+    const { resourceType, logicalId } = listed
+    const key = `${resourceType}:${logicalId}`
+    if (rendered.has(key)) {
+      return rendered.get(key)
+    }
+    let lines: RenderedLine[] | undefined
+    // The entry to render is the plan's, whether this listing is the plan
+    // itself or the deploy that carried it out.
+    const planned = rendering?.plan.find(entry => entry.type === resourceType && entry.logicalId === logicalId)
+    // The API attaches the deployed state only where the renderer needs it
+    // for a diff; an entry that changed by cause alone (a code bundle, a
+    // Playwright version, snapshots) comes without it and is rendered as
+    // its one-line notice. Any other entry without it (a plan asked for
+    // without the state, a type the API could not read) would render as a
+    // bare listing, so it keeps its overview row alone.
+    if (rendering !== undefined && planned !== undefined
+      && (planned.before !== undefined || changedByCauseAlone(planned))) {
+      ids ??= physicalIdsFromPlan(rendering.plan, rendering.local)
+      lines = renderResourceDiff({
+        entry: planned,
+        local: rendering.local.find(resource => resource.type === resourceType && resource.logicalId === logicalId),
+        localResources: rendering.local,
+        diff: rendering.plan,
+        project,
+        ids,
+        pruneRelations,
+        variableNames: namesOf(),
+        spelledOut: sources.spelledOut(listed.construct),
+        auxiliary: rendering.auxiliary,
+      })
+    }
+    rendered.set(key, lines)
+    return lines
+  }
+  const removesLines = (listed: Listed): boolean => diffOf(listed)?.some(line => sideOf(line) === 'remove') ?? false
+
+  // A check or group whose only change is the pruned relations is listed
+  // only when its diff shows them removed; otherwise their rows say it.
+  const sortedPruneOwners = pruneOwners.filter(removesLines).sort(compareEntries)
+  // A pruned relation shows in the diff of its check or group when that
+  // diff removes something and the relation is among the deployed rows the
+  // diff renders (a subscription switched off never is), so it needs no row
+  // of its own there; it is still counted as pruned.
+  const shownInDiff = ({ resourceType, physicalId, ownerKey }: Listed): boolean => {
+    const owner = [...sortedUpdating, ...sortedPruneOwners]
+      .find(({ resourceType: type, logicalId }) => `${type}:${logicalId}` === ownerKey)
+    const before = owner !== undefined
+      ? rendering?.plan.find(entry => entry.type === owner.resourceType && entry.logicalId === owner.logicalId)?.before
+      : undefined
+    if (owner === undefined || before === undefined || physicalId === undefined || !removesLines(owner)) {
+      return false
+    }
+    return relationResourcesFromBefore(owner.resourceType, before)
+      .some(row => row.type === resourceType && String((row.payload as { id?: unknown }).id) === String(physicalId))
+  }
   const sortedPruning = pruning.sort(compareEntries)
+  const prunedRows = sortedPruning.filter(listed => !shownInDiff(listed))
   const sortedUnmanaged = unmanaged.sort(compareEntries)
 
   if (!sortedCreating.length && !sortedDeleting.length && !sortedDetaching.length
@@ -270,13 +356,6 @@ export function formatPreview (input: PreviewOutputInput): string {
     sub: [],
   })
 
-  // Reading the variable names parses source files, so they are read once,
-  // and only for what needs them: a diff to render, or a relation to name.
-  // Without the rendering the deploy did not plan in full, so the relations
-  // are named without them.
-  const sources = new SourceIndex()
-  let variableNames: VariableNames | undefined
-  const namesOf = (): VariableNames => variableNames ??= constructVariableNames(project, undefined, sources)
   // The relations the project does not manage that an entry reports, one line
   // each, as the code would spell them. Under --prune-unmanaged-relations each
   // has a `-` row of its own instead.
@@ -289,9 +368,12 @@ export function formatPreview (input: PreviewOutputInput): string {
       project,
       diff: rendering !== undefined ? [...diff, ...rendering.plan] : diff,
       variableNames: rendering !== undefined ? namesOf() : undefined,
+      names: relationNames,
     })
-    return relations.map(({ list, spelling, switchedOff }) =>
-      `${chalk.dim(`${list}:`)} ${spelling}${switchedOff ? chalk.dim(' (switched off)') : ''}`)
+    // Named after the element as `checkly pull` writes it into the code.
+    return relations.map(({ list, spelling, switchedOff, name }) =>
+      `${chalk.dim(`${list}:`)} ${spelling}${switchedOff ? chalk.dim(' (switched off)') : ''}`
+      + (name !== undefined ? chalk.dim(` // ${name}`) : ''))
   }
   let namesUnmanaged = false
   const withRelations = (row: Row, lines: string[], prefix: string): Row => {
@@ -310,7 +392,8 @@ export function formatPreview (input: PreviewOutputInput): string {
     ...sortedDetaching.map(listed => withNote(
       MARKER.detach, listed, chalk.yellow('kept in your Checkly account, now managed from the Checkly web app'),
     )),
-    ...sortedPruning.map(listed => withNote(
+    ...sortedPruneOwners.map(listed => withConstruct(MARKER.update, listed)),
+    ...prunedRows.map(listed => withNote(
       MARKER.prune, listed,
       chalk.red(`relation${listed.owner ? ` on ${listed.owner}` : ''} not managed by this project, `
         + 'deleted by --prune-unmanaged-relations'),
@@ -387,35 +470,10 @@ export function formatPreview (input: PreviewOutputInput): string {
   output.push(...unmanagedHint)
 
   if (rendering !== undefined) {
-    const ids = physicalIdsFromPlan(rendering.plan, rendering.local)
-    const variableNames = sortedUpdating.length > 0 ? namesOf() : undefined
-    for (const listed of sortedUpdating) {
-      const { resourceType, logicalId } = listed
-      // The entry to render is the plan's, whether this listing is the plan
-      // itself or the deploy that carried it out.
-      const planned = rendering.plan.find(entry => entry.type === resourceType && entry.logicalId === logicalId)
-      // The API attaches the deployed state only where the renderer needs it
-      // for a diff; an entry that changed by cause alone (a code bundle, a
-      // Playwright version, snapshots) comes without it and is rendered as
-      // its one-line notice. Any other entry without it (a plan asked for
-      // without the state, a type the API could not read) would render as a
-      // bare listing, so it keeps its overview row alone.
-      if (planned === undefined || (planned.before === undefined && !changedByCauseAlone(planned))) {
-        continue
-      }
-      const lines = renderResourceDiff({
-        entry: planned,
-        local: rendering.local.find(resource => resource.type === resourceType && resource.logicalId === logicalId),
-        localResources: rendering.local,
-        diff: rendering.plan,
-        project,
-        ids,
-        pruneRelations,
-        variableNames,
-        spelledOut: sources.spelledOut(listed.construct),
-        auxiliary: rendering.auxiliary,
-      })
-      if (lines.length === 0) {
+    for (const listed of [...sortedUpdating, ...sortedPruneOwners]) {
+      const { logicalId } = listed
+      const lines = diffOf(listed)
+      if (lines === undefined || lines.length === 0) {
         continue
       }
       const file = sourceFileOf(listed)
@@ -424,7 +482,7 @@ export function formatPreview (input: PreviewOutputInput): string {
         + (file !== undefined ? `  ${chalk.dim(file)}` : ''),
         // The legend explains `-` and `+` lines, so it is printed where
         // there are some: a resource reported by notes alone has no sides.
-        ...(lines.some(hasSide) ? diffLegend(done) : []),
+        ...(lines.some(line => sideOf(line) !== undefined) ? diffLegend(done) : []),
       )
       // A hunk boundary is shown as the gap between two hunks of the same
       // diff, so the first hunk of the construct diff, and the first of a
@@ -502,10 +560,10 @@ function diffLegend (done: boolean): string[] {
   return sides.map(([marker, label, meaning]) => `    ${marker} ${chalk.dim(`${label.padEnd(width)}   ${meaning}`)}`)
 }
 
-/** Whether a rendered line is one side of a diff: a `-` or a `+` line, of the construct or of a nested text. */
-function hasSide (line: RenderedLine): boolean {
+/** The side of a diff a rendered line is on, of the construct or of a nested text; undefined for any other line. */
+function sideOf (line: RenderedLine): 'add' | 'remove' | undefined {
   const kind = line.kind === 'nested' ? line.line.kind : line.kind
-  return kind === 'add' || kind === 'remove'
+  return kind === 'add' || kind === 'remove' ? kind : undefined
 }
 
 /** One rendered line with its marker and colour; a nested line sits two columns further in. */
