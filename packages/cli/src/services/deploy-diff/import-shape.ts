@@ -387,6 +387,18 @@ function inTargetOrder (resources: Resource[]): Resource[] {
   )
 }
 
+/** The logical id prefix of a relation resource read from a deployed row (see {@link relationResourcesFromBefore}). */
+const DEPLOYED_RELATION = 'deployed:'
+
+/**
+ * Whether a relation resource stands for a row of the account rather than
+ * for a construct of the code: in {@link relationResourcesForAfter}'s
+ * result, a row the deploy keeps though the code does not declare it.
+ */
+export function isDeployedRelation (resource: Resource): boolean {
+  return resource.logicalId.startsWith(DEPLOYED_RELATION)
+}
+
 /**
  * The relation rows a parent's `before` carries — every live subscription
  * and assignment, the way the import format spells them — as the resources
@@ -403,12 +415,12 @@ export function relationResourcesFromBefore (type: string, before: Record<string
   return inTargetOrder([
     ...rows('alertChannelSubscriptions').filter(row => row.activated !== false).map(row => ({
       type: kinds.subscription,
-      logicalId: `deployed:${kinds.subscription}:${row.id}`,
+      logicalId: `${DEPLOYED_RELATION}${kinds.subscription}:${row.id}`,
       payload: row,
     })),
     ...rows('privateLocationAssignments').map(row => ({
       type: kinds.assignment,
-      logicalId: `deployed:${kinds.assignment}:${row.id}`,
+      logicalId: `${DEPLOYED_RELATION}${kinds.assignment}:${row.id}`,
       payload: row,
     })),
   ])

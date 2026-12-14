@@ -12,6 +12,7 @@ import {
   type PhysicalIds,
   UNRENDERED_KEYS,
   registerProject,
+  isDeployedRelation,
   relationResourcesForAfter,
   relationResourcesFromBefore,
   toImportResource,
@@ -228,6 +229,9 @@ function renderShown (
     after: {
       resource: after,
       relations: afterRelations,
+      // The rows the deploy keeps that the code does not declare are pointed
+      // out as such.
+      declaredRelations: afterRelations.filter(relation => !isDeployedRelation(relation)),
       markFrom: change => reportedFor(change, 'local'),
       label: ' (changed)',
       textAt: change => valueAt(local.payload, change.path),

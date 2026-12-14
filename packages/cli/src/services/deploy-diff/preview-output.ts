@@ -171,13 +171,13 @@ export function formatPreview (input: PreviewOutputInput): string {
     // --prune-unmanaged-relations the deploy leaves them alone, which the `!`
     // row says; with it, the relation's own entry is listed as pruned, and
     // advising the flag the user just passed would be absurd.
-    if (onlyUnmanagedChanges(change) && !pruneRelations) {
-      unmanaged.push({ resourceType: type, logicalId })
-    }
     // A type this CLI version does not know (a newer CLI deployed it) has no
     // slot in the project. Such an entry has no construct, and a created or
     // updated one is dropped from the overview below rather than crashing it.
     const construct = project.data[type as keyof ProjectData]?.[logicalId]
+    if (onlyUnmanagedChanges(change) && !pruneRelations) {
+      unmanaged.push({ resourceType: type, logicalId, physicalId, construct })
+    }
     if (writtenForBaseline(change)) {
       // Written whatever was found, so it has a row of its own beside any
       // `!` row, as a baseline rather than as an update.
@@ -293,6 +293,10 @@ export function formatPreview (input: PreviewOutputInput): string {
     return lines
   }
   const removesLines = (listed: Listed): boolean => diffOf(listed)?.some(line => sideOf(line) === 'remove') ?? false
+  // Whether a resource's diff points out the relations the deploy keeps that
+  // the code does not declare (see `diffSides`).
+  const showsKept = (listed: Listed): boolean =>
+    listed.construct !== undefined && (diffOf(listed)?.some(line => kindOf(line) === 'kept') ?? false)
 
   // A check or group whose only change is the pruned relations is listed
   // only when its diff shows them removed; otherwise their rows say it.
@@ -359,17 +363,30 @@ export function formatPreview (input: PreviewOutputInput): string {
   // The relations the project does not manage that an entry reports, one line
   // each, as the code would spell them. Under --prune-unmanaged-relations each
   // has a `-` row of its own instead.
-  const relationLines = ({ resourceType, logicalId }: Listed): string[] => {
+  // A relation the entry's diff points out on kept lines needs no line of its
+  // own. One switched off never shows in a diff, so it keeps its line, as
+  // does one the diff happens to show as added: the line of the overview is
+  // then the only one that says the deploy keeps it. (The diff may spell a
+  // construct by another name than the overview, so a relation is matched
+  // on the added lines, where it is the exception, not on the kept ones.)
+  const relationLines = (listed: Listed): string[] => {
+    const { resourceType, logicalId } = listed
     const entry = diff.find(other => other.type === resourceType && other.logicalId === logicalId)
     if (pruneRelations || entry === undefined) {
       return []
+    }
+    const inDiff = showsKept(listed)
+    const added = inDiff ? (diffOf(listed) ?? []).filter(line => kindOf(line) === 'add').map(textOf) : []
+    const onAddedLine = (spelling: string) => {
+      const element = new RegExp(`(^|[\\s[,])${escapeRegExp(spelling)}($|[\\s,\\]])`)
+      return added.some(text => element.test(text))
     }
     const relations = unmanagedRelations(entry, {
       project,
       diff: rendering !== undefined ? [...diff, ...rendering.plan] : diff,
       variableNames: rendering !== undefined ? namesOf() : undefined,
       names: relationNames,
-    })
+    }).filter(({ switchedOff, spelling }) => !inDiff || switchedOff || onAddedLine(spelling))
     // Named after the element as `checkly pull` writes it into the code.
     return relations.map(({ list, spelling, switchedOff, name }) =>
       `${chalk.dim(`${list}:`)} ${spelling}${switchedOff ? chalk.dim(' (switched off)') : ''}`
@@ -379,6 +396,47 @@ export function formatPreview (input: PreviewOutputInput): string {
   const withRelations = (row: Row, lines: string[], prefix: string): Row => {
     namesUnmanaged ||= lines.length > 0
     return { ...row, sub: [...row.sub, ...lines.map(line => `${prefix}${line}`)] }
+  }
+
+  // The construct diff of each resource listed for one, under a header with
+  // its marker and the legend of the kinds of line it holds.
+  const diffBlocks = (blocks: Array<{ marker: string, listed: Listed }>): string[] => {
+    const output: string[] = []
+    for (const { marker, listed } of blocks) {
+      const { logicalId } = listed
+      const lines = diffOf(listed)
+      if (lines === undefined || lines.length === 0) {
+        continue
+      }
+      const file = sourceFileOf(listed)
+      output.push(
+        `${marker} ${chalk.bold(listed.construct.constructor.name)} ${chalk.bold(logicalId)}`
+        + (file !== undefined ? `  ${chalk.dim(file)}` : ''),
+        // The legend explains the `-`, `+` and `!` lines, so it is printed
+        // where there are some: a resource reported by notes alone has none.
+        ...diffLegend(done, {
+          sides: lines.some(line => sideOf(line) !== undefined),
+          kept: lines.some(line => kindOf(line) === 'kept'),
+        }),
+      )
+      // A hunk boundary is shown as the gap between two hunks of the same
+      // diff, so the first hunk of the construct diff, and the first of a
+      // nested text diff (which follows the note naming its property), get
+      // none.
+      let previous: RenderedLine | undefined
+      for (const line of lines) {
+        const hunk = line.kind === 'hunk' || (line.kind === 'nested' && line.line.kind === 'hunk')
+        const sameDiff = previous !== undefined
+          && (line.kind === 'nested' ? previous.kind === 'nested' : previous.kind !== 'note' && previous.kind !== 'reason')
+        previous = line
+        if (hunk && !sameDiff) {
+          continue
+        }
+        output.push(`  ${styled(line)}`.trimEnd())
+      }
+      output.push('')
+    }
+    return output
   }
 
   const rows: Row[] = [
@@ -438,9 +496,10 @@ export function formatPreview (input: PreviewOutputInput): string {
     }
   }
   // Said once for every row that names such a relation; the `!` row alone
-  // says so when no relation could be named. Not under
-  // --prune-unmanaged-relations, which deletes them.
-  const unmanagedHint = !pruneRelations && (sortedUnmanaged.length > 0 || namesUnmanaged)
+  // says so when no relation could be named, and an update's diff when it
+  // shows them. Not under --prune-unmanaged-relations, which deletes them.
+  const namesAny = sortedUnmanaged.length > 0 || namesUnmanaged || sortedUpdating.some(showsKept)
+  const unmanagedHint = !pruneRelations && namesAny
     ? [`${MARKER.warn} ${chalk.dim(UNMANAGED_HINT)}`, '']
     : []
   if (nothingToApply) {
@@ -448,6 +507,7 @@ export function formatPreview (input: PreviewOutputInput): string {
       output.push('')
     }
     output.push(...unmanagedHint)
+    output.push(...diffBlocks(sortedUnmanaged.filter(showsKept).map(listed => ({ marker: MARKER.warn, listed }))))
     // A resource with relations the project does not manage differs from
     // the code by those relations, so it is not counted as matching it.
     const matching = unchanged
@@ -469,39 +529,10 @@ export function formatPreview (input: PreviewOutputInput): string {
   }
   output.push(...unmanagedHint)
 
-  if (rendering !== undefined) {
-    for (const listed of [...sortedUpdating, ...sortedPruneOwners]) {
-      const { logicalId } = listed
-      const lines = diffOf(listed)
-      if (lines === undefined || lines.length === 0) {
-        continue
-      }
-      const file = sourceFileOf(listed)
-      output.push(
-        `${MARKER.update} ${chalk.bold(listed.construct.constructor.name)} ${chalk.bold(logicalId)}`
-        + (file !== undefined ? `  ${chalk.dim(file)}` : ''),
-        // The legend explains `-` and `+` lines, so it is printed where
-        // there are some: a resource reported by notes alone has no sides.
-        ...(lines.some(line => sideOf(line) !== undefined) ? diffLegend(done) : []),
-      )
-      // A hunk boundary is shown as the gap between two hunks of the same
-      // diff, so the first hunk of the construct diff, and the first of a
-      // nested text diff (which follows the note naming its property), get
-      // none.
-      let previous: RenderedLine | undefined
-      for (const line of lines) {
-        const hunk = line.kind === 'hunk' || (line.kind === 'nested' && line.line.kind === 'hunk')
-        const sameDiff = previous !== undefined
-          && (line.kind === 'nested' ? previous.kind === 'nested' : previous.kind !== 'note' && previous.kind !== 'reason')
-        previous = line
-        if (hunk && !sameDiff) {
-          continue
-        }
-        output.push(`  ${styled(line)}`.trimEnd())
-      }
-      output.push('')
-    }
-  }
+  output.push(...diffBlocks([
+    ...[...sortedUpdating, ...sortedPruneOwners].map(listed => ({ marker: MARKER.update, listed })),
+    ...sortedUnmanaged.filter(showsKept).map(listed => ({ marker: MARKER.warn, listed })),
+  ]))
 
   const counted = (count: number, text: string, colour: (s: string) => string): string[] =>
     count > 0 ? [colour(`${count} ${text}`)] : []
@@ -547,17 +578,36 @@ function baselineNote (count: number, done: boolean): string {
  * What the two sides of a construct diff are, printed under the resource's
  * header: a `-` line is the account's value, which the deploy replaces or,
  * when no `+` line follows, removes; a `+` line is the code's value, which
- * the deploy adds or, when a `-` line precedes it, changes to. Once the
- * deploy is done the code's value is the live one, and the legend says so.
+ * the deploy adds or, when a `-` line precedes it, changes to; a `!` line is
+ * what Checkly has that the code does not declare (an alert channel or
+ * private location added there), which the deploy keeps. Once the deploy is
+ * done the code's value is the live one, and the legend says so. Each line
+ * is printed only for a diff that holds its kind.
  */
-function diffLegend (done: boolean): string[] {
+function diffLegend (done: boolean, shows: { sides: boolean, kept: boolean }): string[] {
   const sides: Array<[string, string, string]> = done
     ? [[MARKER.delete, 'was live in Checkly', 'replaced or removed by the deploy'],
         [MARKER.create, 'now live in Checkly', 'added or changed by the deploy']]
     : [[MARKER.delete, 'live in Checkly', 'replaced or removed by this deploy'],
         [MARKER.create, 'in your code', 'added or changed by this deploy']]
-  const width = Math.max(...sides.map(([, label]) => label.length))
-  return sides.map(([marker, label, meaning]) => `    ${marker} ${chalk.dim(`${label.padEnd(width)}   ${meaning}`)}`)
+  const kept: [string, string, string] = [MARKER.warn, 'in Checkly only', `not in your code, kept by ${done ? 'the' : 'this'} deploy`]
+  const lines = [...shows.sides ? sides : [], ...shows.kept ? [kept] : []]
+  const width = Math.max(...[...sides, kept].map(([, label]) => label.length))
+  return lines.map(([marker, label, meaning]) => `    ${marker} ${chalk.dim(`${label.padEnd(width)}   ${meaning}`)}`)
+}
+
+function escapeRegExp (text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** The text of a rendered line, of the construct diff or of a nested text. */
+function textOf (line: RenderedLine): string {
+  return line.kind === 'nested' ? line.line.text : line.text
+}
+
+/** The kind of a rendered line, of the construct diff or of a nested text. */
+function kindOf (line: RenderedLine): RenderedLine['kind'] {
+  return line.kind === 'nested' ? line.line.kind : line.kind
 }
 
 /** The side of a diff a rendered line is on, of the construct or of a nested text; undefined for any other line. */
@@ -573,6 +623,8 @@ export function styled (line: RenderedLine): string {
       return chalk.green(`+ ${line.text}`)
     case 'remove':
       return chalk.red(`- ${line.text}`)
+    case 'kept':
+      return chalk.yellow(`! ${line.text}`)
     case 'context':
       return `  ${chalk.grey(line.text)}`
     case 'hunk':

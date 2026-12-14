@@ -51,11 +51,22 @@ export interface DiffLinesOptions {
    * construct's `new ApiCheck('api', {`. Off by default.
    */
   keepFirstLine?: boolean
+  /**
+   * Lines of `after`, by index, that hold something the other text has too
+   * but that is to be pointed out all the same: such a line is a `kept`
+   * line rather than context, and is shown like a change. A line in the set
+   * that the comparison finds added stays an addition. See
+   * {@link addedLineIndexes} for finding them.
+   */
+  kept?: ReadonlySet<number>
 }
 
-/** One line of the edit script: kept on both sides, or on one side only. */
+/**
+ * One line of the edit script: kept on both sides, or on one side only. A
+ * `kept` line is context that is shown like a change (see `DiffLinesOptions.kept`).
+ */
 interface Edit {
-  kind: 'context' | 'remove' | 'add'
+  kind: 'context' | 'remove' | 'add' | 'kept'
   line: string
 }
 
@@ -336,8 +347,40 @@ function toHunks (edits: Edit[], context: number, keepFirstLine = false): Hunk[]
 
 /** One line of a diff: a hunk boundary (with no text of its own), or a line of either side. */
 export interface DiffLine {
-  kind: 'context' | 'add' | 'remove' | 'hunk'
+  kind: 'context' | 'add' | 'remove' | 'kept' | 'hunk'
   text: string
+}
+
+/**
+ * The indexes of the lines of `after` that `before` does not have, aligned
+ * the way {@link diffLines} aligns the source of an object literal (with
+ * `pairProperties`). For the `kept` option: the lines a text gains when
+ * something is added to it. Undefined when the texts are too large to
+ * compare.
+ */
+export function addedLineIndexes (before: string, after: string): Set<number> | undefined {
+  const beforeLines = toLines(before)
+  const afterLines = toLines(after)
+  if (beforeLines.length > DEFAULT_MAX_LINES || afterLines.length > DEFAULT_MAX_LINES) {
+    return undefined
+  }
+  const edits = editScript(beforeLines, afterLines, false)
+  if (edits === undefined) {
+    return undefined
+  }
+  const added = new Set<number>()
+  // Every line of `after` is a context or an added line, in its own order,
+  // whatever order the pairing gives the lines of `before`.
+  let index = 0
+  for (const edit of pairProperties(edits)) {
+    if (edit.kind === 'add') {
+      added.add(index)
+    }
+    if (edit.kind !== 'remove') {
+      index += 1
+    }
+  }
+  return added
 }
 
 /**
@@ -372,9 +415,10 @@ export function diffLines (
     maxLines = DEFAULT_MAX_LINES,
     pairProperties: byProperty = false,
     keepFirstLine = false,
+    kept,
   } = options
 
-  if (before === after) {
+  if (before === after && (kept === undefined || kept.size === 0)) {
     return []
   }
 
@@ -389,7 +433,18 @@ export function diffLines (
     return undefined
   }
 
-  const hunks = toHunks(byProperty ? pairProperties(edits) : edits, context, keepFirstLine)
+  const paired = byProperty ? pairProperties(edits) : edits
+  // Every line of `after` is a context or an added line, in its own order.
+  let afterIndex = 0
+  const marked = paired.map(edit => {
+    if (edit.kind === 'remove') {
+      return edit
+    }
+    const index = afterIndex
+    afterIndex += 1
+    return edit.kind === 'context' && kept?.has(index) === true ? { ...edit, kind: 'kept' as const } : edit
+  })
+  const hunks = toHunks(marked, context, keepFirstLine)
   if (!hunks.some(hunk => hunk.edits.some(edit => edit.kind !== 'context'))) {
     // The texts differ only by the trailing newline that `toLines` dropped.
     return []

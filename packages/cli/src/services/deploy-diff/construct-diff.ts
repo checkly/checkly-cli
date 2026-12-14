@@ -11,7 +11,7 @@ import {
 import type { DiffChange, DiffEntry } from '../../rest/projects.js'
 import { Program } from '../../sourcegen/index.js'
 import { idKey, isMaskedMarker, markChanged, MASK, nodeAt, pointerSegments, preparedVariable, registerUnderCodeName } from './import-shape.js'
-import { diffLines, type DiffLine } from './diff-lines.js'
+import { addedLineIndexes, diffLines, type DiffLine } from './diff-lines.js'
 import type { VariableNames } from './variable-names.js'
 
 /**
@@ -299,6 +299,13 @@ export interface DiffSide {
   label: string
   /** This side's text of a property kept in a file of its own (see {@link OUTSIDE_CONSTRUCT}). */
   textAt: (change: DiffChange) => unknown
+  /**
+   * For the new side: its relations without those it keeps from the account
+   * that the code does not declare. The lines those add are printed as
+   * `kept` lines, pointed out though nothing changes them. Undefined, or the
+   * same as `relations`, points out none.
+   */
+  declaredRelations?: readonly Resource[]
 }
 
 export interface DiffSidesInput {
@@ -373,13 +380,19 @@ export function diffSides (input: DiffSidesInput): RenderedLine[] {
   const sideText = (side: DiffSide) => renderSide(side.resource, side.relations, maskedValues, render)
   const beforeText = sideText(before)
   const afterText = sideText(after)
-  const rendered = diffLines(beforeText, afterText, { maxLines, context, pairProperties: true })
+  const { declaredRelations } = after
+  const kept = declaredRelations !== undefined && declaredRelations.length < after.relations.length
+    ? addedLineIndexes(renderSide(after.resource, declaredRelations, maskedValues, render), afterText)
+    : undefined
+  const rendered = diffLines(beforeText, afterText, { maxLines, context, pairProperties: true, kept })
   if (rendered === undefined) {
     return shown.length > 0 ? listing(shown, originNote, 'the construct diff is too large to show') : []
   }
   const textDiff = (change: DiffChange) =>
     contentDiff(change, before.textAt(change), after.textAt(change), { maxLines, context, originNote, unavailable })
-  if (rendered.length > 0) {
+  // A diff of kept lines alone points out the relations the code does not
+  // declare and changes nothing: the constructs agree.
+  if (rendered.some(line => line.kind === 'add' || line.kind === 'remove')) {
     // The constructs differ. What they cannot show follows: a property kept
     // in a file of its own as a text diff, and a change that is only a cause
     // (a new code bundle, a dependency list) as a line.
@@ -393,15 +406,22 @@ export function diffSides (input: DiffSidesInput): RenderedLine[] {
     }
     return showing(lines)
   }
-  // The renderings agree. The caller may know why (see `agreeingNote`).
-  const agreeing = agreeingNote?.(shown)
+  // The renderings agree, but for the kept lines, which stand for the
+  // relations the project does not manage: what else changed follows them.
+  const keptLines = showing(rendered)
+  const rest = keptLines.length > 0 ? shown.filter(change => change.origin !== 'unmanaged') : shown
+  if (keptLines.length > 0 && rest.length === 0) {
+    return keptLines
+  }
+  // The caller may know why they agree (see `agreeingNote`).
+  const agreeing = agreeingNote?.(rest)
   if (agreeing !== undefined) {
-    return agreeing
+    return [...keptLines, ...agreeing]
   }
   // Otherwise what changed lives outside the construct (a script in its own
   // file, a request body), or is a value the codegen elides.
-  const lines: RenderedLine[] = []
-  for (const change of shown) {
+  const lines: RenderedLine[] = [...keptLines]
+  for (const change of rest) {
     const hashed = isHash(change.before) || isHash(change.after) || isHash(change.remote?.after)
     if (hashed || isOutsideConstruct(type, change.path)) {
       lines.push(...textDiff(change))

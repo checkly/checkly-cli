@@ -149,10 +149,19 @@ export interface GenerateDiffOptions {
  * for the diff; a `nested` line belongs to the text diff of a script or
  * other text kept in a file of its own, printed under its `note`.
  */
-export type GenerateDiffLine = RenderedLine
+export type GenerateDiffLine =
+  | GenerateDiffTextLine
+  | Extract<RenderedLine, { kind: 'note' | 'reason' }>
+  | { kind: 'nested', line: GenerateDiffTextLine }
 
-/** A line of a text diff, as a `GenerateDiffLine` or inside a `nested` one. */
-export type GenerateDiffTextLine = DiffLine
+/**
+ * A line of a text diff, as a `GenerateDiffLine` or inside a `nested` one.
+ * Never a `kept` line, which only the deploy preview prints.
+ */
+export type GenerateDiffTextLine = DiffLine & { kind: Exclude<DiffLine['kind'], 'kept'> }
+
+const publicTextLine = (line: DiffLine): GenerateDiffTextLine =>
+  line.kind === 'kept' ? { ...line, kind: 'context' } : { ...line, kind: line.kind }
 
 const isObject = (value: unknown): value is Record<string, any> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -308,7 +317,9 @@ export function generateConstructDiff (
     redactions: Array.isArray(redactions) ? redactions.filter(isObject).map(redactionOf) : undefined,
   }
   try {
-    return renderDriftDiff({
+    // The drift diff is given no declared relations to tell kept lines by;
+    // should one come through, it is a line both sides share.
+    const lines = renderDriftDiff({
       entry,
       deployed,
       ids,
@@ -331,6 +342,12 @@ export function generateConstructDiff (
       playwrightConfigRelativeTo: playwrightConfigRelativeTo(resource),
       declaredPrivateLocationSlugs,
       register: registerAuxiliary(auxiliary),
+    })
+    return lines.map((line): GenerateDiffLine => {
+      if (line.kind === 'nested') {
+        return { kind: 'nested', line: publicTextLine(line.line) }
+      }
+      return line.kind === 'note' || line.kind === 'reason' ? line : publicTextLine(line)
     })
   } catch (cause) {
     // The renderer lists what it cannot render; this is the last resort for

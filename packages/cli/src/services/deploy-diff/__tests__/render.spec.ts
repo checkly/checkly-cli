@@ -109,6 +109,7 @@ function plain (lines: RenderedLine[]): string[] {
     switch (line.kind) {
       case 'add': return `+${line.text}`
       case 'remove': return `-${line.text}`
+      case 'kept': return `!${line.text}`
       case 'context': return ` ${line.text}`
       case 'nested': return `  ${plain([line.line])[0]}`
       case 'hunk': return '@@'
@@ -1266,9 +1267,13 @@ describe('renderResourceDiff', () => {
       redactions: [],
     }
     // Kept: both sides carry it, so the renderings agree and nothing about
-    // the channel is a changed line.
+    // the channel is a changed line. It is pointed out, and the change the
+    // renderings cannot show is still named after it.
     const kept = render(entry, local)
     expect(kept.filter(line => line.startsWith('-') || line.startsWith('+'))).toEqual([])
+    expect(kept).toContain('!    AlertChannel.fromId(99),')
+    expect(kept.at(-1)).toMatch(/^\/name: /)
+    expect(kept.join('\n')).not.toContain('alertChannels/x')
     const pruned = render(entry, local, [
       { type: 'alert-channel-subscription', logicalId: 'unmanaged/check/api/2', physicalId: 2, action: 'DELETE', origin: 'unmanaged', foldedInto: { type: 'check', logicalId: 'api' } },
     ], true).join('\n')
@@ -1354,6 +1359,59 @@ describe('renderResourceDiff', () => {
       ])
       // The code's own channel stays, on both sides.
       expect(lines).toContain('     emailAlert,')
+    })
+
+    it('points out the subscriptions the deploy keeps that the code does not declare, named as Checkly names them', () => {
+      const { local } = scenario()
+      const unmanaged = (key: string, id: number): DiffChange =>
+        ({ path: `/alertChannels/${key}`, origin: 'unmanaged', before: { alertChannel: { $id: id }, activated: true } })
+      const entry: DiffEntry = {
+        type: 'check',
+        logicalId: 'api',
+        physicalId: 'check-uuid',
+        action: 'UNCHANGED',
+        changes: [unmanaged('k5', 5), unmanaged('k6', 6)],
+        before: deployed({
+          alertChannelSubscriptions: [
+            { id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true },
+            { id: 50, alertChannelId: 5, checkId: 'check-uuid', activated: true },
+            { id: 60, alertChannelId: 6, checkId: 'check-uuid', activated: true },
+          ],
+        }),
+        redactions: [],
+      }
+      const auxiliary: AuxiliaryResourceSync[] = [
+        { type: 'alert-channel', physicalId: 5, payload: { id: 5, name: 'Email to on-call@example.com' } },
+      ]
+      const lines = render(entry, local, [], false, auxiliary)
+      expect(lines.filter(line => line.startsWith('!'))).toEqual([
+        '!    AlertChannel.fromId(5), // Email to on-call@example.com',
+        '!    AlertChannel.fromId(6),',
+      ])
+      expect(changed(lines)).toEqual([])
+      // The code's own channel stays, on both sides.
+      expect(lines).toContain('     emailAlert,')
+    })
+
+    it('points out a whole list the code does not have', () => {
+      const { local } = scenario({ alertChannels: [] })
+      const withoutSubscription = local.filter(resource => resource.type !== 'alert-channel-subscription')
+      const entry: DiffEntry = {
+        type: 'check',
+        logicalId: 'api',
+        physicalId: 'check-uuid',
+        action: 'UNCHANGED',
+        changes: [{ path: '/alertChannels/k7', origin: 'unmanaged', before: { alertChannel: { $id: 7 }, activated: true } }],
+        before: deployed(),
+        redactions: [],
+      }
+      const lines = render(entry, withoutSubscription)
+      expect(lines.filter(line => line.startsWith('!'))).toEqual([
+        '!  alertChannels: [',
+        '!    emailAlert,',
+        '!  ],',
+      ])
+      expect(changed(lines)).toEqual([])
     })
 
     it('shows a private location removed in Checkly as the code assigning it again', () => {

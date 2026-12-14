@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { diffLines, type DiffLine, type DiffLinesOptions } from '../diff-lines.js'
+import { addedLineIndexes, diffLines, type DiffLine, type DiffLinesOptions } from '../diff-lines.js'
 
 const lines = (count: number, from = 1) =>
   Array.from({ length: count }, (_, index) => `line${index + from}`).join('\n') + '\n'
 
-const OP_BY_KIND: Record<DiffLine['kind'], string> = { context: ' ', remove: '-', add: '+', hunk: '@@' }
+const OP_BY_KIND: Record<DiffLine['kind'], string> = { context: ' ', remove: '-', add: '+', kept: '!', hunk: '@@' }
 
 /**
  * The typed lines spelled as `diff -u` would print them, less the hunk
@@ -446,5 +446,70 @@ describe('diffLines()', () => {
       '-second()',
       '+first()',
     ])
+  })
+})
+
+describe('kept lines', () => {
+  const code = [
+    'new ApiCheck(\'api\', {',
+    '  name: \'API\',',
+    '  locations: [',
+    '    \'eu-west-1\',',
+    '  ],',
+    '  frequency: Frequency.EVERY_10M,',
+    '})',
+  ].join('\n')
+  const withChannels = [
+    'new ApiCheck(\'api\', {',
+    '  name: \'API\',',
+    '  locations: [',
+    '    \'eu-west-1\',',
+    '  ],',
+    '  alertChannels: [',
+    '    AlertChannel.fromId(5),',
+    '  ],',
+    '  frequency: Frequency.EVERY_10M,',
+    '})',
+  ].join('\n')
+
+  it('finds the lines a text gains, a whole property with its closing bracket', () => {
+    expect([...addedLineIndexes(code, withChannels)!]).toEqual([5, 6, 7])
+  })
+
+  it('points them out in a diff of two equal texts, as a change with its context', () => {
+    const kept = addedLineIndexes(code, withChannels)
+    expect(unifiedDiff(withChannels, withChannels, { pairProperties: true, kept, context: 1 })).toEqual([
+      '--- deployed',
+      '+++ local',
+      '@@',
+      '   ],',
+      '!  alertChannels: [',
+      '!    AlertChannel.fromId(5),',
+      '!  ],',
+      '   frequency: Frequency.EVERY_10M,',
+    ])
+  })
+
+  it('points them out beside the changes of a diff, and leaves a line the other side lacks an addition', () => {
+    const deployed = withChannels.replace('EVERY_10M', 'EVERY_5M')
+    const kept = addedLineIndexes(code, withChannels)
+    expect(unifiedDiff(deployed, withChannels, { pairProperties: true, kept, context: 0 })).toEqual([
+      '--- deployed',
+      '+++ local',
+      '@@',
+      '!  alertChannels: [',
+      '!    AlertChannel.fromId(5),',
+      '!  ],',
+      '-  frequency: Frequency.EVERY_5M,',
+      '+  frequency: Frequency.EVERY_10M,',
+    ])
+    const lacking = deployed.replace('    AlertChannel.fromId(5),\n', '')
+    expect(unifiedDiff(lacking, withChannels, { pairProperties: true, kept, context: 0 })).toContain(
+      '+    AlertChannel.fromId(5),',
+    )
+  })
+
+  it('reports nothing for equal texts with no kept lines', () => {
+    expect(unifiedDiff(code, code, { kept: new Set() })).toEqual([])
   })
 })

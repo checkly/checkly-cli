@@ -470,6 +470,61 @@ describe('formatPreview', () => {
       expect(listed).toContain('  - alert-channel-subscription  unmanaged:5  relation on Check api-health')
     })
 
+    it('shows them in a diff of the check that keeps them, with only what the diff cannot show under the row', () => {
+      const { local } = withExports()
+      vi.mocked(renderResourceDiff).mockReturnValue([
+        { kind: 'hunk', text: '' },
+        { kind: 'context', text: '  group: grp,' },
+        { kind: 'kept', text: '  alertChannels: [' },
+        { kind: 'kept', text: '    AlertChannel.fromId(99), // On-call Slack' },
+        { kind: 'kept', text: '  ],' },
+        { kind: 'add', text: '  privateLocations: [AlertChannel.fromId(97)],' },
+      ])
+      const check: DiffEntry = {
+        type: 'check',
+        logicalId: 'api-health',
+        physicalId: 'a1',
+        action: 'UNCHANGED',
+        sourceFile: 'src/api-health.check.ts',
+        changes: [subscription(1, { $id: 99 }), subscription(2, { $id: 98 }, false), subscription(3, { $id: 97 })],
+        before: { id: 'a1', checkType: 'API', name: 'API health' },
+        redactions: [],
+      }
+      const diff = [...unchangedEntries, check]
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
+      expect(text).toBe([
+        '  ! Check  api-health  has alert channels or private locations this project does not manage',
+        // Switched off, no diff shows it; and the diff shows the last as added.
+        '      alertChannels: AlertChannel.fromId(98) (switched off)',
+        '      alertChannels: AlertChannel.fromId(97)',
+        '',
+        '! Deploys keep these. `npx checkly pull` can add them to your code, '
+        + 'or pass --prune-unmanaged-relations to delete them.',
+        '',
+        '! ApiCheck api-health  src/api-health.check.ts',
+        '    - live in Checkly   replaced or removed by this deploy',
+        '    + in your code      added or changed by this deploy',
+        '    ! in Checkly only   not in your code, kept by this deploy',
+        '      group: grp,',
+        '  !   alertChannels: [',
+        '  !     AlertChannel.fromId(99), // On-call Slack',
+        '  !   ],',
+        '  +   privateLocations: [AlertChannel.fromId(97)],',
+        '',
+        'No changes. All 2 resources match your code.',
+        '',
+      ].join('\n'))
+
+      // Under an update, the diff takes the place of the `! ` lines, and the hint stays.
+      const mixed: DiffEntry = { ...updateEntry, changes: [...updateEntry.changes!, subscription(1, { $id: 99 })] }
+      const updating = [...unchangedEntries, mixed]
+      const updated = uncoloured(formatPreview({ diff: updating, project, rendering: { plan: updating, local } }))
+      expect(updated).toContain('  ~ ApiCheck  api-health  src/api-health.check.ts\n    2 unchanged\n')
+      expect(updated).toContain('Deploys keep these.')
+      expect(updated).toContain('  !     AlertChannel.fromId(99), // On-call Slack')
+      expect(updated).toContain('1 to update, 2 unchanged')
+    })
+
     it('names none of them, and gives no hint, when the deploy prunes them', () => {
       const { local } = withExports()
       const mixed: DiffEntry = { ...updateEntry, changes: [...updateEntry.changes!, subscription(1, { $id: 99 })] }
