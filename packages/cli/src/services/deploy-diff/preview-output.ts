@@ -12,7 +12,9 @@ import { padColumn, visWidth } from '../../formatters/render.js'
 import type { AuxiliaryResourceSync, DeployResourceSync, DiffEntry } from '../../rest/projects.js'
 import { physicalIdsFromPlan, relationResourcesFromBefore } from './import-shape.js'
 import { isPrunedRelation, onlyUnmanagedChanges, planHasNoChanges, writtenForBaseline } from './plan-summary.js'
-import { auxiliaryRelationNames, type RelationNames, unmanagedRelations } from './relation-spelling.js'
+import {
+  auxiliaryRelationNames, relationNoun, type RelationNames, unmanagedRelationKinds, unmanagedRelations,
+} from './relation-spelling.js'
 import { changedByCauseAlone, renderResourceDiff, type RenderedLine } from './render.js'
 import { pathToPosix } from '../util.js'
 import { SourceIndex } from './source-index.js'
@@ -112,9 +114,15 @@ const compareEntries = (a: Listed, b: Listed): number =>
 
 const GAP = chalk.dim('⋯')
 
-/** Printed once under the overview when it names relations the project does not manage. */
-export const UNMANAGED_HINT = 'The alert channels and private locations marked ! are in Checkly only. Deploys keep them: '
-  + '`npx checkly pull` adds them to your code, or pass --prune-unmanaged-relations to delete them.'
+/**
+ * Printed once, after the diffs that show them or else under the overview,
+ * when the plan names relations the project does not manage; `kinds` says
+ * what they are (see `unmanagedRelationKinds`).
+ */
+function unmanagedHint (kinds: string): string {
+  return `The ${kinds} marked ! exist in Checkly only. Deploys keep them: `
+    + '`npx checkly pull` adds them to your code, or pass --prune-unmanaged-relations to delete them.'
+}
 
 export const MARKER = {
   create: chalk.green('+'),
@@ -295,6 +303,10 @@ export function formatPreview (input: PreviewOutputInput): string {
     rendered.set(key, lines)
     return lines
   }
+  const entryOf = ({ resourceType, logicalId }: Listed): DiffEntry | undefined =>
+    diff.find(entry => entry.type === resourceType && entry.logicalId === logicalId)
+  // What the relations the project does not manage of these resources are.
+  const kindsOf = (listed: Listed[]): string => unmanagedRelationKinds(listed.flatMap(one => entryOf(one) ?? []))
   const removesLines = (listed: Listed): boolean => diffOf(listed)?.some(line => sideOf(line) === 'remove') ?? false
   // Whether a resource's diff points out the relations the deploy keeps that
   // the code does not declare (see `diffSides`).
@@ -377,8 +389,7 @@ export function formatPreview (input: PreviewOutputInput): string {
   // construct by another name than the overview, so a relation is matched
   // on the added lines, where it is the exception, not on the kept ones.)
   const relationLines = (listed: Listed): string[] => {
-    const { resourceType, logicalId } = listed
-    const entry = diff.find(other => other.type === resourceType && other.logicalId === logicalId)
+    const entry = entryOf(listed)
     if (pruneRelations || entry === undefined) {
       return []
     }
@@ -406,25 +417,49 @@ export function formatPreview (input: PreviewOutputInput): string {
   }
 
   // The construct diff of each resource listed for one, under a header with
-  // its marker, after one legend for them all, as `checkly pull` prints its
-  // code diffs.
-  const diffBlocks = (listedBlocks: Array<{ marker: string, listed: Listed }>): string[] => {
+  // its marker, after a line that says what the diffs hold and one legend for
+  // them all, as `checkly pull` prints its code diffs. A resource listed only
+  // for the relations the deploy keeps (`keep`) is no update: its header has
+  // no marker, and its `!` lines say what is kept. One listed for the
+  // relations --prune-unmanaged-relations deletes (`prune`) is marked as
+  // changed, and the line above the diffs says what it loses.
+  const diffBlocks = (listedBlocks: Array<{ listed: Listed, role: 'update' | 'prune' | 'keep' }>): string[] => {
     const blocks = listedBlocks
       .map(block => ({ ...block, lines: diffOf(block.listed) ?? [] }))
       .filter(({ lines }) => lines.length > 0)
+    if (blocks.length === 0) {
+      return []
+    }
     const all = blocks.flatMap(({ lines }) => lines)
+    // Counted as the totals count them: every update, with a diff or not, and
+    // a resource once, so an update that also keeps relations is an update.
+    const keeping = blocks.filter(({ role }) => role === 'keep').map(({ listed }) => listed)
+    const pruned = blocks.filter(({ role }) => role === 'prune').map(({ listed }) => listed)
+    const updates = listedBlocks.filter(({ role }) => role === 'update').length
+    const verb = (count: number, present: string, plural: string, past: string) =>
+      done ? past : count === 1 ? present : plural
+    // Counts of resources, the first spelled out with its noun: "1 resource
+    // to update, 1 keeps …".
+    const summary = ([
+      [updates, done ? 'updated' : 'to update'],
+      [pruned.length, `${verb(pruned.length, 'loses', 'lose', 'lost')} ${kindsOf(pruned)} this project does not manage`],
+      [keeping.length, `${verb(keeping.length, 'keeps', 'keep', 'kept')} ${kindsOf(keeping)} added in Checkly`],
+    ] as const)
+      .filter(([count]) => count > 0)
+      .map(([count, what], index) => `${index === 0 ? resources(count) : count} ${what}`)
+      .join(', ')
     // The legend explains the `-`, `+` and `!` lines, a line for each kind
     // printed: a resource reported by notes alone has none.
     const legend = diffLegend(done, {
       sides: all.some(line => sideOf(line) !== undefined),
       kept: all.some(line => kindOf(line) === 'kept'),
     })
-    const output: string[] = legend.length > 0 ? [...legend, ''] : []
-    for (const { marker, listed, lines } of blocks) {
+    const output: string[] = [summary, ...legend, '']
+    for (const { listed, role, lines } of blocks) {
       const { logicalId } = listed
       const file = sourceFileOf(listed)
       output.push(
-        `${marker} ${chalk.bold(listed.construct.constructor.name)} ${chalk.bold(logicalId)}`
+        `${role === 'keep' ? ' ' : MARKER.update} ${chalk.bold(listed.construct.constructor.name)} ${chalk.bold(logicalId)}`
         + (file !== undefined ? `  ${chalk.dim(file)}` : ''),
       )
       // A hunk boundary is shown as the gap between two hunks of the same
@@ -461,13 +496,16 @@ export function formatPreview (input: PreviewOutputInput): string {
     ...sortedPruneOwners.map(listed => withConstruct(MARKER.update, listed)),
     ...prunedRows.map(listed => withNote(
       MARKER.prune, listed,
-      chalk.red(`relation${listed.owner ? ` on ${listed.owner}` : ''} not managed by this project, `
-        + 'deleted by --prune-unmanaged-relations'),
+      chalk.red(`${relationNoun(listed.resourceType)}${listed.owner ? ` on ${listed.owner}` : ''} `
+        + 'not managed by this project, deleted by --prune-unmanaged-relations'),
     )),
     // After what the deploy changes, so that the eye lands on that first.
     ...sortedBaselining.map(listed => withConstruct(MARKER.baseline, listed)),
     ...sortedUnmanaged.map(listed => withRelations(
-      withNote(MARKER.warn, listed, chalk.yellow('has alert channels or private locations this project does not manage')),
+      withNote(
+        MARKER.warn, listed,
+        chalk.yellow(`has ${kindsOf([listed])} this project does not manage`),
+      ),
       relationLines(listed),
       `${MARKER.warn} `,
     )),
@@ -511,15 +549,19 @@ export function formatPreview (input: PreviewOutputInput): string {
   // A plan with nothing to apply prints the diffs of the `!` rows alone.
   const keptInDiff = (!nothingToApply && sortedUpdating.some(showsKept)) || sortedUnmanaged.some(showsKept)
   const namesAny = keptInDiff || sortedUnmanaged.length > 0 || namesUnmanaged
-  const unmanagedHint = !pruneRelations && namesAny ? [chalk.dim(UNMANAGED_HINT), ''] : []
-  const hintAfterRows = keptInDiff ? [] : unmanagedHint
-  const hintAfterDiffs = keptInDiff ? unmanagedHint : []
+  // The kinds of every relation the rows and diffs name: the `!` rows' and
+  // the updates'.
+  const hint = !pruneRelations && namesAny
+    ? [chalk.dim(unmanagedHint(kindsOf([...sortedUnmanaged, ...sortedUpdating]))), '']
+    : []
+  const hintAfterRows = keptInDiff ? [] : hint
+  const hintAfterDiffs = keptInDiff ? hint : []
   if (nothingToApply) {
     if (rows.length > 0) {
       output.push('')
     }
     output.push(...hintAfterRows)
-    output.push(...diffBlocks(sortedUnmanaged.filter(showsKept).map(listed => ({ marker: MARKER.warn, listed }))))
+    output.push(...diffBlocks(sortedUnmanaged.filter(showsKept).map(listed => ({ listed, role: 'keep' as const }))))
     output.push(...hintAfterDiffs)
     // A resource with relations the project does not manage differs from
     // the code by those relations, so it is not counted as matching it.
@@ -543,11 +585,19 @@ export function formatPreview (input: PreviewOutputInput): string {
   output.push(...hintAfterRows)
 
   output.push(...diffBlocks([
-    ...[...sortedUpdating, ...sortedPruneOwners].map(listed => ({ marker: MARKER.update, listed })),
-    ...sortedUnmanaged.filter(showsKept).map(listed => ({ marker: MARKER.warn, listed })),
+    ...sortedUpdating.map(listed => ({ listed, role: 'update' as const })),
+    ...sortedPruneOwners.map(listed => ({ listed, role: 'prune' as const })),
+    ...sortedUnmanaged.filter(showsKept).map(listed => ({ listed, role: 'keep' as const })),
   ]))
   output.push(...hintAfterDiffs)
 
+  // Pruned relations are counted by kind; a private location assignment of a
+  // check and one of a group are the same kind.
+  const prunedByKind = new Map<string, number>()
+  for (const { resourceType } of sortedPruning) {
+    const noun = relationNoun(resourceType)
+    prunedByKind.set(noun, (prunedByKind.get(noun) ?? 0) + 1)
+  }
   const counted = (count: number, text: string, colour: (s: string) => string): string[] =>
     count > 0 ? [colour(`${count} ${text}`)] : []
   output.push([
@@ -556,9 +606,13 @@ export function formatPreview (input: PreviewOutputInput): string {
     ...counted(sortedDeleting.length, done ? 'deleted' : 'to delete', chalk.red),
     ...counted(sortedBaselining.length, done ? 'set a baseline' : 'to set a baseline', chalk.dim),
     ...counted(sortedDetaching.length, 'kept in your account', chalk.yellow),
-    ...counted(sortedPruning.length, sortedPruning.length === 1 ? 'relation pruned' : 'relations pruned', chalk.red),
+    ...[...prunedByKind].flatMap(([noun, count]) => counted(count, `${noun}${count === 1 ? '' : 's'} pruned`, chalk.red)),
     ...counted(skipping.length, 'skipped (testOnly)', chalk.dim),
-    ...counted(sortedUnmanaged.length, 'with relations this project does not manage', chalk.yellow),
+    ...counted(
+      sortedUnmanaged.length,
+      `with ${kindsOf(sortedUnmanaged)} this project does not manage`,
+      chalk.yellow,
+    ),
     chalk.dim(`${unchanged} unchanged`),
   ].join(', '))
   if (planToken !== undefined) {
@@ -580,11 +634,10 @@ export function formatPreview (input: PreviewOutputInput): string {
  */
 function baselineNote (count: number, done: boolean): string {
   const one = count === 1
-  const resources = one ? '1 resource' : `${count} resources`
   const showed = done ? 'showed' : one ? 'shows' : 'show'
   const live = done ? 'was' : 'is'
   const written = done ? (one ? 'was' : 'were') : (one ? 'is' : 'are')
-  return `${resources} ${showed} no difference from what ${live} live and ${written} written once to set `
+  return `${resources(count)} ${showed} no difference from what ${live} live and ${written} written once to set `
     + 'the baseline later deploys compare with.'
 }
 
@@ -593,8 +646,9 @@ function baselineNote (count: number, done: boolean): string {
  * `-` line is the account's value, which the deploy replaces or,
  * when no `+` line follows, removes; a `+` line is the code's value, which
  * the deploy adds or, when a `-` line precedes it, changes to; a `!` line is
- * what Checkly has that the code does not declare (an alert channel or
- * private location added there), which the deploy keeps. Once the deploy is
+ * what Checkly has that the code does not declare (an alert channel
+ * subscription or private location assignment added there), which the
+ * deploy keeps. Once the deploy is
  * done the code's value is the live one, and the legend says so. Each line
  * is printed only when a diff holds its kind.
  */
@@ -608,6 +662,11 @@ function diffLegend (done: boolean, shows: { sides: boolean, kept: boolean }): s
   const lines = [...shows.sides ? sides : [], ...shows.kept ? [kept] : []]
   const width = Math.max(...[...sides, kept].map(([, label]) => label.length))
   return lines.map(([marker, label, meaning]) => `  ${marker} ${chalk.dim(`${label.padEnd(width)}   ${meaning}`)}`)
+}
+
+/** A count of resources, as the line above the diffs reads it. */
+function resources (count: number): string {
+  return count === 1 ? '1 resource' : `${count} resources`
 }
 
 function escapeRegExp (text: string): string {

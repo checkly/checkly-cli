@@ -25,17 +25,56 @@ const LISTS = {
     type: 'alert-channel',
     member: 'alertChannel',
     noun: 'alert channel',
+    relation: 'alert channel subscription',
     fromId: (id: string) => /^\d+$/.test(id) ? `AlertChannel.fromId(${id})` : undefined,
   },
   privateLocations: {
     type: 'private-location',
     member: 'privateLocation',
     noun: 'private location',
+    relation: 'private location assignment',
     fromId: (id: string) => `PrivateLocation.fromId('${id.replace(/[\\']/g, '\\$&')}')`,
   },
 } as const
 
 type ListName = keyof typeof LISTS
+
+/**
+ * What the relations the entries report and the project does not manage
+ * are, as the deploy names them: the `alertChannels` of a check or group
+ * subscribe it to alert channels and its `privateLocations` assign it to
+ * private locations, so these are subscriptions and assignments, not the
+ * channels or locations themselves. Only the kinds the entries hold are
+ * named; both when none can be told apart.
+ */
+export function unmanagedRelationKinds (entries: DiffEntry[]): string {
+  const lists = new Set(entries.flatMap(entry => entry.changes ?? []).flatMap(change => unmanagedListOf(change) ?? []))
+  const named = (Object.keys(LISTS) as ListName[]).filter(list => lists.size === 0 || lists.has(list))
+  return named.map(list => `${LISTS[list].relation}s`).join(' and ')
+}
+
+/** The list each type of relation resource belongs in. */
+const LIST_OF_RELATION_TYPE: Record<string, ListName> = {
+  'alert-channel-subscription': 'alertChannels',
+  'private-location-check-assignment': 'privateLocations',
+  'private-location-group-assignment': 'privateLocations',
+}
+
+/**
+ * What a relation resource is, by its type, as {@link unmanagedRelationKinds}
+ * names its kind: `alert channel subscription`, `private location
+ * assignment`, or `relation` for a type this CLI does not know.
+ */
+export function relationNoun (type: string): string {
+  const list = LIST_OF_RELATION_TYPE[type]
+  return list !== undefined ? LISTS[list].relation : 'relation'
+}
+
+/** The list of a change to a relation the project does not manage, from its `/<list>/<key>` path. */
+function unmanagedListOf (change: NonNullable<DiffEntry['changes']>[number]): ListName | undefined {
+  const [list] = change.path.split('/').slice(1)
+  return change.origin === 'unmanaged' && Object.hasOwn(LISTS, list) ? list as ListName : undefined
+}
 
 export interface UnmanagedRelation {
   /** The list of the check or group the relation belongs in: `alertChannels` or `privateLocations`. */
@@ -100,21 +139,18 @@ export function unmanagedRelations (entry: DiffEntry, input: RelationSpellingInp
   const relations: UnmanagedRelation[] = []
   let byId: Map<string, string> | undefined
   for (const change of entry.changes ?? []) {
-    if (change.origin !== 'unmanaged') {
-      continue
-    }
-    const [list] = change.path.split('/').slice(1)
-    if (!Object.hasOwn(LISTS, list)) {
+    const list = unmanagedListOf(change)
+    if (list === undefined) {
       continue
     }
     byId ??= logicalIdsById(input)
     const value = change.before as Record<string, unknown> | null | undefined
-    const spelled = spell(list as ListName, value?.[LISTS[list as ListName].member], input, byId)
+    const spelled = spell(list, value?.[LISTS[list].member], input, byId)
     if (spelled !== undefined) {
       const { spelling, byId: id } = spelled
-      const name = id !== undefined ? input.names?.[LISTS[list as ListName].type][id] : undefined
+      const name = id !== undefined ? input.names?.[LISTS[list].type][id] : undefined
       relations.push({
-        list: list as ListName,
+        list,
         spelling,
         switchedOff: value?.activated === false,
         ...name !== undefined ? { name } : {},

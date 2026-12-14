@@ -757,7 +757,7 @@ describe('deploy confirmation flow', () => {
     await Deploy.prototype.run.call(ctx as any)
 
     const printed = ctx.logged.join('\n')
-    expect(printed).toContain('relation on Check chk not managed by this project, deleted by --prune-unmanaged-relations')
+    expect(printed).toContain('alert channel subscription on Check chk not managed by this project, deleted by --prune-unmanaged-relations')
     expect(printed).not.toContain('pass --prune-unmanaged-relations to delete them')
   })
 
@@ -2219,7 +2219,7 @@ describe('deploy of a plan with nothing to apply', () => {
 
     expect(prompts).not.toHaveBeenCalled()
     const printed = ctx.logged.join('\n')
-    expect(printed).toMatch(/^ {2}! Check {2}chk {2}has alert channels or private locations this project does not/m)
+    expect(printed).toMatch(/^ {2}! Check {2}chk {2}has alert channel subscriptions this project does not manage$/m)
     expect(printed).toContain('      ! alertChannels: AlertChannel.fromId(7)')
     expect(printed).toContain('Deploys keep them: `npx checkly pull` adds them to your code')
     // The check differs from the code by the relation, so it is not counted as matching it.
