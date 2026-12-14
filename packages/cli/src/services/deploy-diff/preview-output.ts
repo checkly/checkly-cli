@@ -307,6 +307,9 @@ export function formatPreview (input: PreviewOutputInput): string {
     diff.find(entry => entry.type === resourceType && entry.logicalId === logicalId)
   // What the relations the project does not manage of these resources are.
   const kindsOf = (listed: Listed[]): string => unmanagedRelationKinds(listed.flatMap(one => entryOf(one) ?? []))
+  // A verb agreeing with a count, in the past tense once the deploy is done.
+  const verb = (count: number, present: string, plural: string, past: string) =>
+    done ? past : count === 1 ? present : plural
   const removesLines = (listed: Listed): boolean => diffOf(listed)?.some(line => sideOf(line) === 'remove') ?? false
   // Whether a resource's diff points out the relations the deploy keeps that
   // the code does not declare (see `diffSides`).
@@ -371,9 +374,11 @@ export function formatPreview (input: PreviewOutputInput): string {
     detail: chalk.dim(sourceFileOf(listed) ?? ''),
     sub: subLines(listed),
   })
+  // Named by its construct's class when the code declares it (a `!` row),
+  // as the other rows and the diff headers name it; by its type otherwise.
   const withNote = (marker: string, listed: Listed, note: string): Row => ({
     marker,
-    type: PRETTY_RESOURCE_TYPES[listed.resourceType] ?? listed.resourceType,
+    type: listed.construct?.constructor.name ?? PRETTY_RESOURCE_TYPES[listed.resourceType] ?? listed.resourceType,
     logicalId: listed.logicalId,
     detail: note,
     sub: [],
@@ -440,12 +445,12 @@ export function formatPreview (input: PreviewOutputInput): string {
     // that the line names every kind of line the diffs below hold.
     const updatesKeeping = blocks.filter(({ role, listed }) => role === 'update' && showsKept(listed))
       .map(({ listed }) => listed)
+    // All of them: "1 resource to update, keeping …"; some: "2 resources to
+    // update (1 keeping …)", which reads as part of that count.
+    const keepingWhat = `keeping ${kindsOf(updatesKeeping)} added in Checkly`
     const keepingToo = updatesKeeping.length === 0
       ? ''
-      : `, ${updatesKeeping.length === updates ? '' : `${updatesKeeping.length} `}`
-        + `keeping ${kindsOf(updatesKeeping)} added in Checkly`
-    const verb = (count: number, present: string, plural: string, past: string) =>
-      done ? past : count === 1 ? present : plural
+      : updatesKeeping.length === updates ? `, ${keepingWhat}` : ` (${updatesKeeping.length} ${keepingWhat})`
     // Counts of resources, the first spelled out with its noun: "1 resource
     // to update, 1 keeps …".
     const summary = ([
@@ -616,9 +621,12 @@ export function formatPreview (input: PreviewOutputInput): string {
     ...counted(sortedDetaching.length, 'kept in your account', chalk.yellow),
     ...[...prunedByKind].flatMap(([noun, count]) => counted(count, `${noun}${count === 1 ? '' : 's'} pruned`, chalk.red)),
     ...counted(skipping.length, 'skipped (testOnly)', chalk.dim),
+    // The `!` rows only: the totals count each resource once, so an update
+    // that keeps relations is counted as an update, and the line above the
+    // diffs is the one that says it keeps them.
     ...counted(
       sortedUnmanaged.length,
-      `${done ? 'kept' : sortedUnmanaged.length === 1 ? 'keeps' : 'keep'} ${kindsOf(sortedUnmanaged)} added in Checkly`,
+      `${verb(sortedUnmanaged.length, 'keeps', 'keep', 'kept')} ${kindsOf(sortedUnmanaged)} added in Checkly`,
       chalk.yellow,
     ),
     chalk.dim(`${unchanged} unchanged`),

@@ -216,7 +216,7 @@ describe('formatPreview', () => {
     // A resource that differs by such a relation does not match the code, so
     // the sentence counts nothing.
     expect(leaving).toBe([
-      '  ! Check  api-health  keeps alert channel subscriptions added in Checkly',
+      '  ! ApiCheck  api-health  keeps alert channel subscriptions added in Checkly',
       '      ! alertChannels: AlertChannel.fromId(77)',
       '',
       'The alert channel subscriptions marked ! exist in Checkly only. Deploys keep them: '
@@ -270,7 +270,7 @@ describe('formatPreview', () => {
       const diff = [...unchangedEntries, check]
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
       expect(text).toBe([
-        '  ! Check  api-health  keeps alert channel subscriptions and private location assignments added in Checkly',
+        '  ! ApiCheck  api-health  keeps alert channel subscriptions and private location assignments added in Checkly',
         '      ! alertChannels: onCall',
         '      ! alertChannels: onCall',
         '      ! alertChannels: AlertChannel.fromId(99)',
@@ -506,7 +506,7 @@ describe('formatPreview', () => {
       const diff = [...unchangedEntries, check]
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
       expect(text).toBe([
-        '  ! Check  api-health  keeps alert channel subscriptions added in Checkly',
+        '  ! ApiCheck  api-health  keeps alert channel subscriptions added in Checkly',
         // Switched off, no diff shows it; and the diff shows the last as added.
         '      ! alertChannels: AlertChannel.fromId(98) (switched off)',
         '      ! alertChannels: AlertChannel.fromId(97)',
@@ -587,7 +587,7 @@ describe('formatPreview', () => {
       const diff = [unchangedEntries[0], keeping('api-health', 'a1'), keeping('signup', 's1')]
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
       expect(text).toContain('\n2 resources keep private location assignments added in Checkly\n')
-      expect(text).toContain('  ! Check  signup      keeps private location assignments added in Checkly')
+      expect(text).toContain('  ! ApiCheck  signup      keeps private location assignments added in Checkly')
       expect(text).toContain('The private location assignments marked ! exist in Checkly only.')
 
       const done = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local }, done: true }))
@@ -603,9 +603,9 @@ describe('formatPreview', () => {
       const other: DiffEntry = { ...updateEntry, logicalId: 'signup', physicalId: 's1' }
       const diff = [unchangedEntries[0], keeping, other]
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
-      expect(text).toContain('\n2 resources to update, 1 keeping alert channel subscriptions added in Checkly\n')
+      expect(text).toContain('\n2 resources to update (1 keeping alert channel subscriptions added in Checkly)\n')
       const done = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local }, done: true }))
-      expect(done).toContain('\n2 resources updated, 1 keeping alert channel subscriptions added in Checkly\n')
+      expect(done).toContain('\n2 resources updated (1 keeping alert channel subscriptions added in Checkly)\n')
     })
 
     it('counts the relations the deploy prunes by kind', () => {
@@ -930,7 +930,7 @@ new ApiCheck('api-health', {
       }, unchangedEntries[0]]
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
       expect(text).toContain('  = ApiCheck  signup  src/signup.check.ts\n')
-      expect(text).toContain('  ! Check     signup  keeps alert channel subscriptions added in Checkly')
+      expect(text).toContain('  ! ApiCheck  signup  keeps alert channel subscriptions added in Checkly')
       expect(text).toContain(`\n${NOTE(1)}\n`)
       expect(text).not.toContain('(absent)')
       expect(text).toContain('\n1 to set a baseline, 1 keeps alert channel subscriptions added in Checkly, 1 unchanged\n')
