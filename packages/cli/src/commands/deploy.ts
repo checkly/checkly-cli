@@ -41,7 +41,8 @@ import {
   unbaselinedResources,
 } from '../services/deploy-diff/plan-summary.js'
 import { nodeVersionLines, nodeVersionRequests } from '../services/deploy-diff/node-versions.js'
-import { formatWriteBackSkipped, formatWriteBackUpdated } from '../services/write-back/output.js'
+import { formatWriteBackPreview, formatWriteBackSkipped, writeBackExtent } from '../services/write-back/output.js'
+import { prompt } from '../helpers/prompts.js'
 import { applyWriteBack, hasWritableChanges, planWriteBack } from '../services/write-back/plan.js'
 import type { CommandAlternative } from '../helpers/command-preview.js'
 import { detectCliMode } from '../helpers/cli-mode.js'
@@ -95,13 +96,17 @@ class DriftDetectedError extends Error {
  * properties the write-back knows the construct's spelling of (a literal,
  * a helper such as `Frequency.EVERY_5M`, or a reference to another
  * resource, written as its exported variable or with `fromId`) can be
- * written; everything else is listed with its reason.
+ * written; everything else is listed with its reason. Choosing it shows the
+ * code diff `checkly pull` would show and asks again before writing, since
+ * the deploy plan above it says what the deploy does to Checkly, not what
+ * the code update does to the code.
  */
 function writeBackAlternatives (
   diff: DiffEntry[],
   project: Project,
   command: Deploy,
   auxiliary: AuxiliaryResourceSync[] | undefined,
+  accountName: string,
 ): CommandAlternative[] {
   if (!hasWritableChanges(diff, project)) {
     return []
@@ -122,26 +127,27 @@ function writeBackAlternatives (
         command.log('Nothing was deployed.')
         return
       }
+      // The question's context, as the deploy plan above it is.
+      command.logToStderr(formatWriteBackPreview({ writeBack, project, cwd, accountName, command: 'deploy' }))
+      if (skipped !== undefined) {
+        command.logToStderr(skipped)
+      }
+      const { confirm } = await prompt({ name: 'confirm', type: 'confirm', message: 'Write these changes to your code?' })
+      if (confirm !== true) {
+        command.log('Nothing was changed. Nothing was deployed.')
+        return
+      }
       try {
         await applyWriteBack(writeBack)
       } catch (err: any) {
-        // What has to be edited by hand is true whether or not the write
-        // went through, so it is still said, as part of the error report.
-        if (skipped !== undefined) {
-          command.logToStderr(skipped)
-        }
+        // What has to be edited by hand was listed above the question.
         // The error names the files already rewritten, if any.
         command.style.longError('Could not update your code.', err.message, { cause: err })
         command.logToStderr('Nothing was deployed.')
         command.exit(1)
       }
-      // Reported once the files hold it, not as an intention; what could not
-      // be written follows what was.
-      command.log(formatWriteBackUpdated({ writeBack, project, cwd }))
-      if (skipped !== undefined) {
-        command.log(skipped)
-      }
-      command.log('Nothing was deployed.')
+      // The diff was shown before the question, so the outcome is one line.
+      command.log(`Updated ${writeBackExtent(writeBack)}. Nothing was deployed.`)
       command.logToStderr('Review with `git diff`, then run `npx checkly deploy` again.')
     },
   }]
@@ -787,7 +793,7 @@ export default class Deploy extends AuthCommand {
     // changes, and a user who leaves it be should get what they got unasked.
     const nothingToApplyAlternatives = plan !== undefined && nothingToApply && !dryRun && !force
       && detectCliMode() === 'interactive'
-      ? writeBackAlternatives(plan.diff, project, this, plan.auxiliary)
+      ? writeBackAlternatives(plan.diff, project, this, plan.auxiliary, account.name)
       : []
 
     if (nothingToApply && !dryRun && nothingToApplyAlternatives.length === 0) {
@@ -815,7 +821,7 @@ export default class Deploy extends AuthCommand {
                       applyTitle: 'Yes, deploy (records the deployment, changes nothing in Checkly)',
                       initialChoice: 'apply' as const,
                     }
-                  : { alternatives: writeBackAlternatives(plan.diff, project, this, plan.auxiliary) },
+                  : { alternatives: writeBackAlternatives(plan.diff, project, this, plan.auxiliary, account.name) },
               },
               question: onlyRecords ? 'Deploy?' : 'Apply these changes?',
             }

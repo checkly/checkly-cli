@@ -114,6 +114,12 @@ export function formatWriteBackUpdated (input: WriteBackOutputInput): string {
 
 export interface WriteBackPreviewInput extends WriteBackOutputInput {
   accountName: string
+  /**
+   * What the write-back is part of, as the heading and the legend name it:
+   * `checkly pull` by default, or the code update `checkly deploy` offers
+   * when Checkly holds changes the code does not.
+   */
+  command?: 'pull' | 'deploy'
 }
 
 /**
@@ -124,14 +130,15 @@ export interface WriteBackPreviewInput extends WriteBackOutputInput {
  * replaces it. The legend says so once, under the heading.
  */
 export function formatWriteBackPreview (input: WriteBackPreviewInput): string {
-  const { project, accountName, writeBack } = input
+  const { project, accountName, writeBack, command = 'pull' } = input
+  const [title, by] = command === 'pull' ? ['Pull preview', 'this pull'] : ['Code update preview', 'this update']
   const sides: Array<[string, string, string]> = [
-    [MARKER.delete, 'in your code', 'replaced or removed by this pull'],
-    [MARKER.create, 'in Checkly', 'written to your code by this pull'],
+    [MARKER.delete, 'in your code', `replaced or removed by ${by}`],
+    [MARKER.create, 'in Checkly', `written to your code by ${by}`],
   ]
   const width = Math.max(...sides.map(([, label]) => label.length))
   return [
-    `${chalk.bold('Pull preview')} ${chalk.dim('·')} ${project.name} ${chalk.dim('←')} account ${chalk.bold(accountName)}`,
+    `${chalk.bold(title)} ${chalk.dim('·')} ${project.name} ${chalk.dim('←')} account ${chalk.bold(accountName)}`,
     '',
     `${writeBackExtent(writeBack)} to update`,
     ...sides.map(([marker, label, meaning]) => `  ${marker} ${chalk.dim(`${label.padEnd(width)}   ${meaning}`)}`),

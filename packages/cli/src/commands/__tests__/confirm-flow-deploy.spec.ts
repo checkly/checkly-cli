@@ -183,6 +183,15 @@ function createCommandContext (given: Record<string, unknown> = {}) {
   })
 }
 
+/**
+ * Answers the deploy's question with the code update, and the question the
+ * code update then asks, under its diff, with `confirm`.
+ */
+function chooseWriteBack (confirm = true) {
+  vi.mocked(prompts).mockImplementation(((question: { type?: string }) =>
+    Promise.resolve(question.type === 'select' ? { action: 'alternative:0' } : { confirm })) as any)
+}
+
 const repoRoot = path.resolve('/home/user/repo')
 
 function declareProject () {
@@ -1426,7 +1435,7 @@ new ApiCheck('api', {
 
   it('offers to update the code when a resource was edited in Checkly, and does so instead of deploying', async () => {
     planResolves([remoteEdit])
-    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    chooseWriteBack()
     const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
     const ctx = createCommandContext()
 
@@ -1452,14 +1461,19 @@ new ApiCheck('api', {
   frequency: Frequency.EVERY_5M,
 })
 `)
-    const printed = ctx.logged.join('\n')
-    // The construct's source as it was against as it is now, under the header
-    // the plan gave the resource. A property the code does not set is added
-    // the way `checkly import` spells it, and the helper it needs is imported,
-    // which the file's import lines show first.
-    expect(printed).toContain([
-      'Updated your code · 2 properties in 1 file',
-      '',
+    // Asked again under the code diff, which goes to stderr with the question.
+    expect(vi.mocked(prompts).mock.calls[1][0]).toMatchObject({
+      type: 'confirm',
+      message: 'Write these changes to your code?',
+    })
+    const asked = ctx.loggedToStderr.join('\n')
+    // The construct's source as it is against as the update leaves it, under
+    // the header the plan gave the resource. A property the code does not set
+    // is added the way `checkly import` spells it, and the helper it needs is
+    // imported, which the file's import lines show first.
+    expect(asked).toContain('Code update preview · My Project ← account Test Account\n\n2 properties in 1 file to update\n')
+    expect(asked).toContain('replaced or removed by this update')
+    expect(asked).toContain([
       '~ ApiCheck api  api.check.ts',
       '  - import { ApiCheck } from \'checkly/constructs\'',
       '  + import { ApiCheck, Frequency } from \'checkly/constructs\'',
@@ -1472,7 +1486,7 @@ new ApiCheck('api', {
       '    })',
       '',
     ].join('\n'))
-    expect(printed).toContain('Nothing was deployed.')
+    expect(ctx.logged.join('\n')).toContain('Updated 2 properties in 1 file. Nothing was deployed.')
     expect(ctx.loggedToStderr).toContain('Review with `git diff`, then run `npx checkly deploy` again.')
     expect(storeBundle).not.toHaveBeenCalled()
     expect(api.projects.deploy).not.toHaveBeenCalled()
@@ -1518,11 +1532,25 @@ new ApiCheck('api', {
     expect(vi.mocked(prompts).mock.calls[0][0]).toMatchObject({ type: 'confirm' })
   })
 
+  it('writes nothing when the user declines the code diff', async () => {
+    planResolves([remoteEdit])
+    chooseWriteBack(false)
+    const ctx = createCommandContext()
+
+    await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
+
+    expect(ctx.loggedToStderr.join('\n')).toContain('2 properties in 1 file to update')
+    expect(applyWriteBack).not.toHaveBeenCalled()
+    expect(await fs.readFile(path.join(dir, 'api.check.ts'), 'utf8')).toBe(SOURCE)
+    expect(ctx.logged.join('\n')).toContain('Nothing was changed. Nothing was deployed.')
+    expect(api.projects.deploy).not.toHaveBeenCalled()
+  })
+
   it('lists what it could not update and changes nothing when nothing applies after all', async () => {
     // A writable path that turns out unwritable only once the file is read.
     await fs.writeFile(path.join(dir, 'api.check.ts'), SOURCE.replace('name: \'API\'', 'name: title'), 'utf8')
     planResolves([{ ...remoteEdit, changes: [remoteEdit.changes![0]] }])
-    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    chooseWriteBack()
     const ctx = createCommandContext()
 
     await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
@@ -1537,7 +1565,7 @@ new ApiCheck('api', {
 
   it('reports a write that fails as an error, after listing nothing as updated', async () => {
     planResolves([remoteEdit])
-    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    chooseWriteBack()
     vi.mocked(applyWriteBack).mockRejectedValueOnce(new Error('Could not write api.check.ts: EACCES. No file was changed.'))
     const ctx = createCommandContext()
 
@@ -1575,7 +1603,7 @@ export const backendGroup = new CheckGroupV2('backend', { name: 'Backend' })
       },
       { type: 'check-group', logicalId: 'backend', physicalId: 42, action: 'UNCHANGED', changes: [] },
     ])
-    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    chooseWriteBack()
     const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
     const ctx = createCommandContext()
 
@@ -1594,8 +1622,8 @@ new ApiCheck('api', {
   group: backendGroup,
 })
 `)
-    const printed = ctx.logged.join('\n')
-    expect(printed).toContain('Updated your code · 1 property in 1 file')
+    const printed = ctx.loggedToStderr.join('\n')
+    expect(printed).toContain('1 property in 1 file to update')
     expect(printed).toContain('  +   group: backendGroup,')
     expect(printed).toContain([
       '    import { ApiCheck } from \'checkly/constructs\'',
@@ -1606,34 +1634,35 @@ new ApiCheck('api', {
 
   it('lists what it could not update under what it updated', async () => {
     planResolves([withRefusedChange])
-    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    chooseWriteBack()
     const ctx = createCommandContext()
 
     await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
 
-    const printed = ctx.logged.join('\n')
-    const updated = printed.indexOf('Updated your code · 2 properties in 1 file')
-    const notUpdated = printed.indexOf('Not updated · edit these by hand')
-    expect(updated).toBeGreaterThan(-1)
-    expect(notUpdated).toBeGreaterThan(updated)
-    expect(printed).toContain('\n    runParallel  not a property this tool can update\n')
-    expect(printed.indexOf('Nothing was deployed.')).toBeGreaterThan(notUpdated)
+    // Both before the question, the diff first.
+    const asked = ctx.loggedToStderr.join('\n')
+    const updating = asked.indexOf('2 properties in 1 file to update')
+    const notUpdated = asked.indexOf('Not updated · edit these by hand')
+    expect(updating).toBeGreaterThan(-1)
+    expect(notUpdated).toBeGreaterThan(updating)
+    expect(asked).toContain('\n    runParallel  not a property this tool can update\n')
+    expect(ctx.logged.join('\n')).toContain('Updated 2 properties in 1 file. Nothing was deployed.')
   })
 
-  it('still lists what has to be edited by hand when the write fails', async () => {
+  it('lists what has to be edited by hand once when the write fails', async () => {
     planResolves([withRefusedChange])
-    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    chooseWriteBack()
     vi.mocked(applyWriteBack).mockRejectedValueOnce(new Error('Could not write api.check.ts: EACCES. No file was changed.'))
     const ctx = createCommandContext()
 
     await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_1')
 
-    // Part of the error report: stderr.
+    // Listed once, above the question, and the error report on stderr.
     const printed = ctx.loggedToStderr.join('\n')
-    expect(printed).toContain('Not updated · edit these by hand')
+    expect(printed.split('Not updated · edit these by hand')).toHaveLength(2)
     expect(printed).toContain('Nothing was deployed.')
     expect(ctx.logged.join('\n')).not.toContain('Nothing was deployed.')
-    expect(`${printed}\n${ctx.logged.join('\n')}`).not.toContain('Updated your code')
+    expect(ctx.logged.join('\n')).not.toContain('Updated')
   })
 
   it('asks the plain yes/no question when nothing was edited in Checkly', async () => {
@@ -1716,7 +1745,7 @@ new ApiCheck('api', {
 
     it('updates the code instead, deploying nothing', async () => {
       nothingToApply([addedInCheckly()], [{ type: 'alert-channel', physicalId: 99, payload: { id: 99, name: 'On-call Slack' } }])
-      vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+      chooseWriteBack()
       const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
       const ctx = createCommandContext()
 
