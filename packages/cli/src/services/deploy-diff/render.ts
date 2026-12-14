@@ -219,6 +219,8 @@ function renderShown (
     shown,
     secrets,
     marked,
+    // As `checkly pull` shows the code it changes.
+    keepFirstLine: true,
     before: {
       resource: deployed,
       relations: beforeRelations,

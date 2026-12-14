@@ -329,6 +329,12 @@ export interface DiffSidesInput {
   /** See `ContentDiffOptions.unavailable`. */
   unavailable?: (change: DiffChange) => string
   /**
+   * Whether the construct diff opens with the construct's first line
+   * (`new ApiCheck('api', {`), which says which call the changes are in
+   * however far from them it is (see `DiffLinesOptions.keepFirstLine`).
+   */
+  keepFirstLine?: boolean
+  /**
    * The lines for changes the two renderings agree on despite them, in
    * place of the generic notes; undefined falls through to those notes.
    */
@@ -342,7 +348,9 @@ export interface DiffSidesInput {
  * constructs agree gets those changes stated in words instead.
  */
 export function diffSides (input: DiffSidesInput): RenderedLine[] {
-  const { type, shown, secrets, marked, before, after, render, originNote, maxLines, context, unavailable } = input
+  const {
+    type, shown, secrets, marked, before, after, render, originNote, maxLines, context, unavailable, keepFirstLine,
+  } = input
   const { agreeingNote } = input
   // The element whose secret moved reads its side's label beside the mask,
   // so the diff names the secret beside its key. Each change writes its own
@@ -384,7 +392,7 @@ export function diffSides (input: DiffSidesInput): RenderedLine[] {
   const kept = declaredRelations !== undefined && declaredRelations.length < after.relations.length
     ? addedLineIndexes(renderSide(after.resource, declaredRelations, maskedValues, render), afterText)
     : undefined
-  const rendered = diffLines(beforeText, afterText, { maxLines, context, pairProperties: true, kept })
+  const rendered = diffLines(beforeText, afterText, { maxLines, context, pairProperties: true, kept, keepFirstLine })
   if (rendered === undefined) {
     return shown.length > 0 ? listing(shown, originNote, 'the construct diff is too large to show') : []
   }

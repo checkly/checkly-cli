@@ -1406,6 +1406,8 @@ describe('renderResourceDiff', () => {
         redactions: [],
       }
       const lines = render(entry, withoutSubscription)
+      // Opened by the construct's first line, as `checkly pull` shows the code.
+      expect(lines.slice(0, 2)).toEqual(['@@', ' new ApiCheck(\'api\', {'])
       expect(lines.filter(line => line.startsWith('!'))).toEqual([
         '!  alertChannels: [',
         '!    emailAlert,',
