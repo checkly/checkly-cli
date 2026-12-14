@@ -45,10 +45,15 @@ type ListName = keyof typeof LISTS
  * subscribe it to alert channels and its `privateLocations` assign it to
  * private locations, so these are subscriptions and assignments, not the
  * channels or locations themselves. Only the kinds the entries hold are
- * named; both when none can be told apart.
+ * named, with those of `relationTypes` (relation resources a diff shows as
+ * kept, which a plan need not report: see `relationNoun`); both when none
+ * can be told apart.
  */
-export function unmanagedRelationKinds (entries: DiffEntry[]): string {
-  const lists = new Set(entries.flatMap(entry => entry.changes ?? []).flatMap(change => unmanagedListOf(change) ?? []))
+export function unmanagedRelationKinds (entries: DiffEntry[], relationTypes: readonly string[] = []): string {
+  const lists = new Set([
+    ...entries.flatMap(entry => entry.changes ?? []).flatMap(change => unmanagedListOf(change) ?? []),
+    ...relationTypes.flatMap(type => LIST_OF_RELATION_TYPE[type] ?? []),
+  ])
   const named = (Object.keys(LISTS) as ListName[]).filter(list => lists.size === 0 || lists.has(list))
   return named.map(list => `${LISTS[list].relation}s`).join(' and ')
 }

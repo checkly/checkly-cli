@@ -594,6 +594,27 @@ describe('formatPreview', () => {
       expect(done).toContain('\n2 resources kept private location assignments added in Checkly\n')
     })
 
+    it('names the kind of the kept rows a diff shows when the plan does not report them', () => {
+      const { local } = withExports()
+      vi.mocked(renderResourceDiff).mockReturnValue([
+        { kind: 'add', text: '    onCall,' },
+        { kind: 'kept', text: '    AlertChannel.fromId(99),' },
+      ])
+      // The deployed subscription the code does not declare, which the plan
+      // holds back while another of the check's relations cannot be named yet.
+      const check: DiffEntry = {
+        ...updateEntry,
+        before: {
+          ...updateEntry.before as object,
+          alertChannelSubscriptions: [{ id: 5, alertChannelId: 99, checkId: 'a1', activated: true }],
+        },
+      }
+      const diff = [...unchangedEntries, check]
+      const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
+      expect(text).toContain('\n1 resource to update, keeping alert channel subscriptions added in Checkly\n')
+      expect(text).toContain('The alert channel subscriptions marked ! exist in Checkly only.')
+    })
+
     it('says which updates keep them, when only some do', () => {
       const { local } = withExports()
       vi.mocked(renderResourceDiff).mockImplementation(({ entry }) => entry.logicalId === 'signup'

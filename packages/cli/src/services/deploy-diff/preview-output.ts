@@ -10,7 +10,9 @@ import {
 } from '../../constructs/index.js'
 import { padColumn, visWidth } from '../../formatters/render.js'
 import type { AuxiliaryResourceSync, DeployResourceSync, DiffEntry } from '../../rest/projects.js'
-import { physicalIdsFromPlan, relationResourcesFromBefore } from './import-shape.js'
+import {
+  isDeployedRelation, physicalIdsFromPlan, relationResourcesForAfter, relationResourcesFromBefore,
+} from './import-shape.js'
 import { isPrunedRelation, onlyUnmanagedChanges, planHasNoChanges, writtenForBaseline } from './plan-summary.js'
 import {
   auxiliaryRelationNames, relationNoun, type RelationNames, unmanagedRelationKinds, unmanagedRelations,
@@ -267,6 +269,9 @@ export function formatPreview (input: PreviewOutputInput): string {
   // overview leaves out depends on what the diff shows. Undefined without
   // the plan entry's deployed state, which the diff is rendered from.
   const rendered = new Map<string, RenderedLine[] | undefined>()
+  // A listing's entry in the plan the diffs are rendered from.
+  const plannedOf = ({ resourceType, logicalId }: Listed): DiffEntry | undefined =>
+    rendering?.plan.find(entry => entry.type === resourceType && entry.logicalId === logicalId)
   let ids: ReturnType<typeof physicalIdsFromPlan> | undefined
   const diffOf = (listed: Listed): RenderedLine[] | undefined => {
     const { resourceType, logicalId } = listed
@@ -277,7 +282,7 @@ export function formatPreview (input: PreviewOutputInput): string {
     let lines: RenderedLine[] | undefined
     // The entry to render is the plan's, whether this listing is the plan
     // itself or the deploy that carried it out.
-    const planned = rendering?.plan.find(entry => entry.type === resourceType && entry.logicalId === logicalId)
+    const planned = plannedOf(listed)
     // The API attaches the deployed state only where the renderer needs it
     // for a diff; an entry that changed by cause alone (a code bundle, a
     // Playwright version, snapshots) comes without it and is rendered as
@@ -305,8 +310,27 @@ export function formatPreview (input: PreviewOutputInput): string {
   }
   const entryOf = ({ resourceType, logicalId }: Listed): DiffEntry | undefined =>
     diff.find(entry => entry.type === resourceType && entry.logicalId === logicalId)
+  // The types of the relations a resource's diff shows as kept: the deployed
+  // rows its code does not declare, which `renderResourceDiff` renders on
+  // `!` lines. The plan need not report them as unmanaged (it holds back
+  // while a relation's target cannot be named), so they are read here, as the
+  // diff reads them.
+  const keptRelationTypes = (listed: Listed): string[] => {
+    const planned = plannedOf(listed)
+    if (rendering === undefined || planned === undefined || !showsKept(listed)) {
+      return []
+    }
+    ids ??= physicalIdsFromPlan(rendering.plan, rendering.local)
+    const { local, plan } = rendering
+    return relationResourcesForAfter({ ids, local, entry: planned, diff: plan, pruneRelations })
+      .filter(isDeployedRelation)
+      .map(({ type }) => type)
+  }
   // What the relations the project does not manage of these resources are.
-  const kindsOf = (listed: Listed[]): string => unmanagedRelationKinds(listed.flatMap(one => entryOf(one) ?? []))
+  const kindsOf = (listed: Listed[]): string => unmanagedRelationKinds(
+    listed.flatMap(one => entryOf(one) ?? []),
+    listed.flatMap(keptRelationTypes),
+  )
   // A verb agreeing with a count, in the past tense once the deploy is done.
   const verb = (count: number, present: string, plural: string, past: string) =>
     done ? past : count === 1 ? present : plural
