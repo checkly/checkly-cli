@@ -1076,13 +1076,65 @@ new ApiCheck('api-health', {
       ])
     })
 
+    const API_HEALTH = `new ApiCheck('api-health', {
+  name: 'API health',
+  request: { url: 'https://api.example.com/v2/health', method: 'GET' },
+})`
+
+    it.each([
+      ['an exported variable', `export const apiHealth = ${API_HEALTH}`, 'export const apiHealth = '],
+      ['a variable', `const apiHealth = ${API_HEALTH}`, 'const apiHealth = '],
+      ['a let', `let apiHealth = ${API_HEALTH}`, 'let apiHealth = '],
+      ['an exported let', `export let apiHealth = ${API_HEALTH}`, 'export let apiHealth = '],
+      ['a typed variable', `export const apiHealth: ApiCheck = ${API_HEALTH}`, 'export const apiHealth: ApiCheck = '],
+      ['a declaration split over lines', `export const apiHealth =\n  ${API_HEALTH}`, 'export const apiHealth = '],
+      ['one of several variables', `const other = 1, apiHealth = ${API_HEALTH}`, 'const apiHealth = '],
+      ['the default export', `export default ${API_HEALTH}`, 'export default '],
+      ['a wrapped call', `export const apiHealth = ${API_HEALTH} as ApiCheck`, ''],
+      ['a declaration with a line comment before the call', `export const apiHealth = // the API\n  ${API_HEALTH}`, ''],
+      ['a declaration with a block comment', `export const /* the API */ apiHealth = ${API_HEALTH}`, ''],
+      ['a parenthesised call', `export const apiHealth = (${API_HEALTH})`, ''],
+      ['a parenthesised default export', `export default (${API_HEALTH})`, ''],
+      // Exported separately, the variable reads as the file declares it.
+      ['a variable exported by a list', `const apiHealth = ${API_HEALTH}\nexport { apiHealth as health }`, 'const apiHealth = '],
+      ['a bare call', API_HEALTH, ''],
+      ['an array element', `export const checks = [${API_HEALTH}]`, ''],
+      ['a call in a function', `function make () {\n  return ${API_HEALTH}\n}\nmake()`, ''],
+    ])('passes how the code declares a construct made by %s', (_case, code, declaredAs) => {
+      const { local } = scenario()
+      const filePath = path.join(directory, 'api-health.check.ts')
+      fs.writeFileSync(filePath, `import { ApiCheck } from 'checkly/constructs'\n${code}\n`)
+      project.data.check['api-health'].checkFileAbsolutePath = filePath
+      const diff = [...unchangedEntries, updateEntry]
+      formatPreview({ diff, project, rendering: { plan: diff, local } })
+      const [input] = vi.mocked(renderResourceDiff).mock.lastCall ?? []
+      expect(input?.declaredAs).toBe(declaredAs)
+    })
+
+    it.each([
+      ['makes it with a logical id that is not a literal', `const id = 'api-health'\n${API_HEALTH.replace('\'api-health\'', 'id')}`],
+      ['does not make it', ''],
+      ['makes it twice', `${API_HEALTH}\n${API_HEALTH}`],
+      ['makes it through a namespace', `import * as constructs from 'checkly/constructs'\nexport const apiHealth = ${API_HEALTH.replace('new ApiCheck', 'new constructs.ApiCheck')}`],
+    ])('passes no declaration for a construct whose file %s', (_case, code) => {
+      const { local } = scenario()
+      const filePath = path.join(directory, 'api-health.check.ts')
+      fs.writeFileSync(filePath, `import { ApiCheck } from 'checkly/constructs'\n${code}\n`)
+      project.data.check['api-health'].checkFileAbsolutePath = filePath
+      const diff = [...unchangedEntries, updateEntry]
+      formatPreview({ diff, project, rendering: { plan: diff, local } })
+      const [input] = vi.mocked(renderResourceDiff).mock.lastCall ?? []
+      expect(input?.declaredAs).toBeUndefined()
+    })
+
     it('passes nothing for a construct whose declaration cannot be read', () => {
       const { local } = scenario()
       project.data.check['api-health'].checkFileAbsolutePath = path.join(directory, 'missing.ts')
       const diff = [...unchangedEntries, updateEntry]
       formatPreview({ diff, project, rendering: { plan: diff, local } })
-      const [{ spelledOut }] = vi.mocked(renderResourceDiff).mock.lastCall ?? []
+      const [{ spelledOut, declaredAs }] = vi.mocked(renderResourceDiff).mock.lastCall ?? []
       expect(spelledOut).toBeUndefined()
+      expect(declaredAs).toBeUndefined()
     })
   })
 

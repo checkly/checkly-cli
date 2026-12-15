@@ -1417,6 +1417,107 @@ describe('renderResourceDiff', () => {
     ])
   })
 
+  describe('the construct\'s first line, as the code declares it', () => {
+    const checkEntry: DiffEntry = {
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UPDATE',
+      changes: [{ path: '/muted', origin: 'code', before: false, after: true }],
+      before: deployed({ muted: false }),
+      redactions: [],
+    }
+
+    /** The check's diff, its construct opened with `declaredAs`. */
+    function renderCheck (declaredAs: string | undefined) {
+      const { local } = scenario({ muted: true })
+      const diff = plan(checkEntry)
+      return plain(renderResourceDiff({
+        entry: checkEntry,
+        local: local.find(resource => resource.type === 'check'),
+        localResources: local,
+        diff,
+        project,
+        ids: physicalIdsFromPlan(diff, local),
+        declaredAs,
+      }))
+    }
+
+    it.each([
+      ['an exported variable', 'export const homepageApi = ', ' export const homepageApi = new ApiCheck(\'api\', {'],
+      ['a variable the file does not export', 'const homepageApi = ', ' const homepageApi = new ApiCheck(\'api\', {'],
+      ['a let', 'let homepageApi = ', ' let homepageApi = new ApiCheck(\'api\', {'],
+      ['a typed variable', 'export const homepageApi: ApiCheck = ', ' export const homepageApi: ApiCheck = new ApiCheck(\'api\', {'],
+      ['the default export', 'export default ', ' export default new ApiCheck(\'api\', {'],
+      ['a bare call', '', ' new ApiCheck(\'api\', {'],
+      // A declaration that cannot be found keeps the codegen's line.
+      ['nothing known', undefined, ' new ApiCheck(\'api\', {'],
+    ])('opens a check declared as %s with that declaration, on both sides alike', (_case, declaredAs, first) => {
+      const lines = renderCheck(declaredAs)
+      expect(lines.slice(0, 2)).toEqual(['@@', first])
+      // The opening line is context: only the changed property differs.
+      expect(lines.filter(line => line.startsWith('+') || line.startsWith('-'))).toEqual(['+  muted: true,'])
+    })
+
+    const channelEntry: DiffEntry = {
+      type: 'alert-channel',
+      logicalId: 'email',
+      physicalId: 7,
+      action: 'UPDATE',
+      changes: [{ path: '/sendDegraded', origin: 'code', before: false, after: true }],
+      before: {
+        id: 7,
+        type: 'EMAIL',
+        config: { address: 'ops@example.com' },
+        sendRecovery: true,
+        sendFailure: true,
+        sendDegraded: false,
+        sslExpiry: false,
+        sslExpiryThreshold: 30,
+      },
+      redactions: [],
+    }
+
+    function renderChannel (declaredAs: string | undefined, variableNames?: Map<string, string>) {
+      const channel = new EmailAlertChannel('email', { address: 'ops@example.com', sendDegraded: true })
+      const local: ResourceSync[] = [{ type: 'alert-channel', logicalId: 'email', member: true, payload: channel.synthesize() }]
+      return plain(renderResourceDiff({
+        entry: channelEntry,
+        local: local[0],
+        localResources: local,
+        diff: [channelEntry],
+        project,
+        ids: physicalIdsFromPlan([channelEntry], local),
+        variableNames,
+        declaredAs,
+      }))
+    }
+
+    it.each([
+      ['a bare call', '', new Map([[idKey('alert-channel', 'email'), 'teamEmail']]), ' new EmailAlertChannel(\'email\', {'],
+      [
+        'an exported variable',
+        'export const teamEmail = ',
+        new Map([[idKey('alert-channel', 'email'), 'teamEmail']]),
+        ' export const teamEmail = new EmailAlertChannel(\'email\', {',
+      ],
+      [
+        'a variable the file exports separately, by another name',
+        'const teamEmail = ',
+        new Map([[idKey('alert-channel', 'email'), 'onCall']]),
+        ' const teamEmail = new EmailAlertChannel(\'email\', {',
+      ],
+      // Without the declaration, the codegen's own line, exported under the name it derives.
+      ['nothing known', undefined, undefined, ' export const emailAlert = new EmailAlertChannel(\'email\', {'],
+    ])('opens an alert channel declared as %s with that declaration, on both sides alike', (
+      _case, declaredAs, variableNames, first,
+    ) => {
+      const lines = renderChannel(declaredAs, variableNames)
+      expect(lines.slice(0, 2)).toEqual(['@@', first])
+      expect(lines.filter(line => line.startsWith('+') || line.startsWith('-'))).toEqual(['+  sendDegraded: true,'])
+    })
+  })
+
   describe('a relation changed in Checkly, folded onto its check', () => {
     const subscribed = { alertChannel: { $ref: 'email' }, activated: true }
     /** The check with one folded change of its own and the subscription rows Checkly holds. */

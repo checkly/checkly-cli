@@ -5,6 +5,7 @@ import type { TSESTree } from '@typescript-eslint/types'
 import type { Construct } from '../../constructs/construct.js'
 import {
   exportedNamesOf,
+  findConstructOpening,
   findConstructOptions,
   parseSource,
   type ParsedSource,
@@ -50,6 +51,21 @@ export class SourceIndex {
       }
       throw err
     }
+  }
+
+  /**
+   * What the file that declares the construct writes before the `new` of
+   * its call, on one line (see `findConstructOpening`): the declaration as
+   * written for a top-level variable or default export, nothing for a call
+   * made anywhere else. Undefined when the file cannot be read, or does not
+   * make the construct with exactly one `new <Class>('<logicalId>', …)` (a
+   * helper in another file makes it, its logical id is not a literal, or
+   * its class is reached through a namespace).
+   */
+  declaredAs (construct: Construct): string | undefined {
+    const filePath = construct.checkFileAbsolutePath
+    const source = filePath !== undefined ? this.source(filePath) : undefined
+    return source && findConstructOpening(source, construct.logicalId, exportedNamesOf(construct))
   }
 
   /** The properties the construct's declaration spells out (`ContextOptions.spelledOut`), when it can be read. */

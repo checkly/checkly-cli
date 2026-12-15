@@ -433,6 +433,7 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
         ids,
         variableNames: namesOf(),
         spelledOut: sources.spelledOut(listed.construct),
+        declaredAs: sources.declaredAs(listed.construct),
         auxiliary: rendering.auxiliary,
       })
     }
