@@ -289,8 +289,7 @@ export default class Deploy extends AuthCommand {
     }),
     'prune-unmanaged-relations': Flags.boolean({
       description: 'Delete the alert channel subscriptions on this project\'s checks and groups that the project '
-        + 'does not manage. Private locations assigned to them that the code does not declare are removed '
-        + 'without it. Not available with --no-plan.',
+        + 'does not manage. Not available with --no-plan.',
       default: false,
     }),
     'fail-on-drift': Flags.boolean({
