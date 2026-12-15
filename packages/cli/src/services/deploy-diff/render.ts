@@ -54,6 +54,8 @@ export interface RenderResourceInput {
    * from a default reads as a change of that line and not as its removal.
    */
   spelledOut?: ReadonlySet<string>
+  /** See `RenderSettings.declaredAs`: how the code opens the construct's declaration. */
+  declaredAs?: string
   /** The most lines a diff may take before the listing is printed instead. */
   maxLines?: number
   /**
@@ -98,7 +100,7 @@ function originNote (change: DiffChange): string {
 
 export function renderResourceDiff (input: RenderResourceInput): RenderedLine[] {
   const { entry, local, localResources, diff, project, ids, ...options } = input
-  const { variableNames, spelledOut, maxLines, auxiliary } = options
+  const { variableNames, spelledOut, declaredAs, maxLines, auxiliary } = options
   const lines: RenderedLine[] = []
   const changes = entry.changes ?? []
   // A secret is shown inline, masked, with `(changed)` on the element the
@@ -114,7 +116,7 @@ export function renderResourceDiff (input: RenderResourceInput): RenderedLine[] 
     lines.push(
       ...renderShown(
         shown, marked, entry, local, localResources, diff, project, ids,
-        { variableNames, spelledOut, maxLines, auxiliary },
+        { variableNames, spelledOut, declaredAs, maxLines, auxiliary },
       ),
     )
   } catch (cause) {
@@ -160,9 +162,9 @@ function renderShown (
   diff: readonly DiffEntry[],
   project: Project,
   ids: PhysicalIds,
-  options: Pick<RenderResourceInput, 'variableNames' | 'spelledOut' | 'maxLines' | 'auxiliary'>,
+  options: Pick<RenderResourceInput, 'variableNames' | 'spelledOut' | 'declaredAs' | 'maxLines' | 'auxiliary'>,
 ): RenderedLine[] {
-  const { variableNames, spelledOut, maxLines, auxiliary } = options
+  const { variableNames, spelledOut, declaredAs, maxLines, auxiliary } = options
   // A secret change withholds the list it is in whole, plain siblings' edits
   // included, so the construct diff — both sides blanked — is the only place
   // such an edit shows: an entry with a secret change is rendered even when
@@ -243,6 +245,7 @@ function renderShown (
     render: {
       variableNames,
       spelledOut,
+      declaredAs,
       // The code is compared as it would read in the deployed project, so
       // a property its defaults supply reads as left out.
       projectDefaults: Session.projectDefaults(),

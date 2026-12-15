@@ -204,6 +204,14 @@ export interface RenderSettings {
   /** See `ContextOptions.declaredPrivateLocationSlugs`; never set by the deploy preview. */
   declaredPrivateLocationSlugs?: ReadonlySet<string>
   /**
+   * What the code writes before the `new` of the construct's call (see
+   * `SourceIndex.declaredAs`), written in place of the codegen's own
+   * opening (`export const <name> = ` for a construct another can refer
+   * to, nothing for a check) on both sides, so the construct's first line
+   * reads as in the code. Undefined keeps the codegen's opening.
+   */
+  declaredAs?: string
+  /**
    * Registers what the construct may refer to (other resources of the
    * project) before it is rendered. Without it a reference is rendered by
    * its physical id.
@@ -243,7 +251,19 @@ function renderSide (
   for (const relation of relations) {
     codegen.prepare(relation.logicalId, relation, context)
   }
-  return renderConstruct(codegen, resource.logicalId, resource, { context })
+  return openedAs(renderConstruct(codegen, resource.logicalId, resource, { context }), settings.declaredAs)
+}
+
+/** The codegen's opening of a construct: an optional `export const <name> = ` before the `new` of its call. */
+const CODEGEN_OPENING = /^(?:export const \S+ = )?(?=new )/
+
+/**
+ * The rendered construct with `declaredAs` in place of the codegen's opening
+ * on its first line; as rendered when `declaredAs` is undefined or the first
+ * line does not open that way.
+ */
+function openedAs (text: string, declaredAs: string | undefined): string {
+  return declaredAs === undefined ? text : text.replace(CODEGEN_OPENING, () => declaredAs)
 }
 
 interface ContentDiffOptions {

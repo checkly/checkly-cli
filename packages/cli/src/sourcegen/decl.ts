@@ -66,6 +66,12 @@ export class ExportDeclaration extends Declaration {
   }
 
   render (output: Output): void {
+    // An exported construct variable renders as `export const <name> = new …`
+    // on one line, which the deploy preview's `CODEGEN_OPENING`
+    // (services/deploy-diff/construct-diff.ts) matches to put the code's own
+    // declaration in its place: a change to this form must change it too,
+    // and the tests of "the construct's first line, as the code declares it"
+    // in services/deploy-diff/__tests__/render.spec.ts, which guard it.
     output.append('export')
     output.significantWhitespace()
     if (this.default) {

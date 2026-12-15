@@ -365,6 +365,21 @@ function isConstructCall (
     && stringOf(node.arguments[0]) === logicalId
 }
 
+/** Every `new <Class>('<logicalId>', …)` in the program, of a class one of `locals` is bound to, in source order. */
+function constructCalls (
+  program: TSESTree.Program,
+  locals: ReadonlySet<string>,
+  logicalId: string,
+): TSESTree.NewExpression[] {
+  const calls: TSESTree.NewExpression[] = []
+  for (const node of walk(program)) {
+    if (isConstructCall(node, locals, logicalId)) {
+      calls.push(node)
+    }
+  }
+  return calls
+}
+
 /**
  * The options object literal of the one `new <Class>('<logicalId>', { … })`
  * in the file, where `<Class>` is bound to one of `exportedNames` from a
@@ -385,12 +400,7 @@ export function findConstructOptions (
   if (locals.size === 0) {
     throw new WriteBackSkipped(`${names} is not imported from checkly in this file`)
   }
-  const matches: TSESTree.NewExpression[] = []
-  for (const node of walk(program)) {
-    if (isConstructCall(node, locals, logicalId)) {
-      matches.push(node)
-    }
-  }
+  const matches = constructCalls(program, locals, logicalId)
   if (matches.length === 0) {
     throw new WriteBackSkipped(`no \`new ${[...locals].sort().join('|')}('${logicalId}', …)\` found in this file`)
   }
@@ -405,6 +415,58 @@ export function findConstructOptions (
     throw new WriteBackSkipped('its options spread another object')
   }
   return options
+}
+
+/**
+ * What the file writes before the `new` of its one
+ * `new <Class>('<logicalId>', …)`, where `<Class>` is bound to one of
+ * `exportedNames` from a checkly package, on one line: the declaration
+ * as written when the call initialises a top-level variable
+ * (`export const api: ApiCheck = `, `let api = `; of a declaration of
+ * several variables, the keyword and the one the call initialises) or is
+ * the file's default export (`export default `), and nothing for a call
+ * made anywhere else (a statement of its own, an array element, an
+ * argument, a function's body, a call wrapped in `as` or `satisfies` or
+ * in parentheses, an opening with a comment in it).
+ * Whitespace runs read as one space, so a declaration split over lines
+ * reads as one. Undefined when the file has no such call, or several (a
+ * class reached through a namespace, `new constructs.ApiCheck(…)`, is no
+ * such call).
+ */
+export function findConstructOpening (
+  { program, text, comments }: ParsedSource,
+  logicalId: string,
+  exportedNames: ReadonlySet<string>,
+): string | undefined {
+  const calls = constructCalls(program, checklyBindings(program, exportedNames), logicalId)
+  if (calls.length !== 1) {
+    return undefined
+  }
+  const [call] = calls
+  // Written only when nothing but whitespace stands between the `=` (or
+  // `export default`) and the `new`, and no comment sits in the opening: a
+  // parenthesised call would leave its `(` unbalanced, and a line comment
+  // would read as commenting out the call.
+  const commented = (start: number) => comments.some(([from, to]) => from < call.range[0] && to > start)
+  const oneLine = (written: string) => `${written.replace(/\s+/g, ' ').trimEnd()} `
+  for (const statement of program.body) {
+    if (statement.type === 'ExportDefaultDeclaration' && statement.declaration === call) {
+      const written = text.slice(statement.range[0], call.range[0])
+      return /^export\s+default\s*$/.test(written) && !commented(statement.range[0]) ? oneLine(written) : ''
+    }
+    const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
+    if (declaration?.type !== 'VariableDeclaration') {
+      continue
+    }
+    const declarator = declaration.declarations.find(({ init }) => init === call)
+    if (declarator !== undefined) {
+      const keyword = text.slice(statement.range[0], declaration.declarations[0].range[0])
+      const written = text.slice(declarator.range[0], call.range[0])
+      const plain = /=\s*$/.test(written) && !commented(statement.range[0])
+      return plain ? oneLine(keyword + written) : ''
+    }
+  }
+  return ''
 }
 
 /**
