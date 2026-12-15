@@ -161,7 +161,9 @@ describe('ProjectBundle.synthesize()', () => {
       declareAlertChannel('email', path.join(repoRoot, 'src', 'email.ts'))
       const bundle = await bundleProject()
 
-      for (const name of ['back\\slash.ts', 'line\nbreak.ts', 'nul\u0000.ts', 'del\u007f.ts']) {
+      // On Windows a backslash separates segments, so only POSIX can hold one in a file name.
+      const backslash = process.platform === 'win32' ? [] : ['back\\slash.ts']
+      for (const name of [...backslash, 'line\nbreak.ts', 'nul\u0000.ts', 'del\u007f.ts']) {
         expect(bundle.synthesize({ repoRoot, constructVariables: variables(path.join(repoRoot, 'src', name)) })
           .resources[0]).not.toHaveProperty('constructVariable')
       }
