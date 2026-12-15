@@ -890,6 +890,176 @@ new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method
   })
 })
 
+describe('a resource the code holds in a fromId() variable', () => {
+  const ATTIC: AuxiliaryResourceSync[] = [
+    { type: 'private-location', physicalId: 'pl-attic', payload: { id: 'pl-attic', name: 'Attic', slugName: 'attic' } },
+  ]
+  const addAttic = () => checkEntry([
+    unmanaged('privateLocations', { $id: 'pl-attic' }, location({ $id: 'pl-attic' })),
+  ], { locations: ['pl-office', 'pl-attic'] })
+  const addOnCall = () => checkEntry([unmanaged('alertChannels', { $id: '99' }, channel({ $id: '99' }))])
+
+  beforeEach(() => {
+    Session.privateLocations = [{ id: 'pl-office', slugName: 'office' }] as typeof Session.privateLocations
+  })
+
+  it('adds a private location by the variable another file exports it in, importing it, before its slug', async () => {
+    await declare('groups.check.ts', `import { PrivateLocation } from 'checkly/constructs'
+
+export const atticLocation = PrivateLocation.fromId('pl-attic')
+`, () => PrivateLocation.fromId('pl-attic'))
+    await declareCheck('\n  privateLocations: [\'office\'],', { privateLocations: ['office'] })
+    const result = await planWriteBack({ diff: [addAttic(), ...KNOWN], project, cwd: dir, auxiliary: ATTIC })
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(written(result)).toEqual([['privateLocations', '[\'office\']', '[\'office\', atticLocation]', undefined]])
+    expect(result.files[0].text).toContain('import { atticLocation } from \'./groups.check\'\n')
+  })
+
+  it('adds an alert channel by the variable another file exports it in, importing it', async () => {
+    await declare('on-call.ts', `import { AlertChannel } from 'checkly/constructs'
+
+export const onCall = AlertChannel.fromId(99)
+`, () => AlertChannel.fromId(99))
+    await declareCheck('\n  alertChannels: [emailChannel],', { alertChannels: [email] })
+    const result = await plan([addOnCall()])
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(written(result)).toEqual([['alertChannels', '[emailChannel]', '[emailChannel, onCall]', undefined]])
+    expect(result.files[0].text).toContain('import { onCall } from \'./on-call\'\n')
+  })
+
+  it('falls back to the slug for a variable another file does not export, refusing nothing', async () => {
+    await declare('groups.check.ts', `import { PrivateLocation } from 'checkly/constructs'
+
+const atticLocation = PrivateLocation.fromId('pl-attic')
+`, () => PrivateLocation.fromId('pl-attic'))
+    await declareCheck('\n  privateLocations: [\'office\'],', { privateLocations: ['office'] })
+    const unexported = await planWriteBack({ diff: [addAttic(), ...KNOWN], project, cwd: dir, auxiliary: ATTIC })
+    expect(unexported.skipped.map(describeSkip)).toEqual([])
+    expect(written(unexported)).toEqual([['privateLocations', '[\'office\']', '[\'office\', \'attic\']', undefined]])
+  })
+
+  it('falls back to fromId() for a variable the edited file declares below the construct', async () => {
+    await declare('api.check.ts', `${checkSource('\n  alertChannels: [emailChannel],',
+      'import { AlertChannel, ApiCheck } from \'checkly/constructs\'\nimport { emailChannel } from \'./channels\'')}
+export const onCall = AlertChannel.fromId(99)
+`, () => {
+      new ApiCheck('api', { name: 'API', request, alertChannels: [email] })
+      AlertChannel.fromId(99)
+    })
+    const below = await plan([addOnCall()])
+    expect(below.skipped.map(describeSkip)).toEqual([])
+    expect(written(below)).toEqual([['alertChannels', '[emailChannel]', '[emailChannel, AlertChannel.fromId(99)]', undefined]])
+  })
+
+  it('adds by the variable another file exports when the project kept an inline fromId() of the resource', async () => {
+    // Loaded first, the inline reference is the one the project keeps.
+    await declare('other.check.ts', `import { AlertChannel, ApiCheck } from 'checkly/constructs'
+
+new ApiCheck('other', {
+  name: 'Other',
+  request: { url: 'https://example.com', method: 'GET' },
+  alertChannels: [AlertChannel.fromId(99)],
+})
+`, () => AlertChannel.fromId(99))
+    await declare('on-call.ts', `import { AlertChannel } from 'checkly/constructs'
+
+export const onCall = AlertChannel.fromId(99)
+`, () => AlertChannel.fromId(99))
+    // What loading the files sees: the export of the reference the project did not keep.
+    Session.constructExports.push({
+      type: 'alert-channel', logicalId: 'alert-channel-99', filePath: path.join(dir, 'on-call.ts'), exportName: 'onCall',
+    })
+    await declareCheck('\n  alertChannels: [emailChannel],', { alertChannels: [email] })
+    const result = await plan([addOnCall()])
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(written(result)).toEqual([['alertChannels', '[emailChannel]', '[emailChannel, onCall]', undefined]])
+  })
+
+  it('adds by a fromId() variable the edited file declares above the construct, though the project kept another', async () => {
+    // Loaded first, the inline reference is the one the project keeps.
+    await declare('other.check.ts', `import { AlertChannel, ApiCheck } from 'checkly/constructs'
+
+new ApiCheck('other', {
+  name: 'Other',
+  request: { url: 'https://example.com', method: 'GET' },
+  alertChannels: [AlertChannel.fromId(99)],
+})
+`, () => AlertChannel.fromId(99))
+    await declare('api.check.ts', `import { AlertChannel, ApiCheck } from 'checkly/constructs'
+import { emailChannel } from './channels'
+
+const onCall = AlertChannel.fromId(99)
+${checkSource('\n  alertChannels: [emailChannel],', '').trimStart()}`, () => {
+      AlertChannel.fromId(99)
+      new ApiCheck('api', { name: 'API', request, alertChannels: [email] })
+    })
+    const result = await plan([addOnCall()])
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(written(result)).toEqual([['alertChannels', '[emailChannel]', '[emailChannel, onCall]', undefined]])
+    expect(result.imports).toEqual([])
+  })
+
+  it('adds by the edited file\'s own fromId() variable before another file\'s export of the same name', async () => {
+    // Loaded first, the exported reference is the one the project keeps.
+    await declare('on-call.ts', `import { AlertChannel } from 'checkly/constructs'
+
+export const onCall = AlertChannel.fromId(99)
+`, () => AlertChannel.fromId(99))
+    await declare('api.check.ts', `import { AlertChannel, ApiCheck } from 'checkly/constructs'
+import { emailChannel } from './channels'
+
+const onCall = AlertChannel.fromId(99)
+${checkSource('\n  alertChannels: [emailChannel],', '').trimStart()}`, () => {
+      AlertChannel.fromId(99)
+      new ApiCheck('api', { name: 'API', request, alertChannels: [email] })
+    })
+    const result = await plan([addOnCall()])
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(written(result)).toEqual([['alertChannels', '[emailChannel]', '[emailChannel, onCall]', undefined]])
+    expect(result.imports).toEqual([])
+  })
+
+  it('falls back to fromId() for a variable whose name the edited file already uses for something else', async () => {
+    await declare('on-call.ts', `import { AlertChannel } from 'checkly/constructs'
+
+export const onCall = AlertChannel.fromId(99)
+`, () => AlertChannel.fromId(99))
+    await declare('api.check.ts', `import { ApiCheck } from 'checkly/constructs'
+import { emailChannel } from './channels'
+
+const onCall = 'pager duty'
+${checkSource('\n  alertChannels: [emailChannel],', '').trimStart()}`, () => {
+      new ApiCheck('api', { name: 'API', request, alertChannels: [email] })
+    })
+    const result = await plan([addOnCall()])
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(written(result)).toEqual([['alertChannels', '[emailChannel]', '[emailChannel, AlertChannel.fromId(99)]', undefined]])
+  })
+
+  it('falls back to fromId() for a variable whose file imports the edited one', async () => {
+    await declare('on-call.ts', `import { AlertChannel } from 'checkly/constructs'
+import './api.check'
+
+export const onCall = AlertChannel.fromId(99)
+`, () => AlertChannel.fromId(99))
+    await declareCheck('\n  alertChannels: [emailChannel],', { alertChannels: [email] })
+    const result = await plan([addOnCall()])
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(written(result)).toEqual([['alertChannels', '[emailChannel]', '[emailChannel, AlertChannel.fromId(99)]', undefined]])
+  })
+
+  it('adds a resource the project declares by its construct, not by a reference to it', async () => {
+    await declare('on-call.ts', `import { AlertChannel } from 'checkly/constructs'
+
+export const onCall = AlertChannel.fromId(12)
+`, () => AlertChannel.fromId(12))
+    await declareCheck('\n  alertChannels: [emailChannel],', { alertChannels: [email] })
+    const result = await plan([checkEntry([unmanaged('alertChannels', { $id: '12' }, channel({ $id: '12' }))])])
+    expect(result.skipped.map(describeSkip)).toEqual([])
+    expect(written(result)).toEqual([['alertChannels', '[emailChannel]', '[emailChannel, pagerChannel]', undefined]])
+  })
+})
+
 describe('listText', () => {
   /** The `items` array of `new ApiCheck('x', { items: … })` in `text`. */
   function edit (list: string, removed: number[], added: (string | ListMember)[]): string {

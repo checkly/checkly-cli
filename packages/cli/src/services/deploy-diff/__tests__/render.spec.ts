@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { AlertChannel } from '../../../constructs/alert-channel.js'
 import { ApiCheck } from '../../../constructs/api-check.js'
 import { RetryStrategyBuilder } from '../../../constructs/retry-strategy.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
@@ -1287,6 +1288,71 @@ describe('renderResourceDiff', () => {
       { type: 'private-location', physicalId: 'pl-1', payload: { id: 'pl-1', name: 'Basement', slugName: 'basement' } },
     ]
     expect(render(entry, local, [], auxiliary)).toContain('!    \'basement\',')
+  })
+
+  it('spells a private location the code holds as a fromId() variable by that variable, before its slug', () => {
+    const { local } = scenario()
+    const location = PrivateLocation.fromId('pl-1')
+    local.push({ type: 'private-location', logicalId: location.logicalId, physicalId: 'pl-1', member: false, payload: null })
+    const entry: DiffEntry = {
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UNCHANGED',
+      changes: [{ path: '/privateLocations/x', origin: 'unmanaged', before: { privateLocation: { $id: 'pl-1' } } }],
+      before: deployed({
+        alertChannelSubscriptions: [{ id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true }],
+        privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-1', checkId: 'check-uuid' }],
+      }),
+      redactions: [],
+    }
+    const diff = plan(entry)
+    const lines = plain(renderResourceDiff({
+      entry,
+      local: local.find(resource => resource.logicalId === 'api'),
+      localResources: local,
+      diff,
+      project,
+      ids: physicalIdsFromPlan(diff, local),
+      variableNames: new Map([[idKey('private-location', location.logicalId), 'atticLocation']]),
+      auxiliary: [
+        { type: 'private-location', physicalId: 'pl-1', payload: { id: 'pl-1', name: 'Attic', slugName: 'attic' } },
+      ],
+    }))
+    expect(lines).toContain('!    atticLocation,')
+    expect(lines.join('\n')).not.toContain('\'attic\'')
+  })
+
+  it('spells an alert channel the code holds as a fromId() variable by that variable', () => {
+    const { local } = scenario()
+    const channel = AlertChannel.fromId(99)
+    local.push({ type: 'alert-channel', logicalId: channel.logicalId, physicalId: 99, member: false, payload: null })
+    const entry: DiffEntry = {
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UNCHANGED',
+      changes: [{ path: '/alertChannels/x', origin: 'unmanaged', before: { alertChannel: { $id: 99 } } }],
+      before: deployed({
+        alertChannelSubscriptions: [
+          { id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true },
+          { id: 2, alertChannelId: 99, checkId: 'check-uuid', activated: true },
+        ],
+      }),
+      redactions: [],
+    }
+    const diff = plan(entry)
+    const lines = plain(renderResourceDiff({
+      entry,
+      local: local.find(resource => resource.logicalId === 'api'),
+      localResources: local,
+      diff,
+      project,
+      ids: physicalIdsFromPlan(diff, local),
+      variableNames: new Map([[idKey('alert-channel', channel.logicalId), 'onCall']]),
+    }))
+    expect(lines).toContain('!    onCall,')
+    expect(lines.join('\n')).not.toContain('fromId(99)')
   })
 
   it('keeps an unmanaged subscription on both sides, and drops it when the plan prunes it', () => {

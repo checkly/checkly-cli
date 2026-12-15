@@ -50,7 +50,9 @@ import {
   type ValueLayout,
 } from './literal-edit.js'
 import { type ReferenceFriend, WriteBackContext } from './references.js'
-import { checklyBindings, memberName, type Node, type ParsedSource, WriteBackSkipped } from './source-file.js'
+import {
+  checklyBindings, fromIdArgumentOf, memberName, type Node, type ParsedSource, WriteBackSkipped,
+} from './source-file.js'
 
 /**
  * Edits of the properties a construct spells with a helper expression rather
@@ -536,16 +538,9 @@ function constructBindings (
 
 /** Whether `node` is `<Receiver>.fromId(<literal>)`, with the receiver one of `receivers`. */
 function isFromIdCall (node: Node, receivers: ReadonlySet<string>): boolean {
-  if (node.type !== 'CallExpression' || node.arguments.length !== 1) {
-    return false
-  }
-  const { callee } = node
-  const argument = node.arguments[0]
-  return callee.type === 'MemberExpression' && !callee.computed
-    && callee.object.type === 'Identifier' && receivers.has(callee.object.name)
-    && callee.property.type === 'Identifier' && callee.property.name === 'fromId'
-    && argument.type !== 'SpreadElement' && argument.type !== 'ArrayExpression' && argument.type !== 'ObjectExpression'
-    && isPlainLiteral(argument)
+  const argument = fromIdArgumentOf(node, receivers)
+  return argument !== undefined && argument.type !== 'SpreadElement' && argument.type !== 'ArrayExpression'
+    && argument.type !== 'ObjectExpression' && isPlainLiteral(argument)
 }
 
 /**

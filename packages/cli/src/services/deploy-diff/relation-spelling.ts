@@ -9,8 +9,9 @@ import type { VariableNames } from './variable-names.js'
  * check or group has in Checkly but not in the code (changes reported with
  * `origin: 'unmanaged'`): each spelled the way the code would refer to it,
  * by the rules `checkly pull` follows when it adds one. A construct of the
- * project goes by its variable; a `fromId` construct of the project and
- * anything the project does not declare by `AlertChannel.fromId(...)` or
+ * project goes by its variable, and so does a `fromId` construct the code
+ * holds in one; any other `fromId` construct of the project and anything the
+ * project does not declare by `AlertChannel.fromId(...)` or
  * `PrivateLocation.fromId(...)`. What cannot be spelled is named by its
  * noun and id instead. Reporting only: nothing here throws.
  */
@@ -61,6 +62,8 @@ const LISTS = {
 } as const
 
 export type ListName = keyof typeof LISTS
+
+type ListType = typeof LISTS[ListName]['type']
 
 /**
  * What the relations the entries report and the project does not manage
@@ -212,20 +215,29 @@ export function unmanagedRelations (entry: DiffEntry, input: RelationSpellingInp
   return relations
 }
 
-/** The logical id of each construct of the project by its reported physical id, keyed `<type>:<id>`. */
+/**
+ * The logical id of each construct of the project by its reported physical
+ * id, keyed `<type>:<id>`. A resource the project both declares and refers to
+ * by id goes by its construct; of several reference constructs of one
+ * resource, the first by logical id goes.
+ */
 function logicalIdsById ({ project, diff }: RelationSpellingInput): Map<string, string> {
   const byId = new Map<string, string>()
-  for (const { type } of Object.values(LISTS)) {
-    const constructs: Record<string, Construct> = project.data[type]
-    for (const [logicalId, construct] of Object.entries(constructs)) {
-      if (construct.physicalId !== undefined && construct.physicalId !== null) {
-        byId.set(idKey(type, String(construct.physicalId)), logicalId)
+  const types: readonly string[] = Object.values(LISTS).map(({ type }) => type)
+  const isReference = (type: string, logicalId: string) =>
+    (project.data[type as ListType] as Record<string, Construct>)[logicalId]?.member === false
+  for (const type of types) {
+    const constructs: Record<string, Construct> = project.data[type as ListType]
+    for (const logicalId of Object.keys(constructs).sort()) {
+      const { physicalId } = constructs[logicalId]
+      const key = physicalId !== undefined && physicalId !== null ? idKey(type, String(physicalId)) : undefined
+      if (key !== undefined && !byId.has(key)) {
+        byId.set(key, logicalId)
       }
     }
   }
-  const types: readonly string[] = Object.values(LISTS).map(({ type }) => type)
   for (const { type, logicalId, physicalId } of diff) {
-    if (physicalId !== undefined && physicalId !== null && types.includes(type)) {
+    if (physicalId !== undefined && physicalId !== null && types.includes(type) && !isReference(type, logicalId)) {
       byId.set(idKey(type, String(physicalId)), logicalId)
     }
   }
@@ -261,9 +273,9 @@ function spell (
 }
 
 /**
- * A construct of the project as the code refers to it: its variable, or its
- * `fromId` for a reference construct, else its noun and logical id.
- * Undefined when the project does not declare it.
+ * A construct of the project as the code refers to it: its variable, or the
+ * `fromId` of a reference construct the code holds in none, else its noun
+ * and logical id. Undefined when the project does not declare it.
  */
 function spellConstruct (list: ListName, logicalId: string, { project, variableNames }: RelationSpellingInput):
   { spelling: string, byId?: string } | undefined {
@@ -273,6 +285,10 @@ function spellConstruct (list: ListName, logicalId: string, { project, variableN
   if (construct === undefined) {
     return undefined
   }
+  const variable = variableNames?.get(idKey(type, logicalId))
+  if (variable !== undefined) {
+    return { spelling: variable }
+  }
   if (construct.member === false) {
     const id = construct.physicalId !== undefined && construct.physicalId !== null
       ? String(construct.physicalId)
@@ -280,5 +296,5 @@ function spellConstruct (list: ListName, logicalId: string, { project, variableN
     const spelling = id !== undefined ? fromIdCall(type, id) : undefined
     return spelling !== undefined ? { spelling, byId: id } : { spelling: `${noun} '${logicalId}'` }
   }
-  return { spelling: variableNames?.get(idKey(type, logicalId)) ?? `${noun} '${logicalId}'` }
+  return { spelling: `${noun} '${logicalId}'` }
 }

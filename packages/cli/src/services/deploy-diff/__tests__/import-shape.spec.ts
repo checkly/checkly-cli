@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { ApiCheck } from '../../../constructs/api-check.js'
+import { CheckGroupRef } from '../../../constructs/check-group-ref.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
 import { ConstructCodegen, type Resource } from '../../../constructs/construct-codegen.js'
 import { Dashboard } from '../../../constructs/dashboard.js'
@@ -623,11 +624,24 @@ describe('registerProject and the render round trip', () => {
       })),
     )
 
-  const render = (resource: Resource, planIds: ReadonlyMap<string, string | number>) => {
+  const render = (
+    resource: Resource,
+    planIds: ReadonlyMap<string, string | number>,
+    names?: ReadonlyMap<string, string>,
+  ) => {
     const prog = program()
     const context = new Context()
-    registerProject(context, prog, project, planIds)
+    registerProject(context, prog, project, planIds, names)
     return renderConstruct(new ConstructCodegen(prog), resource.logicalId, resource, { context })
+  }
+
+  /** The check `api`, in group `group`, rendered with `names` registered. */
+  const renderCheckIn = (group: CheckGroupV2 | CheckGroupRef, names: ReadonlyMap<string, string>) => {
+    new ApiCheck('api', { name: 'API', group, request: { url: 'https://example.com', method: 'GET' } })
+    const local = localResources()
+    const planIds = physicalIdsFromPlan([], local)
+    const check = local.find(resource => resource.logicalId === 'api') as ResourceSync
+    return render(toImportResource('check', 'api', check.payload, planIds), planIds, names)
   }
 
   it('renders a reference as the construct\'s variable, and the same way on both sides', () => {
@@ -652,6 +666,33 @@ describe('registerProject and the render round trip', () => {
     const check = local.find(resource => resource.logicalId === 'api') as ResourceSync
     const rendered = render(toImportResource('check', 'api', check.payload, planIds), planIds)
     expect(rendered).toContain('fromId(4242)')
+  })
+
+  it('renders a reference construct the code holds in a variable by that variable', () => {
+    const referenced = CheckGroupV2.fromId(4242)
+    const rendered = renderCheckIn(referenced, new Map([[idKey('check-group', referenced.logicalId), 'existing']]))
+    expect(rendered).toContain('group: existing')
+    expect(rendered).not.toContain('fromId')
+  })
+
+  it('renders a resource the project declares by its construct, not by a reference to it', () => {
+    new CheckGroupV2('grp', { name: 'Website Group' })
+    const referenced = new CheckGroupRef('shared-ref', 4242)
+    // Both named, the reference registered after the construct.
+    const names = new Map([[idKey('check-group', 'grp'), 'websiteTeam'], [idKey('check-group', 'shared-ref'), 'shared']])
+    new ApiCheck('api', { name: 'API', group: referenced, request: { url: 'https://example.com', method: 'GET' } })
+    const local = localResources()
+    const planIds = new Map([...physicalIdsFromPlan([], local), [idKey('check-group', 'grp'), 4242]])
+    const check = local.find(resource => resource.logicalId === 'api') as ResourceSync
+    expect(render(toImportResource('check', 'api', check.payload, planIds), planIds, names))
+      .toContain('group: websiteTeam')
+  })
+
+  it('renders a resource several references name by the name of the first by logical id', () => {
+    new CheckGroupRef('b-ref', 4242)
+    const first = new CheckGroupRef('a-ref', 4242)
+    const names = new Map([[idKey('check-group', 'b-ref'), 'second'], [idKey('check-group', 'a-ref'), 'first']])
+    expect(renderCheckIn(first, names)).toContain('group: first')
   })
 
   it('tells two constructs with the same name apart', () => {

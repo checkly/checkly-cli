@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { AlertChannel } from '../../../constructs/alert-channel.js'
+import { EmailAlertChannel } from '../../../constructs/email-alert-channel.js'
+import { PrivateLocation } from '../../../constructs/private-location.js'
 import { Project } from '../../../constructs/project.js'
 import { Session } from '../../../constructs/session.js'
 import type { DiffEntry } from '../../../rest/projects.js'
+import { idKey } from '../import-shape.js'
 import { unmanagedRelations } from '../relation-spelling.js'
 
 let project: Project
@@ -46,5 +50,34 @@ describe('unmanagedRelations', () => {
     }
     expect(unmanagedRelations(entry, { project, diff: [entry] }).map(({ spelling }) => spelling))
       .toEqual(['AlertChannel.fromId(5)'])
+  })
+
+  it('names a reference construct by the variable the code holds it in, and one in none by its fromId()', () => {
+    const named = PrivateLocation.fromId('pl-uuid')
+    AlertChannel.fromId(6)
+    const entry = checkWith(
+      ['privateLocations', { privateLocation: { $id: 'pl-uuid' } }],
+      ['alertChannels', { alertChannel: { $ref: 'alert-channel-6' }, activated: true }],
+    )
+    const variableNames = new Map([[idKey('private-location', named.logicalId), 'atticLocation']])
+    expect(unmanagedRelations(entry, { project, diff: [entry], variableNames }).map(({ spelling }) => spelling))
+      .toEqual(['atticLocation', 'AlertChannel.fromId(6)'])
+  })
+
+  it('names a resource the project declares and also references by id by its construct', () => {
+    new EmailAlertChannel('email', { address: 'ops@example.com' })
+    const reference = AlertChannel.fromId(5)
+    const entry = checkWith(['alertChannels', { alertChannel: { $id: 5 }, activated: true }])
+    const variableNames = new Map([
+      [idKey('alert-channel', 'email'), 'opsEmail'],
+      [idKey('alert-channel', reference.logicalId), 'onCall'],
+    ])
+    const diff: DiffEntry[] = [
+      entry,
+      { type: 'alert-channel', logicalId: 'email', physicalId: 5, action: 'UNCHANGED' },
+      { type: 'alert-channel', logicalId: reference.logicalId, physicalId: 5, action: 'UNCHANGED', member: false },
+    ]
+    expect(unmanagedRelations(entry, { project, diff, variableNames }).map(({ spelling }) => spelling))
+      .toEqual(['opsEmail'])
   })
 })

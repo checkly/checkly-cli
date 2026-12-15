@@ -850,6 +850,12 @@ export function preparedVariable (context: Context, resource: Resource): Generat
  * the context's per-file identifier namespace tells two constructs with the
  * same name apart (`group`, `group2`); a support file, not a construct file,
  * because `renderConstruct` counts the construct files a render adds.
+ *
+ * A reference construct (`fromId(...)`) is registered only when the code
+ * holds it in a variable (`names`), and only for a resource no construct of
+ * the project declares, nor an earlier reference by logical id: one physical
+ * id has one variable. Left unregistered, the codegen renders the reference
+ * as a private location's slug or as the `fromId(...)` it is, on both sides.
  */
 export function registerProject (
   context: Context,
@@ -859,18 +865,35 @@ export function registerProject (
   names: ReadonlyMap<string, string> = new Map(),
 ): void {
   const file = program.generatedSupportFile('__preview__/project')
+  type Registered = { name?: unknown, member?: boolean, physicalId?: string | number }
+  const idOf = (type: string, logicalId: string, construct: Registered) =>
+    ids.get(idKey(type, logicalId)) ?? construct.physicalId
+  // The resources the project declares, which no reference takes from them.
+  const claimed = new Set<string>()
+  for (const { type } of REGISTRARS) {
+    for (const [logicalId, construct] of Object.entries(project.data[type] as Record<string, Registered>)) {
+      const id = idOf(type, logicalId, construct)
+      if (construct.member !== false && id !== undefined) {
+        claimed.add(idKey(type, String(id)))
+      }
+    }
+  }
   for (const named of [true, false]) {
     for (const { type, register } of REGISTRARS) {
-      const constructs = project.data[type] as Record<string, { name?: unknown, member?: boolean }>
+      const constructs = project.data[type] as Record<string, Registered>
       for (const logicalId of Object.keys(constructs).sort()) {
-        const id = ids.get(idKey(type, logicalId))
-        // A reference construct (`fromId(...)`) has no name of its own: left
-        // unregistered, the codegen renders the reference as the `fromId(...)`
-        // it is, on both sides.
-        if (id === undefined || constructs[logicalId].member === false || names.has(idKey(type, logicalId)) !== named) {
+        const construct = constructs[logicalId]
+        const id = idOf(type, logicalId, construct)
+        if (id === undefined || names.has(idKey(type, logicalId)) !== named) {
           continue
         }
-        const name = constructs[logicalId].name
+        if (construct.member === false) {
+          if (!named || claimed.has(idKey(type, String(id)))) {
+            continue
+          }
+          claimed.add(idKey(type, String(id)))
+        }
+        const name = construct.name
         const derived = typeof name === 'string' && name.length > 0 ? name : logicalId
         register(context, id, variableName(names, type, logicalId, derived), file)
       }
