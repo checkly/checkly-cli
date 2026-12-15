@@ -90,7 +90,12 @@ export function resolveConstructVariable (
   const file = resolveSourceFile(repoRoot, variable.filePath)
   return file === undefined || !isSendableFile(file)
     ? undefined
-    : { name: variable.name, file, kind: variable.kind }
+    : {
+        name: variable.name,
+        file,
+        kind: variable.kind,
+        ...(variable.local !== undefined ? { local: variable.local } : {}),
+      }
 }
 
 export class ProjectBundle implements Bundle {

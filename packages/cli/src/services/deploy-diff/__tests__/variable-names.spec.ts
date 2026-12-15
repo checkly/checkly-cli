@@ -334,6 +334,39 @@ describe('constructVariables', () => {
     expect(nameOfGroup([])).toBe(long)
   })
 
+  it('carries the variable an own export aliases as local, which the declaring file knows it by', () => {
+    const { filePath } = groupDeclaredIn('groups.ts', `
+      import { CheckGroupV2 } from 'checkly/constructs'
+      const backendGroup = new CheckGroupV2('grp', { name: 'Website Group' })
+      export { backendGroup as backend }
+    `)
+    const own = { type: 'check-group', logicalId: 'grp', filePath, exportName: 'backend' }
+    expect(variableOfGroup([own])).toEqual({ name: 'backend', filePath, kind: 'named', local: 'backendGroup' })
+    // The preview still names it by the export.
+    expect(nameOfGroup([own])).toBe('backend')
+  })
+
+  it.each([
+    ['is the export name', `
+      export const backend = new CheckGroupV2('grp', { name: 'Website Group' })
+    `, 'backend'],
+    ['cannot be sent', `
+      const équipe = new CheckGroupV2('grp', { name: 'Website Group' })
+      export { équipe as team }
+    `, 'team'],
+    ['cannot be read', `
+      const make = (id: string) => new CheckGroupV2(id, { name: 'Website Group' })
+      export const websiteTeam = make('grp')
+    `, 'websiteTeam'],
+  ])('leaves local out when the variable %s', (_, declaration, exportName) => {
+    const { filePath } = groupDeclaredIn('groups.ts', `
+      import { CheckGroupV2 } from 'checkly/constructs'
+      ${declaration}
+    `)
+    expect(variableOfGroup([{ type: 'check-group', logicalId: 'grp', filePath, exportName }]))
+      .toEqual({ name: exportName, filePath, kind: 'named' })
+  })
+
   it('makes the file of an export absolute', () => {
     const { filePath } = groupDeclaredIn('groups.ts', '')
     const relative = path.relative(process.cwd(), filePath)

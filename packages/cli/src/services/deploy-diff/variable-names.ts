@@ -112,6 +112,13 @@ export interface ConstructVariable {
   /** Absolute path of the file that exports the variable (`named`, `default`) or declares it (`local`). */
   filePath: string
   kind: ConstructVariableKind
+  /**
+   * For a `named` binding from the declaring file's own export, the
+   * variable that file binds the construct to when it differs from the
+   * export name (`const backendGroup = …; export { backendGroup as backend }`):
+   * code in that file knows the construct by `local`, other files by `name`.
+   */
+  local?: string
 }
 
 /** The variable each construct is bound to, keyed like `PhysicalIds` (`idKey`). */
@@ -126,7 +133,9 @@ export type ConstructVariables = ReadonlyMap<string, ConstructVariable>
  * exporting the construct as its default export, else `local`; else the
  * nearest export of the construct by another file (`named`, with that
  * file's path). Only names a deploy can send count (`SENDABLE_NAME`): a
- * binding by any other name is passed over for the next. A construct with
+ * binding by any other name is passed over for the next. An own export
+ * under another name than the declared variable carries that variable as
+ * `local` when it can be sent, and leaves it out otherwise. A construct with
  * none of these is left out.
  *
  * Each construct gets its own binding only: a reference construct
@@ -222,7 +231,10 @@ function variableOf (
   }
   const own = ownExportName(named, type, logicalId, declaredIn, () => declared()?.variable)
   if (own !== undefined) {
-    return { name: own, filePath: path.resolve(declaredIn!), kind: 'named' }
+    const local = declared()?.variable
+    return local !== undefined && local !== own && accepts(local)
+      ? { name: own, filePath: path.resolve(declaredIn!), kind: 'named', local }
+      : { name: own, filePath: path.resolve(declaredIn!), kind: 'named' }
   }
   const declaration = declared()
   if (declaration !== undefined && declaredIn !== undefined && accepts(declaration.variable)) {

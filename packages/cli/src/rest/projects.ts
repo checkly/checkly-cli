@@ -252,6 +252,13 @@ export interface DeployConstructVariable {
    * not at all. The one declaration of the kinds the CLI uses.
    */
   kind: 'named' | 'default' | 'local'
+  /**
+   * For `named` only, and only when it differs from `name`: the variable
+   * the exporting file itself binds the construct to
+   * (`const backendGroup = …; export { backendGroup as backend }`). Code in
+   * that file refers to the construct by `local`, other files import `name`.
+   */
+  local?: string
 }
 
 export interface AlertChannelFriendResource {

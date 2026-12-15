@@ -137,6 +137,16 @@ describe('ProjectBundle.synthesize()', () => {
       expect(resources.find(({ logicalId }) => logicalId === 'other')).not.toHaveProperty('constructVariable')
     })
 
+    it('carries the declaring file\'s own variable of an aliased export', async () => {
+      declareAlertChannel('email', path.join(repoRoot, 'src', 'email.ts'))
+      const filePath = path.join(repoRoot, 'src', 'email.ts')
+      const { resources } = (await bundleProject()).synthesize({
+        repoRoot,
+        constructVariables: new Map([['alert-channel:email', { name: 'ops', filePath, kind: 'named', local: 'opsEmail' }]]),
+      })
+      expect(resources[0].constructVariable).toEqual({ name: 'ops', file: 'src/email.ts', kind: 'named', local: 'opsEmail' })
+    })
+
     it('omits it without a repository root, or for a file outside the repository', async () => {
       declareAlertChannel('email', path.join(repoRoot, 'src', 'email.ts'))
       const bundle = await bundleProject()
