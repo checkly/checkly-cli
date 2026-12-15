@@ -180,7 +180,8 @@ export class ApiCheck extends RuntimeCheck {
     return `ApiCheck:${this.logicalId}`
   }
 
-  protected supportsOnlyOnNetworkErrorRetryStrategy (): boolean {
+  /** @internal */
+  static supportsOnlyOnNetworkError (): boolean {
     return true
   }
 

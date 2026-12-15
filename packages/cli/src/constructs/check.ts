@@ -459,7 +459,7 @@ export abstract class Check extends Construct {
       const retryStrategy = this.retryStrategy as RetryStrategy
       if (retryStrategy.onlyOn) {
         if (retryStrategy.onlyOn === 'NETWORK_ERROR') {
-          if (!this.supportsOnlyOnNetworkErrorRetryStrategy()) {
+          if (!(this.constructor as typeof Check).supportsOnlyOnNetworkError()) {
             diagnostics.add(new InvalidPropertyValueDiagnostic(
               'retryStrategy',
               new Error(
@@ -480,7 +480,15 @@ export abstract class Check extends Construct {
     }
   }
 
-  protected supportsOnlyOnNetworkErrorRetryStrategy (): boolean {
+  /**
+   * Whether the check's retry strategy may say `onlyOn: 'NETWORK_ERROR'`.
+   * Checkly applies the condition only when retrying checks of the classes
+   * that return true; the others reject it. Codegen and deploy write-back
+   * read it too, to leave the condition out of code for the others.
+   *
+   * @internal
+   */
+  static supportsOnlyOnNetworkError (): boolean {
     return false
   }
 
