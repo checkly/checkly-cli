@@ -730,6 +730,11 @@ class Projects extends RestResource {
     } = {},
   ): Promise<ProjectPreviewResponse> {
     const query = new URLSearchParams({ detail })
+    // The code owns a check's or group's whole set of private locations, so
+    // the plan removes the assignments the code doesn't declare. The deploy
+    // asks for the same pruning (see submitDeployment): the plan token covers
+    // the flag, so a preview and the deploy applying it must agree. An API
+    // that does not know the flag refuses the request.
     // Only sent when opted in, like deploy's: false is the default and the
     // endpoint's contract is easier to keep stable if the CLI omits defaults.
     if (preserveResources) {
@@ -738,6 +743,7 @@ class Projects extends RestResource {
     if (pruneRelations) {
       query.set('pruneRelations', 'true')
     }
+    query.set('prunePrivateLocations', 'true')
     // The deployed side a full preview renders refers to the status pages its
     // maintenance windows link; their versions pick the construct to name them by.
     // The alert channels and private locations it refers to by id come with
@@ -824,7 +830,8 @@ class Projects extends RestResource {
        * Apply a plan: compare every resource with what was last deployed and
        * with its current state, and write only the ones that differ. Without
        * it the deploy writes every resource. `pruneRelations` and `planToken`
-       * are refused by the API unless this is set.
+       * are refused by the API unless this is set. A planned deploy also
+       * removes the private location assignments the code does not declare.
        */
       plan?: boolean
       /**
@@ -958,10 +965,17 @@ class Projects extends RestResource {
     const preserveParam = preserveResources ? '&preserveResources=true' : ''
     const planParam = plan ? '&plan=true' : ''
     const pruneParam = pruneRelations ? '&pruneRelations=true' : ''
+    // The code owns a check's or group's whole set of private locations, so a
+    // planned deploy asks the API to remove the assignments the code doesn't
+    // declare, as every preview does. The API refuses the flag without a plan,
+    // and an API that does not know it refuses the request, so an unplanned
+    // deploy leaves it out.
+    const prunePrivateLocationsParam = plan ? '&prunePrivateLocations=true' : ''
     const tokenParam = planToken ? `&planToken=${encodeURIComponent(planToken)}` : ''
     const { data } = await this.api.post<ProjectDeployResponse | ProjectDeployment>(
       `/v1/projects/deploy?dryRun=${dryRun}&scheduleOnDeploy=${scheduleOnDeploy}`
-      + `${scopeParam}${thresholdParam}${minFrequencyParam}${preserveParam}${planParam}${pruneParam}${tokenParam}`,
+      + `${scopeParam}${thresholdParam}${minFrequencyParam}${preserveParam}${planParam}${pruneParam}`
+      + `${prunePrivateLocationsParam}${tokenParam}`,
       resources,
       { transformRequest: compressJSONPayload },
     )

@@ -39,8 +39,8 @@ export interface PlanSummaryOptions {
 /**
  * A relation the project does not manage, which this deploy will delete.
  * Checkly reports such an entry only for a relation it prunes: every private
- * location assignment the code does not declare (for a CLI version that owns
- * them), and every alert channel subscription under
+ * location assignment the code does not declare (every plan the CLI asks for
+ * prunes those), and every alert channel subscription under
  * `--prune-unmanaged-relations`. What the deploy prunes is read off these
  * entries, never off the flag.
  */
