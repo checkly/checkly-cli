@@ -192,10 +192,10 @@ export abstract class AuthCommand extends BaseCommand {
       }
 
       // With something else on offer, the yes/no question becomes a list. The
-      // cursor starts on Cancel, so Enter alone applies nothing — as the
-      // confirm's default of No did.
+      // cursor starts on Cancel unless the command says otherwise, so Enter
+      // alone applies nothing — as the confirm's default of No did.
       const choices = [
-        { title: 'Yes, apply these changes', value: 'apply' },
+        { title: preview.terminal?.applyTitle ?? 'Yes, apply these changes', value: 'apply' },
         ...alternatives.map((alternative, index) => ({ title: alternative.title, value: `alternative:${index}` })),
         { title: 'Cancel', value: 'cancel' },
       ]
@@ -204,7 +204,7 @@ export abstract class AuthCommand extends BaseCommand {
         type: 'select',
         message: question,
         choices,
-        initial: choices.length - 1,
+        initial: preview.terminal?.initialChoice === 'apply' ? 0 : choices.length - 1,
       })
       if (action === 'apply') {
         return

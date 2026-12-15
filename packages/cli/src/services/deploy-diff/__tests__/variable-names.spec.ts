@@ -4,9 +4,12 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { AlertChannel } from '../../../constructs/alert-channel.js'
+import { CheckGroupRef } from '../../../constructs/check-group-ref.js'
 import { CheckGroupV1 } from '../../../constructs/check-group-v1.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
 import { EmailAlertChannel } from '../../../constructs/email-alert-channel.js'
+import { PrivateLocation } from '../../../constructs/private-location.js'
 import { Project } from '../../../constructs/project.js'
 import { type ConstructExport, Session } from '../../../constructs/session.js'
 import { idKey } from '../import-shape.js'
@@ -185,14 +188,63 @@ describe('constructVariableNames', () => {
     expect(constructVariableNames(project, []).size).toBe(0)
   })
 
-  it('leaves out a reference construct', () => {
+  it('names a reference construct by the variable its file holds it in, exported or not', () => {
     const filePath = path.join(directory, 'groups.ts')
     fs.writeFileSync(filePath, `
-      import { CheckGroupV2 } from 'checkly/constructs'
+      import { AlertChannel, CheckGroupV2, PrivateLocation } from 'checkly/constructs'
       export const existing = CheckGroupV2.fromId(4242)
+      const onCall = AlertChannel.fromId(5)
+      export const atticLocation = PrivateLocation.fromId('pl-uuid')
+    `)
+    const group = CheckGroupV2.fromId(4242)
+    const channel = AlertChannel.fromId(5)
+    const location = PrivateLocation.fromId('pl-uuid')
+    for (const reference of [group, channel, location]) {
+      reference.checkFileAbsolutePath = filePath
+    }
+    const names = constructVariableNames(project, [])
+    expect(names.get(idKey('check-group', group.logicalId))).toBe('existing')
+    expect(names.get(idKey('alert-channel', channel.logicalId))).toBe('onCall')
+    expect(names.get(idKey('private-location', location.logicalId))).toBe('atticLocation')
+  })
+
+  it('leaves out a reference construct the code holds in no variable', () => {
+    const filePath = path.join(directory, 'api.check.ts')
+    fs.writeFileSync(filePath, `
+      import { ApiCheck, CheckGroupV2 } from 'checkly/constructs'
+      new ApiCheck('api', { name: 'API', group: CheckGroupV2.fromId(4242) })
+      const other = CheckGroupV2.fromId(17)
     `)
     const reference = CheckGroupV2.fromId(4242)
-    const exports = [{ type: 'check-group', logicalId: reference.logicalId, filePath, exportName: 'existing' }]
-    expect(constructVariableNames(project, exports).size).toBe(0)
+    reference.checkFileAbsolutePath = filePath
+    expect(constructVariableNames(project, []).size).toBe(0)
+  })
+
+  it('names an inline reference by the name another file exports a fromId() of the resource by', () => {
+    // The project keeps the first `fromId()` of a resource: here an inline one.
+    const inline = path.join(directory, 'api.check.ts')
+    fs.writeFileSync(inline, `
+      import { ApiCheck, CheckGroupV2 } from 'checkly/constructs'
+      new ApiCheck('api', { name: 'API', group: CheckGroupV2.fromId(4242) })
+    `)
+    const reference = CheckGroupV2.fromId(4242)
+    reference.checkFileAbsolutePath = inline
+    const exports = [{ type: 'check-group', logicalId: reference.logicalId, filePath: path.join(directory, 'groups.ts'), exportName: 'existing' }]
+    expect(constructVariableNames(project, exports).get(idKey('check-group', reference.logicalId))).toBe('existing')
+  })
+
+  it('names every reference construct of one resource by the first by logical id that has a name', () => {
+    const filePath = path.join(directory, 'groups.ts')
+    fs.writeFileSync(filePath, '')
+    const unnamed = new CheckGroupRef('a-ref', 4242)
+    const second = new CheckGroupRef('c-ref', 4242)
+    const first = new CheckGroupRef('b-ref', 4242)
+    const exports = [
+      { type: 'check-group', logicalId: 'c-ref', filePath, exportName: 'second' },
+      { type: 'check-group', logicalId: 'b-ref', filePath, exportName: 'first' },
+    ]
+    const names = constructVariableNames(project, exports)
+    expect([unnamed, first, second].map(({ logicalId }) => names.get(idKey('check-group', logicalId))))
+      .toEqual(['first', 'first', 'first'])
   })
 })

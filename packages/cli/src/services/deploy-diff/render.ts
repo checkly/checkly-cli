@@ -2,7 +2,7 @@ import type { Context } from '../../constructs/internal/codegen/index.js'
 import type { Project } from '../../constructs/project.js'
 import { Session } from '../../constructs/session.js'
 import { StatusPage, StatusPageRef } from '../../constructs/status-page.js'
-import { registerValidAuxiliaryStatusPages } from '../../codegen/generate.js'
+import { registerValidAuxiliaryPrivateLocationSlugs, registerValidAuxiliaryStatusPages } from '../../codegen/generate.js'
 import type { AuxiliaryResourceSync, DiffChange, DiffEntry, ResourceSync } from '../../rest/projects.js'
 import {
   blankRedacted,
@@ -12,6 +12,8 @@ import {
   type PhysicalIds,
   UNRENDERED_KEYS,
   registerProject,
+  inOrderOf,
+  isDeployedRelation,
   relationResourcesForAfter,
   relationResourcesFromBefore,
   toImportResource,
@@ -19,6 +21,7 @@ import {
 } from './import-shape.js'
 import type { Resource, ResourceType } from '../../constructs/construct-codegen.js'
 import { changedByCauseAlone, diffSides, listing, note, ruleReaches, valueAt, type RenderedLine } from './construct-diff.js'
+import { auxiliaryRelationNames, type RelationNames } from './relation-spelling.js'
 import { isShapeChangePath } from './shape-changes.js'
 import type { VariableNames } from './variable-names.js'
 
@@ -43,7 +46,6 @@ export interface RenderResourceInput {
   diff: readonly DiffEntry[]
   project: Project
   ids: PhysicalIds
-  pruneRelations: boolean
   /** The variable each construct has in the user's code; one without an entry gets a generated name. */
   variableNames?: VariableNames
   /**
@@ -57,7 +59,8 @@ export interface RenderResourceInput {
   /**
    * The preview's auxiliary resources: the status pages the deployed
    * maintenance windows link, whose versions and names the rendering refers
-   * to them by.
+   * to them by, and the names of the alert channels and private locations
+   * it refers to by id.
    */
   auxiliary?: readonly AuxiliaryResourceSync[]
 }
@@ -95,7 +98,7 @@ function originNote (change: DiffChange): string {
 
 export function renderResourceDiff (input: RenderResourceInput): RenderedLine[] {
   const { entry, local, localResources, diff, project, ids, ...options } = input
-  const { pruneRelations, variableNames, spelledOut, maxLines, auxiliary } = options
+  const { variableNames, spelledOut, maxLines, auxiliary } = options
   const lines: RenderedLine[] = []
   const changes = entry.changes ?? []
   // A secret is shown inline, masked, with `(changed)` on the element the
@@ -111,7 +114,7 @@ export function renderResourceDiff (input: RenderResourceInput): RenderedLine[] 
     lines.push(
       ...renderShown(
         shown, marked, entry, local, localResources, diff, project, ids,
-        { pruneRelations, variableNames, spelledOut, maxLines, auxiliary },
+        { variableNames, spelledOut, maxLines, auxiliary },
       ),
     )
   } catch (cause) {
@@ -157,9 +160,9 @@ function renderShown (
   diff: readonly DiffEntry[],
   project: Project,
   ids: PhysicalIds,
-  options: Pick<RenderResourceInput, 'pruneRelations' | 'variableNames' | 'spelledOut' | 'maxLines' | 'auxiliary'>,
+  options: Pick<RenderResourceInput, 'variableNames' | 'spelledOut' | 'maxLines' | 'auxiliary'>,
 ): RenderedLine[] {
-  const { pruneRelations, variableNames, spelledOut, maxLines, auxiliary } = options
+  const { variableNames, spelledOut, maxLines, auxiliary } = options
   // A secret change withholds the list it is in whole, plain siblings' edits
   // included, so the construct diff — both sides blanked — is the only place
   // such an edit shows: an entry with a secret change is rendered even when
@@ -209,13 +212,17 @@ function renderShown (
   const shaped = toImportResource(deployed.type, logicalId, local.payload, ids)
   fillUnchangedFromBefore(shaped.payload as Record<string, unknown>, before, entry.changes ?? [])
   const after: Resource = { ...shaped, payload: blankRedacted(shaped.payload, entry.redactions) }
-  const afterRelations = relationResourcesForAfter({ ids, local: localResources, entry, diff, pruneRelations })
-  const beforeRelations = relationResourcesFromBefore(type, entry.before)
+  const afterRelations = relationResourcesForAfter({ ids, local: localResources, entry, diff })
+  const beforeRelations = inOrderOf(relationResourcesFromBefore(type, entry.before), afterRelations)
   return diffSides({
     type,
     shown,
     secrets,
     marked,
+    // As `checkly pull` shows the code it changes.
+    keepFirstLine: true,
+    gapAtEnd: true,
+    openOnContent: true,
     before: {
       resource: deployed,
       relations: beforeRelations,
@@ -226,6 +233,9 @@ function renderShown (
     after: {
       resource: after,
       relations: afterRelations,
+      // The rows the deploy keeps that the code does not declare are pointed
+      // out as such.
+      declaredRelations: afterRelations.filter(relation => !isDeployedRelation(relation)),
       markFrom: change => reportedFor(change, 'local'),
       label: ' (changed)',
       textAt: change => valueAt(local.payload, change.path),
@@ -236,11 +246,18 @@ function renderShown (
       // The code is compared as it would read in the deployed project, so
       // a property its defaults supply reads as left out.
       projectDefaults: Session.projectDefaults(),
+      // An alert channel or private location rendered as `fromId(...)` is
+      // named as `checkly pull` names it, on both sides alike: by its name
+      // alone, without the slug a plan line adds to a private location's.
+      referencedNames: namesByType(auxiliaryRelationNames(auxiliary)),
       register: (context, program) => {
         // The project's own pages first: their classes are certain, and the
         // first version registered for a page is the one kept.
         registerProjectStatusPageVersions(context, project, ids)
         registerValidAuxiliaryStatusPages(context, auxiliary)
+        // A private location the code does not hold as a variable reads by
+        // its slug, as `checkly pull` writes it.
+        registerValidAuxiliaryPrivateLocationSlugs(context, auxiliary)
         registerProject(context, program, project, ids, variableNames)
       },
     },
@@ -255,4 +272,9 @@ function renderShown (
       ? [note('payload format changed (CLI upgrade)')]
       : undefined,
   })
+}
+
+/** The names of `names` by resource type, the only keys the codegen diff reads as types. */
+function namesByType (names: RelationNames): Pick<RelationNames, 'alert-channel' | 'private-location'> {
+  return { 'alert-channel': names['alert-channel'], 'private-location': names['private-location'] }
 }

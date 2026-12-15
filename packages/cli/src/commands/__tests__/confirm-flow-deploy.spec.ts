@@ -77,7 +77,9 @@ import { buildConfirmCommand } from '../../helpers/command-preview.js'
 import * as api from '../../rest/api.js'
 import { ConflictError, ValidationError } from '../../rest/errors.js'
 import {
+  type AuxiliaryResourceSync,
   type DiffEntry,
+  ProjectDeployFailedError,
   ProjectPlanStaleError,
   ProjectPlanDisabledError,
   ProjectPreviewNotSupportedError,
@@ -85,7 +87,7 @@ import {
 import { Ok } from '../../services/check-parser/package-files/result.js'
 import { parseProject } from '../../services/project-parser.js'
 import { getGitRepoRoot } from '../../services/util.js'
-import { applyWriteBack } from '../../services/write-back/plan.js'
+import { applyWriteBack, setIdentityDigest } from '../../services/write-back/plan.js'
 import { ApiCheck } from '../../constructs/api-check.js'
 import { CheckGroupV2 } from '../../constructs/check-group-v2.js'
 import { Diagnostic } from '../../constructs/diagnostics.js'
@@ -180,6 +182,15 @@ function createCommandContext (given: Record<string, unknown> = {}) {
       account: { name: 'Test Account', runtimeId: 'runtime-default' },
     },
   })
+}
+
+/**
+ * Answers the deploy's question with the code update, and the question the
+ * code update then asks, under its diff, with `confirm`.
+ */
+function chooseWriteBack (confirm = true) {
+  vi.mocked(prompts).mockImplementation(((question: { type?: string }) =>
+    Promise.resolve(question.type === 'select' ? { action: 'alternative:0' } : { confirm })) as any)
 }
 
 const repoRoot = path.resolve('/home/user/repo')
@@ -319,6 +330,19 @@ describe('deploy confirmation flow', () => {
       return JSON.parse(ctx.logged[ctx.logged.length - 1]).changes
     }
 
+    it('is followed by what the deploy keeps, without the terminal\'s marker', async () => {
+      planResolves([CHANGED, {
+        type: 'check',
+        logicalId: 'chk',
+        physicalId: 1,
+        action: 'UNCHANGED',
+        changes: [{ path: '/alertChannels/7', origin: 'unmanaged', before: { ref: 'ops' } }],
+      }])
+      expect(await changesOf(createCommandContext())).toContain('Keep the alert channel subscriptions that exist in '
+        + 'Checkly only. Pass --prune-unmanaged-relations to delete them instead, or run `npx checkly pull` to add '
+        + 'them to your code')
+    })
+
     it('is announced when the plan deletes a resource', async () => {
       planResolves([CHANGED, DELETED])
       expect(await changesOf(createCommandContext())).toContain(DELETE_LINE)
@@ -329,6 +353,21 @@ describe('deploy confirmation flow', () => {
       const changes = await changesOf(createCommandContext())
       expect(changes).not.toContain(DELETE_LINE)
       expect(changes).toContain('Update AlertChannel: ops')
+    })
+
+    it('is not announced when the plan only removes a reference, which deletes nothing', async () => {
+      vi.mocked(api.projects.preview).mockResolvedValue({
+        planToken: PLAN_TOKEN,
+        diff: [CHANGED, {
+          type: 'alert-channel', logicalId: 'alert-channel-5', physicalId: 5, action: 'DELETE', member: false,
+        }],
+        auxiliary: [{ type: 'alert-channel', physicalId: 5, payload: { id: 5, name: 'Email to on-call@example.com' } }],
+      })
+      const changes = await changesOf(createCommandContext())
+      expect(changes).not.toContain(DELETE_LINE)
+      expect(changes)
+        .toContain('Remove AlertChannel.fromId(5) (Email to on-call@example.com). The alert channel stays in Checkly')
+      expect(changes.some(line => line.startsWith('Permanently delete'))).toBe(false)
     })
 
     it('is not announced for relations a pruning deploy deletes', async () => {
@@ -747,7 +786,7 @@ describe('deploy confirmation flow', () => {
     await Deploy.prototype.run.call(ctx as any)
 
     const printed = ctx.logged.join('\n')
-    expect(printed).toContain('relation on Check chk not managed by this project, deleted by --prune-unmanaged-relations')
+    expect(printed).toContain('alert channel subscription on Check chk not managed by this project, deleted by --prune-unmanaged-relations')
     expect(printed).not.toContain('pass --prune-unmanaged-relations to delete them')
   })
 
@@ -878,6 +917,26 @@ describe('deploy confirmation in a terminal', () => {
 
   afterEach(() => {
     Session.reset()
+  })
+
+  it('says under "This will:" that the deploy keeps relations the project does not manage', async () => {
+    planResolves([{ ...CHANGED, redactions: [] }, {
+      type: 'check',
+      logicalId: 'chk',
+      physicalId: 1,
+      action: 'UNCHANGED',
+      changes: [{ path: '/alertChannels/7', origin: 'unmanaged', before: { ref: 'ops' } }],
+    }])
+    const ctx = createCommandContext()
+
+    await Deploy.prototype.run.call(ctx as any)
+
+    // The line takes the place of the plan's own hint.
+    const printed = ctx.loggedToStderr.join('\n')
+    expect(printed).not.toContain('Deploys keep them')
+    expect(printed).toContain('This will:\n')
+    expect(printed).toContain('\n  - Keep the alert channel subscriptions marked ! that exist in Checkly only. '
+      + 'Pass --prune-unmanaged-relations to delete them instead, or run `npx checkly pull` to add them to your code')
   })
 
   it('shows the rendered plan, then asks whether to apply it', async () => {
@@ -1332,6 +1391,214 @@ describe('deploy with --fail-on-drift', () => {
   })
 })
 
+describe('deploy of a private location the code does not declare', () => {
+  /** The check `chk`, unchanged but for the private location `pl-1` assigned to it in Checkly. */
+  const owner: DiffEntry = {
+    type: 'check',
+    logicalId: 'chk',
+    physicalId: 'c1',
+    action: 'UNCHANGED',
+    changes: [{ path: '/privateLocations/k1', origin: 'unmanaged', before: { privateLocation: { $id: 'pl-1' } } }],
+    before: { privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-1', checkId: 'c1' }] },
+  }
+  /** The entry of that assignment, which a Checkly API that removes such locations adds to the plan. */
+  const pruned: DiffEntry = {
+    type: 'private-location-check-assignment',
+    logicalId: 'unmanaged:pa1',
+    physicalId: 'pa1',
+    action: 'DELETE',
+    origin: 'unmanaged',
+    foldedInto: { type: 'check', logicalId: 'chk' },
+  }
+  const stranded = [{ type: 'check', logicalId: 'chk', privateLocations: ['basement'] }]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(detectCliMode).mockReturnValue('agent')
+    storeBundle.mockResolvedValue({ key: 'stored-bundle-key' })
+    vi.mocked(api.projects.deploy).mockResolvedValue({ data: { project: {} as any, diff: [] } })
+    declareProject()
+  })
+
+  afterEach(() => {
+    Session.reset()
+  })
+
+  it('says it removes the location, without --prune-unmanaged-relations', async () => {
+    planResolves([owner, pruned])
+    const ctx = createCommandContext()
+
+    await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_3')
+
+    const output = JSON.parse(ctx.logged[ctx.logged.length - 1])
+    expect(output.changes.join('\n')).not.toContain('Remove the private locations that are assigned')
+    expect(output.changes).toContain('Remove the private location pl-1, which is not in the code, from Check: chk')
+    expect(output.changes.join('\n')).not.toContain('prune-unmanaged-relations')
+    expect(output.changes.join('\n')).not.toContain('Keep the')
+  })
+
+  it('says it keeps a private location the plan does not prune, without naming --prune-unmanaged-relations', async () => {
+    // An API that does not remove such locations: no pruned entry.
+    planResolves([CHANGED, owner])
+    const ctx = createCommandContext()
+
+    await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_3')
+
+    const output = JSON.parse(ctx.logged[ctx.logged.length - 1])
+    expect(output.changes).toContain('Keep the private location assignments that exist in Checkly only. '
+      + 'Run `npx checkly pull` to add them to your code')
+    expect(output.changes.join('\n')).not.toContain('prune-unmanaged-relations')
+
+    vi.mocked(detectCliMode).mockReturnValue('interactive')
+    vi.mocked(prompts).mockResolvedValue({ confirm: true })
+    const terminal = createCommandContext()
+    await Deploy.prototype.run.call(terminal as any)
+    expect(terminal.loggedToStderr.join('\n')).toContain('\n  - Keep the private location assignments marked ! that '
+      + 'exist in Checkly only. Run `npx checkly pull` to add them to your code')
+  })
+
+  it('says under "This will:" what --prune-unmanaged-relations deletes, and shows the location removed in the plan', async () => {
+    vi.mocked(detectCliMode).mockReturnValue('interactive')
+    vi.mocked(prompts).mockResolvedValue({ confirm: true })
+    planResolves([owner, pruned])
+    const ctx = createCommandContext({ 'prune-unmanaged-relations': true })
+
+    await Deploy.prototype.run.call(ctx as any)
+
+    const printed = ctx.loggedToStderr.join('\n')
+    expect(printed).toContain('This will:\n')
+    // The plan shows the location removed; no option line restates it.
+    expect(printed).not.toContain('Remove the private locations that are assigned')
+    expect(printed).toContain('\n  - Delete the alert channel subscriptions on this project\'s checks and groups that '
+      + 'the project does not manage')
+    expect(printed).toContain('private location assignment on Check chk not in the code, removed by this deploy')
+    expect(api.projects.deploy).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['without --prune-unmanaged-relations', {}],
+    ['with --prune-unmanaged-relations, which concerns alert channel subscriptions only', { 'prune-unmanaged-relations': true }],
+  ])('counts the removal as drift under --fail-on-drift, %s', async (_, flags) => {
+    planResolves([owner, pruned])
+    const ctx = createCommandContext({ 'force': true, 'fail-on-drift': true, ...flags })
+
+    await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_1')
+
+    expect(api.projects.deploy).not.toHaveBeenCalled()
+    expect(ctx.style.longError).toHaveBeenCalledWith(
+      'This deploy would overwrite changes made in Checkly to 1 resource, so nothing was deployed.',
+      expect.stringContaining('- Check: chk was changed in Checkly (/privateLocations); this deploy would overwrite it'),
+    )
+  })
+
+  it('prints the refusal of an asynchronous deployment that Checkly fails, every line of it', async () => {
+    // A deploy Checkly refuses after planning it itself: the deployment ends
+    // FAILED, and its error message is printed as Checkly wrote it.
+    planResolves([owner, pruned])
+    const message = [
+      'Deploying would leave 1 check with no location. The private locations below are assigned in Checkly but not '
+      + 'in your code, so the deploy removes them, and a check with no location runs from Checkly\'s default public '
+      + 'location:',
+      '- check \'chk\': private location \'basement\'',
+      'Add each private location to its check or group in your code, or give the check a location.',
+    ].join('\n')
+    vi.mocked(api.projects.deploy).mockRejectedValue(new ProjectDeployFailedError(message))
+    const ctx = createCommandContext({ force: true })
+
+    await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_1')
+
+    const [title, error] = vi.mocked(ctx.style.longError).mock.calls[0]
+    expect(title).toBe('Your project could not be deployed.')
+    expect((error as Error).message).toBe(message)
+  })
+
+  describe('that would leave a check with no location', () => {
+    function strandedPlan () {
+      vi.mocked(api.projects.preview).mockResolvedValue({ planToken: PLAN_TOKEN, diff: [owner, pruned], stranded })
+    }
+    const TITLE = 'Removing the private locations that are not in the code would leave 1 check with no location. '
+      + 'Nothing was deployed.'
+
+    it('is named by the preview, which deploys nothing and offers no token', async () => {
+      strandedPlan()
+      const ctx = createCommandContext({ preview: true })
+
+      await Deploy.prototype.run.call(ctx as any)
+
+      const printed = ctx.logged.join('\n')
+      expect(printed).toContain('Removing the private locations that are not in the code would leave 1 check with no '
+        + 'location.\n  - Check chk would lose private location \'basement\'\n')
+      expect(printed).not.toContain('--plan-token')
+      expect(ctx.exit).not.toHaveBeenCalled()
+      expect(api.projects.deploy).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['an agent', {}, 'agent' as const],
+      ['a forced run', { force: true }, 'interactive' as const],
+    ])('is refused for %s, before anything is asked or uploaded', async (_, flags, mode) => {
+      vi.mocked(detectCliMode).mockReturnValue(mode)
+      strandedPlan()
+      const ctx = createCommandContext(flags)
+
+      await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_1')
+
+      expect(ctx.style.longError).toHaveBeenCalledWith(TITLE, [
+        '- Check chk would lose private location \'basement\'',
+        '',
+        'A check with no location would run from Checkly\'s default public location, so Checkly refuses such a '
+        + 'deploy. To keep the private locations, run `npx checkly pull`, which adds them to your code. '
+        + 'Or give each check a location in your code.',
+      ].join('\n'))
+      expect(ctx.logged.join('\n')).not.toContain('"status"')
+      expect(prompts).not.toHaveBeenCalled()
+      expect(storeBundle).not.toHaveBeenCalled()
+      expect(api.projects.deploy).not.toHaveBeenCalled()
+    })
+
+    it('is reported in the dry run\'s envelope, which exits as a dry run does', async () => {
+      strandedPlan()
+      const ctx = createCommandContext({ 'dry-run': true })
+
+      await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
+
+      const output = JSON.parse(ctx.logged[ctx.logged.length - 1])
+      expect(output.status).toBe('dry_run')
+      expect(output.preview.stranded).toEqual(stranded)
+      expect(output.preview.planToken).toBe(PLAN_TOKEN)
+      expect(api.projects.deploy).not.toHaveBeenCalled()
+    })
+
+    it('is refused in a terminal without asking when the code cannot take the location', async () => {
+      // The check is not in the project, so there is nothing to write it into.
+      vi.mocked(detectCliMode).mockReturnValue('interactive')
+      strandedPlan()
+      const ctx = createCommandContext()
+
+      await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_1')
+
+      expect(ctx.style.longError).toHaveBeenCalledWith(TITLE, expect.any(String))
+      expect(prompts).not.toHaveBeenCalled()
+      expect(api.projects.deploy).not.toHaveBeenCalled()
+    })
+
+    it('is refused when the plan made again after a stale one would leave a check with no location', async () => {
+      vi.mocked(api.projects.preview)
+        .mockResolvedValueOnce({ planToken: PLAN_TOKEN, diff: [CHANGED] })
+        .mockResolvedValueOnce({ planToken: 'v1.BBBBBBBBBBBBBBBBBBBBBB', diff: [owner, pruned], stranded })
+      vi.mocked(api.projects.deploy)
+        .mockRejectedValueOnce(new ProjectPlanStaleError('The project changed since the preview.', []))
+      const ctx = createCommandContext({ force: true })
+
+      await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_1')
+
+      expect(api.projects.preview).toHaveBeenCalledTimes(2)
+      expect(api.projects.deploy).toHaveBeenCalledOnce()
+      expect(ctx.style.longError).toHaveBeenCalledWith(TITLE, expect.stringContaining('- Check chk would lose'))
+    })
+  })
+})
+
 describe('deploy confirmCommand', () => {
   it('echoes only the flags the user typed', async () => {
     expect(await confirmCommandFor([])).toBe('npx checkly deploy --force')
@@ -1425,7 +1692,7 @@ new ApiCheck('api', {
 
   it('offers to update the code when a resource was edited in Checkly, and does so instead of deploying', async () => {
     planResolves([remoteEdit])
-    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    chooseWriteBack()
     const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
     const ctx = createCommandContext()
 
@@ -1451,14 +1718,19 @@ new ApiCheck('api', {
   frequency: Frequency.EVERY_5M,
 })
 `)
-    const printed = ctx.logged.join('\n')
-    // The construct's source as it was against as it is now, under the header
-    // the plan gave the resource. A property the code does not set is added
-    // the way `checkly import` spells it, and the helper it needs is imported,
-    // which the file's import lines show first.
-    expect(printed).toContain([
-      'Updated your code · 2 properties in 1 file',
-      '',
+    // Asked again under the code diff, which goes to stderr with the question.
+    expect(vi.mocked(prompts).mock.calls[1][0]).toMatchObject({
+      type: 'confirm',
+      message: 'Write these changes to your code?',
+    })
+    const asked = ctx.loggedToStderr.join('\n')
+    // The construct's source as it is against as the update leaves it, under
+    // the header the plan gave the resource. A property the code does not set
+    // is added the way `checkly import` spells it, and the helper it needs is
+    // imported, which the file's import lines show first.
+    expect(asked).toContain('Code update preview · My Project ← account Test Account\n\n2 properties in 1 file to update\n')
+    expect(asked).toContain('replaced or removed by this update')
+    expect(asked).toContain([
       '~ ApiCheck api  api.check.ts',
       '  - import { ApiCheck } from \'checkly/constructs\'',
       '  + import { ApiCheck, Frequency } from \'checkly/constructs\'',
@@ -1471,7 +1743,7 @@ new ApiCheck('api', {
       '    })',
       '',
     ].join('\n'))
-    expect(printed).toContain('Nothing was deployed.')
+    expect(ctx.logged.join('\n')).toContain('Updated 2 properties in 1 file. Nothing was deployed.')
     expect(ctx.loggedToStderr).toContain('Review with `git diff`, then run `npx checkly deploy` again.')
     expect(storeBundle).not.toHaveBeenCalled()
     expect(api.projects.deploy).not.toHaveBeenCalled()
@@ -1517,11 +1789,25 @@ new ApiCheck('api', {
     expect(vi.mocked(prompts).mock.calls[0][0]).toMatchObject({ type: 'confirm' })
   })
 
+  it('writes nothing when the user declines the code diff', async () => {
+    planResolves([remoteEdit])
+    chooseWriteBack(false)
+    const ctx = createCommandContext()
+
+    await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
+
+    expect(ctx.loggedToStderr.join('\n')).toContain('2 properties in 1 file to update')
+    expect(applyWriteBack).not.toHaveBeenCalled()
+    expect(await fs.readFile(path.join(dir, 'api.check.ts'), 'utf8')).toBe(SOURCE)
+    expect(ctx.logged.join('\n')).toContain('Nothing was changed. Nothing was deployed.')
+    expect(api.projects.deploy).not.toHaveBeenCalled()
+  })
+
   it('lists what it could not update and changes nothing when nothing applies after all', async () => {
     // A writable path that turns out unwritable only once the file is read.
     await fs.writeFile(path.join(dir, 'api.check.ts'), SOURCE.replace('name: \'API\'', 'name: title'), 'utf8')
     planResolves([{ ...remoteEdit, changes: [remoteEdit.changes![0]] }])
-    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    chooseWriteBack()
     const ctx = createCommandContext()
 
     await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
@@ -1536,7 +1822,7 @@ new ApiCheck('api', {
 
   it('reports a write that fails as an error, after listing nothing as updated', async () => {
     planResolves([remoteEdit])
-    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    chooseWriteBack()
     vi.mocked(applyWriteBack).mockRejectedValueOnce(new Error('Could not write api.check.ts: EACCES. No file was changed.'))
     const ctx = createCommandContext()
 
@@ -1551,10 +1837,10 @@ new ApiCheck('api', {
     expect(api.projects.deploy).not.toHaveBeenCalled()
   })
 
-  // An alert channel subscribed in Checkly: a reference this tool does not write.
+  // A setting changed in Checkly that this tool does not write.
   const withRefusedChange: DiffEntry = {
     ...remoteEdit,
-    changes: [...remoteEdit.changes!, { path: '/alertChannels/ops', origin: 'remote', after: { $ref: 'ops' } }],
+    changes: [...remoteEdit.changes!, { path: '/runParallel', origin: 'remote', before: false, after: true }],
   }
 
   it('writes a group Checkly moved the check to, importing the file that exports it', async () => {
@@ -1574,7 +1860,7 @@ export const backendGroup = new CheckGroupV2('backend', { name: 'Backend' })
       },
       { type: 'check-group', logicalId: 'backend', physicalId: 42, action: 'UNCHANGED', changes: [] },
     ])
-    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    chooseWriteBack()
     const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
     const ctx = createCommandContext()
 
@@ -1593,8 +1879,8 @@ new ApiCheck('api', {
   group: backendGroup,
 })
 `)
-    const printed = ctx.logged.join('\n')
-    expect(printed).toContain('Updated your code · 1 property in 1 file')
+    const printed = ctx.loggedToStderr.join('\n')
+    expect(printed).toContain('1 property in 1 file to update')
     expect(printed).toContain('  +   group: backendGroup,')
     expect(printed).toContain([
       '    import { ApiCheck } from \'checkly/constructs\'',
@@ -1605,34 +1891,35 @@ new ApiCheck('api', {
 
   it('lists what it could not update under what it updated', async () => {
     planResolves([withRefusedChange])
-    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    chooseWriteBack()
     const ctx = createCommandContext()
 
     await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
 
-    const printed = ctx.logged.join('\n')
-    const updated = printed.indexOf('Updated your code · 2 properties in 1 file')
-    const notUpdated = printed.indexOf('Not updated · edit these by hand')
-    expect(updated).toBeGreaterThan(-1)
-    expect(notUpdated).toBeGreaterThan(updated)
-    expect(printed).toContain('\n    alertChannels.ops  references another resource\n')
-    expect(printed.indexOf('Nothing was deployed.')).toBeGreaterThan(notUpdated)
+    // Both before the question, the diff first.
+    const asked = ctx.loggedToStderr.join('\n')
+    const updating = asked.indexOf('2 properties in 1 file to update')
+    const notUpdated = asked.indexOf('Not updated · edit these by hand')
+    expect(updating).toBeGreaterThan(-1)
+    expect(notUpdated).toBeGreaterThan(updating)
+    expect(asked).toContain('\n    runParallel  not a property this tool can update\n')
+    expect(ctx.logged.join('\n')).toContain('Updated 2 properties in 1 file. Nothing was deployed.')
   })
 
-  it('still lists what has to be edited by hand when the write fails', async () => {
+  it('lists what has to be edited by hand once when the write fails', async () => {
     planResolves([withRefusedChange])
-    vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
+    chooseWriteBack()
     vi.mocked(applyWriteBack).mockRejectedValueOnce(new Error('Could not write api.check.ts: EACCES. No file was changed.'))
     const ctx = createCommandContext()
 
     await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_1')
 
-    // Part of the error report: stderr.
+    // Listed once, above the question, and the error report on stderr.
     const printed = ctx.loggedToStderr.join('\n')
-    expect(printed).toContain('Not updated · edit these by hand')
+    expect(printed.split('Not updated · edit these by hand')).toHaveLength(2)
     expect(printed).toContain('Nothing was deployed.')
     expect(ctx.logged.join('\n')).not.toContain('Nothing was deployed.')
-    expect(`${printed}\n${ctx.logged.join('\n')}`).not.toContain('Updated your code')
+    expect(ctx.logged.join('\n')).not.toContain('Updated')
   })
 
   it('asks the plain yes/no question when nothing was edited in Checkly', async () => {
@@ -1665,6 +1952,231 @@ new ApiCheck('api', {
 
     expect(prompts).not.toHaveBeenCalled()
     expect(api.projects.deploy).toHaveBeenCalledOnce()
+  })
+
+  it('offers the code update when the plan would leave a check with no location, and makes it instead', async () => {
+    const key = setIdentityDigest({ $id: 'pl-1' }).slice(0, 6)
+    vi.mocked(api.projects.preview).mockResolvedValue({
+      planToken: PLAN_TOKEN,
+      diff: [
+        {
+          ...remoteEdit,
+          action: 'UNCHANGED',
+          changes: [{ path: `/privateLocations/${key}`, origin: 'unmanaged', before: { privateLocation: { $id: 'pl-1' } } }],
+          before: { ...remoteEdit.before, privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-1', checkId: 'a1' }] },
+        },
+        {
+          type: 'private-location-check-assignment',
+          logicalId: 'unmanaged:pa1',
+          physicalId: 'pa1',
+          action: 'DELETE',
+          origin: 'unmanaged',
+          foldedInto: { type: 'check', logicalId: 'api' },
+        },
+      ],
+      stranded: [{ type: 'check', logicalId: 'api', privateLocations: ['basement'] }],
+    })
+    // The update, then the question it asks under its code diff.
+    const answer = (confirm: boolean) => vi.mocked(prompts).mockImplementation(((question: { type?: string }) =>
+      Promise.resolve(question.type === 'select' ? { action: 'update' } : { confirm })) as any)
+    answer(true)
+    const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
+    const ctx = createCommandContext()
+
+    try {
+      await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
+    } finally {
+      spy.mockRestore()
+    }
+
+    expect(ctx.style.longError).toHaveBeenCalledWith(
+      expect.stringContaining('would leave 1 check with no location'),
+      expect.stringContaining('- ApiCheck api would lose private location \'basement\''),
+    )
+    // The code update is offered, so the way out names it.
+    expect(vi.mocked(ctx.style.longError).mock.calls[0][1]).toContain(
+      'run `npx checkly pull`, which adds them to your code, or update your code below. ')
+    expect(vi.mocked(prompts).mock.calls[0][0]).toMatchObject({
+      type: 'select',
+      message: 'Update your code instead?',
+      choices: [
+        { title: 'Update my code with the changes made in Checkly (deploys nothing)', value: 'update' },
+        { title: 'Cancel', value: 'cancel' },
+      ],
+      initial: 0,
+    })
+    expect(await fs.readFile(path.join(dir, 'api.check.ts'), 'utf8')).toContain('PrivateLocation.fromId(\'pl-1\')')
+    expect(storeBundle).not.toHaveBeenCalled()
+    expect(api.projects.deploy).not.toHaveBeenCalled()
+
+    // Cancelled, or the code diff declined, the deploy stays refused.
+    vi.mocked(prompts).mockResolvedValue({ action: 'cancel' })
+    const cancelled = createCommandContext()
+    await expect(Deploy.prototype.run.call(cancelled as any)).rejects.toThrow('EXIT_1')
+    answer(false)
+    const declined = createCommandContext()
+    await expect(Deploy.prototype.run.call(declined as any)).rejects.toThrow('EXIT_1')
+    expect(api.projects.deploy).not.toHaveBeenCalled()
+  })
+
+  it('refuses without offering the code update when it would not write the location the check would lose', async () => {
+    // The check's private locations are a variable, which the update cannot
+    // edit, while its name, changed in Checkly, it can.
+    const file = path.join(dir, 'api.check.ts')
+    const source = `import { ApiCheck } from 'checkly/constructs'
+
+const locations: string[] = []
+
+new ApiCheck('api', {
+  name: 'API',
+  request: { url: 'https://example.com', method: 'GET' },
+  privateLocations: locations,
+})
+`
+    await fs.writeFile(file, source, 'utf8')
+    const key = setIdentityDigest({ $id: 'pl-1' }).slice(0, 6)
+    vi.mocked(api.projects.preview).mockResolvedValue({
+      planToken: PLAN_TOKEN,
+      diff: [
+        {
+          ...remoteEdit,
+          changes: [
+            { path: '/name', origin: 'remote', before: 'API', after: 'API renamed' },
+            { path: `/privateLocations/${key}`, origin: 'unmanaged', before: { privateLocation: { $id: 'pl-1' } } },
+          ],
+          before: { ...remoteEdit.before, privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-1', checkId: 'a1' }] },
+        },
+        {
+          type: 'private-location-check-assignment',
+          logicalId: 'unmanaged:pa1',
+          physicalId: 'pa1',
+          action: 'DELETE',
+          origin: 'unmanaged',
+          foldedInto: { type: 'check', logicalId: 'api' },
+        },
+      ],
+      stranded: [{ type: 'check', logicalId: 'api', privateLocations: ['basement'] }],
+    })
+    const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
+    const ctx = createCommandContext()
+
+    try {
+      await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_1')
+    } finally {
+      spy.mockRestore()
+    }
+
+    expect(prompts).not.toHaveBeenCalled()
+    const [, body] = vi.mocked(ctx.style.longError).mock.calls[0]
+    expect(body).toContain('run `npx checkly pull`, which adds them to your code. ')
+    expect(body).not.toContain('update your code below')
+    expect(await fs.readFile(file, 'utf8')).toBe(source)
+    expect(api.projects.deploy).not.toHaveBeenCalled()
+  })
+
+  describe('of a channel added in Checkly to a plan with nothing to apply', () => {
+    /** The check, unchanged but for a channel the project does not manage, which Checkly holds as `activated`. */
+    const addedInCheckly = (activated = true): DiffEntry => ({
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'a1',
+      action: 'UNCHANGED',
+      changes: [{
+        path: `/alertChannels/${setIdentityDigest({ $id: '99' }).slice(0, 6)}`,
+        origin: 'unmanaged',
+        before: { alertChannel: { $id: 99 }, activated },
+      }],
+    })
+
+    function nothingToApply (diff: DiffEntry[], auxiliary?: AuxiliaryResourceSync[]) {
+      vi.mocked(api.projects.preview).mockResolvedValue({ planToken: PLAN_TOKEN, diff, auxiliary })
+      vi.mocked(api.projects.deploy).mockResolvedValue({ data: { project: {} as any, diff } })
+    }
+
+    it('asks whether to deploy, starting on the deploy, and records the deployment', async () => {
+      nothingToApply([addedInCheckly()])
+      vi.mocked(prompts).mockResolvedValue({ action: 'apply' })
+      const ctx = createCommandContext()
+
+      await Deploy.prototype.run.call(ctx as any)
+
+      expect(vi.mocked(prompts).mock.calls[0][0]).toMatchObject({
+        type: 'select',
+        message: 'Deploy?',
+        choices: [
+          { title: 'Yes, deploy (records the deployment, changes nothing in Checkly)', value: 'apply' },
+          { title: 'Update my code with the changes made in Checkly (deploys nothing)', value: 'alternative:0' },
+          { title: 'Cancel', value: 'cancel' },
+        ],
+        initial: 0,
+      })
+      // The plan is the question's context, so it goes to stderr with it.
+      const asked = ctx.loggedToStderr.join('\n')
+      expect(asked).toContain('      ! alertChannels: AlertChannel.fromId(99)')
+      expect(asked).toContain('No changes.')
+      expect(await fs.readFile(path.join(dir, 'api.check.ts'), 'utf8')).toBe(SOURCE)
+      expect(api.projects.deploy).toHaveBeenCalledOnce()
+      expect(vi.mocked(api.projects.deploy).mock.calls[0][1]).toMatchObject({ plan: true, planToken: PLAN_TOKEN })
+      expect(ctx.style.actionStart).toHaveBeenCalledWith('Recording the deployment')
+    })
+
+    it('updates the code instead, deploying nothing', async () => {
+      nothingToApply([addedInCheckly()], [{ type: 'alert-channel', physicalId: 99, payload: { id: 99, name: 'On-call Slack' } }])
+      chooseWriteBack()
+      const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
+      const ctx = createCommandContext()
+
+      try {
+        await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
+      } finally {
+        spy.mockRestore()
+      }
+
+      // The list the code did not set is written one element per line, each
+      // `fromId()` named as Checkly names it.
+      expect(await fs.readFile(path.join(dir, 'api.check.ts'), 'utf8'))
+        .toContain('  alertChannels: [\n    AlertChannel.fromId(99), // On-call Slack\n  ],\n')
+      expect(storeBundle).not.toHaveBeenCalled()
+      expect(api.projects.deploy).not.toHaveBeenCalled()
+    })
+
+    it('asks nobody when the code cannot take it, an agent or a forced run, as before', async () => {
+      const runs: Array<[DiffEntry, Record<string, unknown>, 'interactive' | 'agent' | 'ci']> = [
+        // Added switched off: the code has no spelling for it.
+        [addedInCheckly(false), {}, 'interactive'],
+        [addedInCheckly(), {}, 'agent'],
+        [addedInCheckly(), {}, 'ci'],
+        [addedInCheckly(), { force: true }, 'interactive'],
+      ]
+      for (const [entry, flags, mode] of runs) {
+        vi.clearAllMocks()
+        vi.mocked(detectCliMode).mockReturnValue(mode)
+        vi.mocked(api.projects.deploy).mockResolvedValue({ data: { project: {} as any, diff: [entry] } })
+        planResolves([entry])
+        const ctx = createCommandContext(flags)
+
+        await Deploy.prototype.run.call(ctx as any)
+
+        expect(prompts).not.toHaveBeenCalled()
+        expect(ctx.exit).not.toHaveBeenCalled()
+        expect(ctx.logged.join('\n')).toContain('No changes.')
+        expect(ctx.logged.join('\n')).not.toContain('confirmation_required')
+        expect(api.projects.deploy).toHaveBeenCalledOnce()
+      }
+    })
+
+    it('keeps the dry_run envelope in a terminal, asking nothing', async () => {
+      nothingToApply([addedInCheckly()])
+      const ctx = createCommandContext({ 'dry-run': true })
+
+      await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_0')
+
+      expect(prompts).not.toHaveBeenCalled()
+      const output = JSON.parse(ctx.logged[ctx.logged.length - 1])
+      expect(output.status).toBe('dry_run')
+      expect(output.preview.planToken).toBe(PLAN_TOKEN)
+      expect(api.projects.deploy).not.toHaveBeenCalled()
+    })
   })
 })
 
@@ -2068,21 +2580,27 @@ describe('deploy of a plan with nothing to apply', () => {
     })
   })
 
-  it('still warns about relations the project does not manage, without asking', async () => {
+  it('still warns about relations the project does not manage, naming them, without asking', async () => {
+    // In a terminal too: a check the project does not declare has no code to update.
+    vi.mocked(detectCliMode).mockReturnValue('interactive')
     nothingToApply([{
       type: 'check',
       logicalId: 'chk',
       physicalId: 1,
       action: 'UNCHANGED',
-      changes: [{ path: '/alertChannels/7', origin: 'unmanaged', before: { ref: 'ops' } }],
+      changes: [{ path: '/alertChannels/k7', origin: 'unmanaged', before: { alertChannel: { $id: 7 }, activated: true } }],
     }])
     const ctx = createCommandContext()
 
     await Deploy.prototype.run.call(ctx as any)
 
+    expect(prompts).not.toHaveBeenCalled()
     const printed = ctx.logged.join('\n')
-    expect(printed).toMatch(/^ {2}! Check {2}chk {2}has alert channels or private locations this project does not/m)
-    expect(printed).toContain('No changes. The 1 resource in account "Test Account" matches your code.')
+    expect(printed).toMatch(/^ {2}! Check {2}chk {2}keeps alert channel subscriptions added in Checkly$/m)
+    expect(printed).toContain('      ! alertChannels: AlertChannel.fromId(7)')
+    expect(printed).toContain('Deploys keep them: `npx checkly pull` adds them to your code')
+    // The check differs from the code by the relation, so it is not counted as matching it.
+    expect(printed).toMatch(/^No changes\.$/m)
     expect(api.projects.deploy).toHaveBeenCalledOnce()
   })
 

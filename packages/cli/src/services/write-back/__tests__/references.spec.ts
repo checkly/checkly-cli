@@ -3,6 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { AlertChannel } from '../../../constructs/alert-channel.js'
+import { CheckGroupRef } from '../../../constructs/check-group-ref.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
 import { EmailAlertChannel } from '../../../constructs/email-alert-channel.js'
 import { PrivateLocation } from '../../../constructs/private-location.js'
@@ -17,7 +19,7 @@ import type { GeneratedFile } from '../../../sourcegen/index.js'
 import type { Context } from '../../../constructs/internal/codegen/index.js'
 import { applyEdits } from '../apply-edits.js'
 import { WriteBackReferences } from '../references.js'
-import { findConstructOptions, parseSource, WriteBackSkipped } from '../source-file.js'
+import { findConstructOptions, findDeclarationOf, parseSource, WriteBackSkipped } from '../source-file.js'
 import { valueForCheckGroupFromId } from '../../../constructs/check-group-codegen.js'
 
 /**
@@ -164,6 +166,29 @@ describe('WriteBackReferences', () => {
     expect(classify(2)).toMatchObject({ kind: 'variable', friend: { logicalId: 'frontend', exportName: 'frontendGroup' } })
     expect(classify('svc-uuid', 'status-page-service'))
       .toMatchObject({ kind: 'variable', friend: { logicalId: 'service', exportName: 'checkout' } })
+  })
+
+  it('refers to a reference construct another file exports by its export name, and never counts it a member', async () => {
+    await declare('locations.ts', `import { PrivateLocation } from 'checkly/constructs'
+
+export const atticLocation = PrivateLocation.fromId('pl-attic')
+const hiddenLocation = PrivateLocation.fromId('pl-hidden')
+`, () => {
+      PrivateLocation.fromId('pl-attic')
+      PrivateLocation.fromId('pl-hidden')
+    })
+    const withReferences = new WriteBackReferences({ diff: [], project, cwd: dir })
+    const { source, options } = edited()
+    const classifyLocation = (id: string) => withReferences.classify('private-location', id, source, options.range[0])
+    expect(classifyLocation('pl-attic')).toMatchObject({
+      kind: 'variable',
+      friend: { logicalId: 'private-location-pl-attic', exportName: 'atticLocation', className: 'PrivateLocationRef' },
+    })
+    // Not exported: written as the reference, not refused.
+    expect(classifyLocation('pl-hidden')).toEqual({ kind: 'fromId' })
+    expect(withReferences.isMember('private-location', 'pl-attic')).toBe(false)
+    expect(withReferences.forConstruct(source, options).friends.map(({ exportName }) => exportName))
+      .toContain('atticLocation')
   })
 
   it('refers to a construct declared above in the edited file by its variable, exported or not', () => {
@@ -558,5 +583,32 @@ new ApiCheck('api', {
       'CheckGroupV2 \'kept\' is the default export of \'./kept\', which this CommonJS file would have to require;'
       + ' export it by name from \'./kept\' too and deploy again to write this change, or edit the reference by hand',
     ])
+  })
+})
+
+describe('findDeclarationOf', () => {
+  const declarationIn = (text: string, construct: Parameters<typeof findDeclarationOf>[1]) =>
+    findDeclarationOf(parseSource(path.join(dir, 'refs.ts'), text), construct)
+
+  it('finds a reference declared by its own constructor with its logical id', () => {
+    const reference = new CheckGroupRef('shared-ref', 4242)
+    expect(declarationIn(`import { CheckGroupRef } from 'checkly/constructs'
+export const shared = new CheckGroupRef('shared-ref', 4242)
+`, reference)).toMatchObject({ variable: 'shared', exported: true })
+  })
+
+  it('finds a reference declared by fromId() on any class of its type, by a number or a string id', () => {
+    const channel = AlertChannel.fromId(5)
+    expect(declarationIn(`import { EmailAlertChannel } from 'checkly/constructs'
+const onCall = EmailAlertChannel.fromId(5)
+`, channel)).toMatchObject({ variable: 'onCall', exported: false })
+    expect(declarationIn(`import { AlertChannel, CheckGroupV2 } from 'checkly/constructs'
+const other = AlertChannel.fromId(6)
+const group = CheckGroupV2.fromId(5)
+`, channel)).toBeUndefined()
+    const location = PrivateLocation.fromId('pl-uuid')
+    expect(declarationIn(`import { PrivateLocation } from 'checkly/constructs'
+export const attic = PrivateLocation.fromId('pl-uuid')
+`, location)).toMatchObject({ variable: 'attic', exported: true })
   })
 })

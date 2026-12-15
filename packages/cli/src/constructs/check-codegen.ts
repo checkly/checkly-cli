@@ -14,7 +14,7 @@ import { RetryStrategyResource, valueForRetryStrategy } from './retry-strategy-c
 import { TcpMonitorCodegen, TcpMonitorResource } from './tcp-monitor-codegen.js'
 import { UrlMonitorCodegen, UrlMonitorResource } from './url-monitor-codegen.js'
 import { valueForPrivateLocationReference } from './private-location-codegen.js'
-import { valueForAlertChannelFromId } from './alert-channel-codegen.js'
+import { valueForAlertChannelReference } from './alert-channel-codegen.js'
 import { DnsMonitorCodegen, DnsMonitorResource } from './dns-monitor-codegen.js'
 import { IcmpMonitorCodegen, IcmpMonitorResource } from './icmp-monitor-codegen.js'
 import { GrpcMonitorCodegen, GrpcMonitorResource } from './grpc-monitor-codegen.js'
@@ -333,23 +333,7 @@ export function buildCheckProps (
   } else {
     builder.array('alertChannels', builder => {
       for (const alertChannelId of alertChannelIds) {
-        try {
-          const alertChannelVariable = context.lookupAlertChannel(alertChannelId)
-          const id = context.importVariable(alertChannelVariable, genfile)
-          builder.value(id)
-        } catch {
-          try {
-            const alertChannelVariable = context.lookupFriendAlertChannel(alertChannelId)
-            const id = context.importFriendVariable(alertChannelVariable, genfile)
-            builder.value(id)
-          } catch {
-            builder.value(valueForAlertChannelFromId(
-              genfile,
-              alertChannelId,
-              context.referencedName('alert-channel', alertChannelId),
-            ))
-          }
-        }
+        builder.value(valueForAlertChannelReference(genfile, alertChannelId, context))
       }
     })
   }

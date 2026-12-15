@@ -4,6 +4,7 @@ import type { TSESTree } from '@typescript-eslint/types'
 
 import * as constructs from '../../constructs/index.js'
 import type { Construct } from '../../constructs/construct.js'
+import { singleLineCommentText } from '../../sourcegen/index.js'
 import { loadOxcParser, parseWithOxc, type ParseSync } from '../oxc-parser.js'
 
 /**
@@ -266,6 +267,30 @@ export function localBinding (program: TSESTree.Program, name: string): string |
 }
 
 /**
+ * A member to append to a list: its text, and the text of a line comment
+ * to write after it (and after the comma that separates it from the next)
+ * where the member ends a line.
+ */
+export interface ListMember {
+  text: string
+  comment?: string
+}
+
+/** A list member as a `ListMember`. */
+export const listMember = (member: string | ListMember): ListMember =>
+  typeof member === 'string' ? { text: member } : member
+
+/**
+ * ` // <comment>`, its text made safe for a line comment
+ * (`singleLineCommentText`: a line break would end the comment and turn the
+ * rest into code), or nothing for no comment or one that is empty then.
+ */
+export function lineComment (comment: string | undefined): string {
+  const text = comment === undefined ? '' : singleLineCommentText(comment)
+  return text === '' ? '' : ` // ${text}`
+}
+
+/**
  * The splice that appends `members` to a multi-line list after its last
  * member: one per line at `indentation`, after the line the last member
  * (or its comma) ends on, so a comment on that line stays with that
@@ -273,12 +298,15 @@ export function localBinding (program: TSESTree.Program, name: string): string |
  * go right after the member's comma rather than into the comment. The
  * trailing comma is kept when the list has one, and added to the last
  * member when it has none; `close` is the offset of the closing bracket.
+ * A member's comment follows its comma, and is left out when the new lines
+ * are not followed by a line break of the list's own (the closing bracket
+ * or a comment share the last member's line), since it would swallow them.
  */
 export function appendAfterLast (
   source: ParsedSource,
   last: Node,
   close: number,
-  members: readonly string[],
+  members: readonly (string | ListMember)[],
   indentation: string,
   lineEnding: string,
 ): Splice {
@@ -292,13 +320,17 @@ export function appendAfterLast (
   const straddles = gapTokens(source, last.range[1], close)
     .some(token => token.range[0] < lineEnd && token.range[1] > lineEnd)
   const at = straddles ? afterMember : lineEnd
-  const lines = members.map(member => `${lineEnding}${indentation}${member}`).join(',')
+  const endsLine = !straddles && breakAt !== -1 && breakAt < close
+  const lines = members.map(listMember).map((member, index) => {
+    const separator = index < members.length - 1 || comma !== undefined ? ',' : ''
+    return `${lineEnding}${indentation}${member.text}${separator}${endsLine ? lineComment(member.comment) : ''}`
+  }).join('')
   if (comma === undefined) {
     // The comma goes on the member; whatever sat between it and the line
     // end (a comment) is kept, and the new lines follow.
     return { start: last.range[1], end: at, text: `,${text.slice(last.range[1], at)}${lines}` }
   }
-  return { start: at, end: at, text: `${lines},` }
+  return { start: at, end: at, text: lines }
 }
 
 export function isChecklyRequire (node: Node | null | undefined): boolean {
@@ -388,9 +420,24 @@ export function findConstructDeclaration (
   { program }: ParsedSource,
   logicalId: string,
   exportedNames: ReadonlySet<string>,
-): { variable: string, exported: boolean, end: number } | undefined {
+): ConstructDeclaration | undefined {
   const locals = checklyBindings(program, exportedNames)
-  const found: { variable: string, exported: boolean, end: number }[] = []
+  return findTopLevelDeclaration(program, init => isConstructCall(init, locals, logicalId))
+}
+
+/** A top-level variable declaration of a construct: its name, whether `export const` declares it, and where its declarator ends. */
+export interface ConstructDeclaration {
+  variable: string
+  exported: boolean
+  end: number
+}
+
+/** The one top-level variable declaration whose initialiser `matches`; none when there is none or several. */
+function findTopLevelDeclaration (
+  program: TSESTree.Program,
+  matches: (init: Node | null) => boolean,
+): ConstructDeclaration | undefined {
+  const found: ConstructDeclaration[] = []
   for (const statement of program.body) {
     const exported = statement.type === 'ExportNamedDeclaration'
     const declaration = exported ? statement.declaration : statement
@@ -398,7 +445,7 @@ export function findConstructDeclaration (
       continue
     }
     for (const { id, init, range } of declaration.declarations) {
-      if (id.type === 'Identifier' && isConstructCall(init, locals, logicalId)) {
+      if (id.type === 'Identifier' && matches(init)) {
         found.push({ variable: id.name, exported, end: range[1] })
       }
     }
@@ -406,13 +453,63 @@ export function findConstructDeclaration (
   return found.length === 1 ? found[0] : undefined
 }
 
-/** The name of the variable `findConstructDeclaration` finds. */
-export function findConstructVariable (
-  source: ParsedSource,
-  logicalId: string,
-  exportedNames: ReadonlySet<string>,
-): string | undefined {
-  return findConstructDeclaration(source, logicalId, exportedNames)?.variable
+/**
+ * The names `checkly/constructs` exports for the classes whose `fromId()`
+ * makes a reference of `type`: `AlertChannel` and each of its subclasses for
+ * an alert channel, `PrivateLocation` for a private location.
+ */
+function fromIdClassNamesOf (type: string): Set<string> {
+  const names = new Set<string>()
+  for (const [name, value] of Object.entries(constructs)) {
+    if (typeof value === 'function' && typeof (value as { fromId?: unknown }).fromId === 'function'
+      && (value as { __checklyType?: unknown }).__checklyType === type) {
+      names.add(name)
+    }
+  }
+  return names
+}
+
+/**
+ * The one argument of `<Class>.fromId(<argument>)`, with the class one of
+ * `locals` binds; undefined for any other node.
+ */
+export function fromIdArgumentOf (node: Node | null | undefined, locals: ReadonlySet<string>): Node | undefined {
+  if (node?.type !== 'CallExpression' || node.arguments.length !== 1) {
+    return undefined
+  }
+  const { callee } = node
+  return callee.type === 'MemberExpression' && !callee.computed
+    && callee.object.type === 'Identifier' && locals.has(callee.object.name)
+    && callee.property.type === 'Identifier' && callee.property.name === 'fromId'
+    ? node.arguments[0]
+    : undefined
+}
+
+/** Whether a node is `<Class>.fromId(<physicalId>)` of a class one of `locals` is bound to. */
+function isFromIdCallOf (node: Node | null | undefined, locals: ReadonlySet<string>, physicalId: string): boolean {
+  const argument = fromIdArgumentOf(node, locals)
+  const value = argument?.type === 'Literal' && typeof argument.value === 'number'
+    ? String(argument.value)
+    : stringOf(argument)
+  return value === physicalId
+}
+
+/**
+ * The top-level variable declaration of `construct` in a file, as
+ * `findConstructDeclaration` finds it. A reference construct (`fromId()`,
+ * `member: false`) is declared by `<Class>.fromId(<its physical id>)`, on any
+ * class of its type, or by its own class's constructor with its logical id.
+ */
+export function findDeclarationOf (source: ParsedSource, construct: Construct): ConstructDeclaration | undefined {
+  const { logicalId, physicalId } = construct
+  const own = exportedNamesOf(construct)
+  if (construct.member !== false || physicalId === undefined || physicalId === null) {
+    return findConstructDeclaration(source, logicalId, own)
+  }
+  const constructors = checklyBindings(source.program, own)
+  const classes = checklyBindings(source.program, fromIdClassNamesOf(construct.type))
+  return findTopLevelDeclaration(source.program, init => isConstructCall(init, constructors, logicalId)
+    || isFromIdCallOf(init, classes, String(physicalId)))
 }
 
 /** The name of a plain `key: value` member, or undefined for a spread, method, accessor or computed key. */

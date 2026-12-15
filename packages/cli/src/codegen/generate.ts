@@ -224,6 +224,31 @@ export function registerValidAuxiliaryStatusPages (
   }
 }
 
+/**
+ * Registers the slug of every valid auxiliary private location of
+ * `auxiliary`, for a rendering that must not throw: a non-object, an entry of
+ * another type, and a private location `auxiliaryPrivateLocation` refuses are
+ * skipped, so a reference to such a location stays `PrivateLocation.fromId()`.
+ */
+export function registerValidAuxiliaryPrivateLocationSlugs (
+  context: Context,
+  auxiliary: readonly unknown[] | undefined,
+): void {
+  for (const resource of Array.isArray(auxiliary) ? auxiliary : []) {
+    if (typeof resource !== 'object' || resource === null
+      || (resource as { type?: unknown }).type !== 'private-location') {
+      continue
+    }
+    let location: ReturnType<typeof auxiliaryPrivateLocation>
+    try {
+      location = auxiliaryPrivateLocation(resource as AuxiliaryResourceSync)
+    } catch {
+      continue
+    }
+    context.registerAuxiliaryPrivateLocationSlug(location.physicalId, location.slugName)
+  }
+}
+
 export type FriendType = FriendResourceSync['type']
 
 export type FriendRegistration<T extends FriendType> = (
