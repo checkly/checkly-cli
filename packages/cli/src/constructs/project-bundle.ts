@@ -1,6 +1,8 @@
 import * as path from 'node:path'
 import { Bundle, Construct } from './construct.js'
 import { Project, Resources } from './project.js'
+import type { ConstructVariables } from '../services/deploy-diff/variable-names.js'
+import type { DeployConstructVariable } from '../rest/projects.js'
 
 export type ResourceDataBundle<T> = {
   construct: T
@@ -18,6 +20,14 @@ export interface ProjectSynthesizeOptions {
    * root, so Checkly can open pull requests against the right file.
    */
   repoRoot?: string
+  /**
+   * The variable each referenceable construct is bound to in the user's
+   * code (`constructVariables`), keyed `<type>:<logicalId>`. With
+   * `repoRoot`, each construct that has one reports it as its
+   * `constructVariable`, so code Checkly generates can refer to the
+   * construct by that variable.
+   */
+  constructVariables?: ConstructVariables
 }
 
 /**
@@ -47,6 +57,42 @@ export function resolveSourceFile (
   return relativePath.split(platformPath.sep).join(path.posix.sep)
 }
 
+/** The longest `constructVariable.file` Checkly accepts. */
+const MAX_CONSTRUCT_VARIABLE_FILE_LENGTH = 4096
+
+/**
+ * Whether Checkly takes `file` as a path inside the repository as it is: no
+ * longer than it accepts, and without a backslash, a control character or
+ * an empty segment, which it refuses or would read as another path.
+ */
+function isSendableFile (file: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return file.length <= MAX_CONSTRUCT_VARIABLE_FILE_LENGTH && !/[\x00-\x1f\x7f\\]/.test(file)
+    && !file.split('/').includes('')
+}
+
+/**
+ * A construct's variable as the deploy envelope carries it, its file relative
+ * to the repository root like `sourceFile`; `undefined` when the construct
+ * has none, its file cannot be told relative to the root, or Checkly would
+ * not take that path (`isSendableFile`).
+ */
+export function resolveConstructVariable (
+  repoRoot: string | undefined,
+  variables: ConstructVariables | undefined,
+  type: string,
+  logicalId: string,
+): DeployConstructVariable | undefined {
+  const variable = variables?.get(`${type}:${logicalId}`)
+  if (variable === undefined) {
+    return undefined
+  }
+  const file = resolveSourceFile(repoRoot, variable.filePath)
+  return file === undefined || !isSendableFile(file)
+    ? undefined
+    : { name: variable.name, file, kind: variable.kind }
+}
+
 export class ProjectBundle implements Bundle {
   project: Project
   data: ProjectDataBundle
@@ -58,11 +104,12 @@ export class ProjectBundle implements Bundle {
 
   private synthesizeRecord (
     record: Record<string, ResourceDataBundle<Construct>>,
-    { repoRoot }: ProjectSynthesizeOptions,
+    { repoRoot, constructVariables }: ProjectSynthesizeOptions,
   ) {
     return Object.entries(record)
       .map(([key, { construct, bundle }]) => {
         const sourceFile = resolveSourceFile(repoRoot, construct.checkFileAbsolutePath)
+        const constructVariable = resolveConstructVariable(repoRoot, constructVariables, construct.type, key)
         return {
           logicalId: key,
           type: construct.type,
@@ -72,6 +119,7 @@ export class ProjectBundle implements Bundle {
           // Only present when known, so older backends see an unchanged
           // envelope.
           ...(sourceFile !== undefined ? { sourceFile } : {}),
+          ...(constructVariable !== undefined ? { constructVariable } : {}),
         }
       })
   }

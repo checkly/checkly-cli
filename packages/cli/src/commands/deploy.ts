@@ -35,7 +35,13 @@ import {
   StrandedCheck,
 } from '../rest/projects.js'
 import { ConflictError, ValidationError } from '../rest/errors.js'
-import { stripUnsupportedDeployFields } from '../services/deploy-diff/legacy-payload.js'
+import {
+  ConstructVariableFallback,
+  rejectsUnknownField,
+  stripUnsupportedDeployFields,
+} from '../services/deploy-diff/legacy-payload.js'
+import { SourceIndex } from '../services/deploy-diff/source-index.js'
+import { deployConstructVariables } from '../services/deploy-diff/variable-names.js'
 import {
   type DriftedResource,
   driftLines,
@@ -61,27 +67,13 @@ import { Bundler } from '../services/check-parser/bundler.js'
 /**
  * The deploy payload fields that arrived with the preview endpoint, which a
  * deploy schema older than it rejects by name (`"sourceFile" is not allowed`).
- * Kept in step with `stripUnsupportedDeployFields`.
+ * A refusal of one of them has the run send the older form of the payload
+ * (`stripUnsupportedDeployFields`, kept in step with this list).
+ * `constructVariable` came later and is not one of them: its refusal is
+ * settled by `ConstructVariableFallback` alone, which leaves the content
+ * hashes in place, so it must not be added here.
  */
 const PREVIEW_ERA_FIELDS = ['sourceFile', 'codeBundleSha256', 'sha256']
-
-/**
- * Whether the API refused the payload because of a field an older deploy
- * schema does not know: a 400 whose message names the field as not allowed.
- * Only such a refusal is worth repeating in the older form: any other 400,
- * including a bad value for one of these very fields, describes a problem
- * the older form would not fix, or would hide. A refusal whose body the
- * client recognises arrives as a {@link ValidationError}; one it does not
- * arrives as the raw HTTP error.
- */
-function rejectsPreviewEraField (err: any): boolean {
-  const status = err instanceof ValidationError ? 400 : err?.response?.status ?? err?.data?.statusCode
-  if (status !== 400) {
-    return false
-  }
-  const message = String(err?.data?.message ?? err?.response?.data?.message ?? err?.message ?? '')
-  return message.includes('is not allowed') && PREVIEW_ERA_FIELDS.some(field => message.includes(field))
-}
 
 /**
  * Thrown when a `--fail-on-drift` run plans again after its plan went stale
@@ -528,7 +520,17 @@ export default class Deploy extends AuthCommand {
     // Synthesized on demand rather than once: the snapshot entries are copied
     // into the payload as values, so the payload sent after the upload has to
     // be built after it to carry the keys.
-    const synthesize = (): ProjectSync => ({ ...projectBundle.synthesize({ repoRoot }), repoInfo })
+    //
+    // The source files are parsed once, for the construct variables sent with
+    // the payload and for the variable names the rendered plan uses.
+    const sources = new SourceIndex()
+    const constructVariables = deployConstructVariables(project, sources)
+    const synthesize = (): ProjectSync =>
+      ({ ...projectBundle.synthesize({ repoRoot, constructVariables }), repoInfo })
+    // Every request carrying the payload goes through it, so that once an API
+    // refuses `constructVariable` the rest of the run, the deploy of a plan
+    // previewed without it included, leaves it out.
+    const constructVariableFallback = new ConstructVariableFallback()
 
     const projectPayload = synthesize()
     if (!projectPayload.resources.length) {
@@ -590,12 +592,12 @@ export default class Deploy extends AuthCommand {
     if (planRequested) {
       this.style.actionStart('Checking what would change')
       try {
-        plan = await api.projects.preview(projectPayload, {
+        plan = await constructVariableFallback.send(() => projectPayload, payload => api.projects.preview(payload, {
           detail,
           preserveResources,
           pruneRelations,
           onStatus: message => this.style.actionStatus(message),
-        })
+        }))
         this.style.actionSuccess()
       } catch (err: any) {
         this.style.actionFailure()
@@ -719,15 +721,19 @@ export default class Deploy extends AuthCommand {
     const deployOrRetryLegacy = async (
       options: Parameters<typeof api.projects.deploy>[1],
     ): Promise<{ data: ProjectDeployResponse }> => {
+      // A refusal of `constructVariable` alone is settled inside `send`, which
+      // resends without it; an API that predates the preview endpoint then
+      // refuses one of its fields, and the older form follows below.
+      const send = () => constructVariableFallback.send(deployPayload, payload => api.projects.deploy(payload, options))
       try {
-        return await api.projects.deploy(deployPayload(), options)
+        return await send()
       } catch (err: any) {
-        if (plan !== undefined || previewNotSupported || !rejectsPreviewEraField(err)) {
+        if (plan !== undefined || previewNotSupported || !rejectsUnknownField(err, PREVIEW_ERA_FIELDS)) {
           throw err
         }
         previewNotSupported = true
         try {
-          const result = await api.projects.deploy(deployPayload(), options)
+          const result = await send()
           sentLegacyPayload = true
           return result
         } catch (retryErr: any) {
@@ -777,6 +783,7 @@ export default class Deploy extends AuthCommand {
       rendering: plan !== undefined
         ? { plan: plan.diff, local: projectPayload.resources, auxiliary: plan.auxiliary }
         : undefined,
+      sources,
       planToken,
       stranded: plan?.stranded,
       hint,
@@ -1015,7 +1022,10 @@ export default class Deploy extends AuthCommand {
           throw err
         }
         this.style.actionStatus('Your Checkly account changed; checking again and deploying the current plan')
-        plan = await api.projects.preview(deployPayload(), { detail, preserveResources, pruneRelations })
+        plan = await constructVariableFallback.send(
+          deployPayload,
+          payload => api.projects.preview(payload, { detail, preserveResources, pruneRelations }),
+        )
         // An account that moved under the deploy most likely moved because
         // someone changed it in Checkly, which is what the drift check is for.
         const drift = failOnDrift ? findDeployDrift(plan.diff, summaryOptions) : []
@@ -1052,6 +1062,7 @@ export default class Deploy extends AuthCommand {
           rendering: plan !== undefined
             ? { plan: plan.diff, local: projectPayload.resources, auxiliary: plan.auxiliary }
             : undefined,
+          sources,
         }))
       }
       await setTimeout(500)
@@ -1162,6 +1173,7 @@ export default class Deploy extends AuthCommand {
             diff: err.diff,
             project,
             verbose,
+            sources,
           }))
           this.style.longError(
             // A plan with nothing to apply was confirmed by nobody.

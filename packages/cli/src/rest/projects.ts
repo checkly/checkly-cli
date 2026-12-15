@@ -228,6 +228,30 @@ export interface DeployResourceSync extends ResourceSync {
    * importing file, so the backend should verify before editing.
    */
   sourceFile?: string
+  /**
+   * The variable the user's code binds a referenceable construct (an alert
+   * channel, a group, a private location, a status page, service or
+   * component) to, for code Checkly generates to refer to it by. Absent when
+   * the construct has none, or outside a git repository. Unlike `sourceFile`,
+   * an absent value tells Checkly the construct has no variable.
+   */
+  constructVariable?: DeployConstructVariable
+}
+
+/** A construct's variable as the deploy envelope carries it (`DeployResourceSync.constructVariable`). */
+export interface DeployConstructVariable {
+  /** A JavaScript identifier: the export name for `named`, else the variable's own name. */
+  name: string
+  /**
+   * The file that exports the variable (`named`, `default`) or declares it
+   * (`local`), relative to the git repository root with posix separators.
+   */
+  file: string
+  /**
+   * How other files reach it: import `name`, import the default export, or
+   * not at all. The one declaration of the kinds the CLI uses.
+   */
+  kind: 'named' | 'default' | 'local'
 }
 
 export interface AlertChannelFriendResource {

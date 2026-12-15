@@ -2,9 +2,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AlertChannel } from '../../../constructs/alert-channel.js'
+import { ApiCheck } from '../../../constructs/api-check.js'
 import { CheckGroupRef } from '../../../constructs/check-group-ref.js'
 import { CheckGroupV1 } from '../../../constructs/check-group-v1.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
@@ -13,7 +14,8 @@ import { PrivateLocation } from '../../../constructs/private-location.js'
 import { Project } from '../../../constructs/project.js'
 import { type ConstructExport, Session } from '../../../constructs/session.js'
 import { idKey } from '../import-shape.js'
-import { constructVariableNames } from '../variable-names.js'
+import { SourceIndex } from '../source-index.js'
+import { constructVariableNames, constructVariables, deployConstructVariables } from '../variable-names.js'
 
 /**
  * The name each referenceable construct has in the user's code
@@ -246,5 +248,158 @@ describe('constructVariableNames', () => {
     const names = constructVariableNames(project, exports)
     expect([unnamed, first, second].map(({ logicalId }) => names.get(idKey('check-group', logicalId))))
       .toEqual(['first', 'first', 'first'])
+  })
+})
+
+/**
+ * The variable each referenceable construct is bound to, with the file and
+ * how other files reach it (`constructVariables`), which a deploy sends.
+ */
+describe('constructVariables', () => {
+  const groupKey = idKey('check-group', 'grp')
+  const variableOfGroup = (exports: ConstructExport[]) => constructVariables(project, exports).get(groupKey)
+
+  it('binds a construct its declaring file exports to that export, without reading the file', () => {
+    const { filePath } = groupDeclaredIn('groups.ts', 'this file is not read')
+    expect(variableOfGroup([{ type: 'check-group', logicalId: 'grp', filePath, exportName: 'websiteTeam' }]))
+      .toEqual({ name: 'websiteTeam', filePath, kind: 'named' })
+  })
+
+  it('binds an `export const` declaration the exports did not list as named', () => {
+    const { filePath } = groupDeclaredIn('groups.ts', `
+      import { CheckGroupV2 } from 'checkly/constructs'
+      export const websiteTeam = new CheckGroupV2('grp', { name: 'Website Group' })
+    `)
+    expect(variableOfGroup([])).toEqual({ name: 'websiteTeam', filePath, kind: 'named' })
+  })
+
+  it('binds a declaration its file exports as the default export as default, by the variable', () => {
+    const { filePath } = groupDeclaredIn('groups.ts', `
+      import { CheckGroupV2 } from 'checkly/constructs'
+      const websiteTeam = new CheckGroupV2('grp', { name: 'Website Group' })
+      export default websiteTeam
+    `)
+    expect(variableOfGroup([{ type: 'check-group', logicalId: 'grp', filePath, exportName: 'default' }]))
+      .toEqual({ name: 'websiteTeam', filePath, kind: 'default' })
+  })
+
+  it('binds a declaration its file does not export as local', () => {
+    const { filePath } = groupDeclaredIn('api.check.ts', `
+      import { CheckGroupV2 } from 'checkly/constructs'
+      const local = new CheckGroupV2('grp', { name: 'Website Group' })
+    `)
+    // Another file's default export is not the declaring file's.
+    const elsewhere = path.join(directory, 'index.ts')
+    expect(variableOfGroup([{ type: 'check-group', logicalId: 'grp', filePath: elsewhere, exportName: 'default' }]))
+      .toEqual({ name: 'local', filePath, kind: 'local' })
+  })
+
+  it('binds a construct only another file exports to that file\'s nearest export', () => {
+    groupDeclaredIn('groups.ts', `
+      import { CheckGroupV2 } from 'checkly/constructs'
+      const make = (id: string) => new CheckGroupV2(id, { name: 'Website Group' })
+      make('grp')
+    `)
+    const index = path.join(directory, 'index.ts')
+    const barrel = path.join(directory, 'barrel.ts')
+    expect(variableOfGroup([
+      { type: 'check-group', logicalId: 'grp', filePath: index, exportName: 'default' },
+      { type: 'check-group', logicalId: 'grp', filePath: index, exportName: 'team' },
+      { type: 'check-group', logicalId: 'grp', filePath: barrel, exportName: 'websiteTeam' },
+    ])).toEqual({ name: 'team', filePath: index, kind: 'named' })
+  })
+
+  it('passes over a name Checkly does not accept for another file\'s export, or else none', () => {
+    const { filePath } = groupDeclaredIn('groups.ts', `
+      import { CheckGroupV2 } from 'checkly/constructs'
+      const café = new CheckGroupV2('grp', { name: 'Website Group' })
+    `)
+    const index = path.join(directory, 'index.ts')
+    expect(variableOfGroup([])).toBeUndefined()
+    expect(variableOfGroup([
+      { type: 'check-group', logicalId: 'grp', filePath, exportName: 'équipe' },
+      { type: 'check-group', logicalId: 'grp', filePath: index, exportName: 'websiteTeam' },
+    ])).toEqual({ name: 'websiteTeam', filePath: index, kind: 'named' })
+    // The preview still names the construct as the code does.
+    expect(nameOfGroup([])).toBe('café')
+  })
+
+  it('passes over a name longer than 255 characters', () => {
+    const long = `team${'x'.repeat(252)}`
+    groupDeclaredIn('groups.ts', `
+      import { CheckGroupV2 } from 'checkly/constructs'
+      export const ${long} = new CheckGroupV2('grp', { name: 'Website Group' })
+    `)
+    expect(variableOfGroup([])).toBeUndefined()
+    expect(nameOfGroup([])).toBe(long)
+  })
+
+  it('makes the file of an export absolute', () => {
+    const { filePath } = groupDeclaredIn('groups.ts', '')
+    const relative = path.relative(process.cwd(), filePath)
+    expect(variableOfGroup([{ type: 'check-group', logicalId: 'grp', filePath: relative, exportName: 'team' }]))
+      .toEqual({ name: 'team', filePath, kind: 'named' })
+  })
+
+  it('leaves out a construct with no binding', () => {
+    groupDeclaredIn('groups.ts', `
+      import { CheckGroupV2 } from 'checkly/constructs'
+      new CheckGroupV2('grp', { name: 'Website Group' })
+    `)
+    expect(constructVariables(project, []).size).toBe(0)
+  })
+
+  it('binds a reference construct to its own variable only, not to that of another reference to the resource', () => {
+    const filePath = path.join(directory, 'alerts.ts')
+    fs.writeFileSync(filePath, `
+      import { AlertChannel } from 'checkly/constructs'
+      export const onCall = AlertChannel.fromId(5)
+      const backup = AlertChannel.fromId(6)
+    `)
+    const exported = AlertChannel.fromId(5)
+    const local = AlertChannel.fromId(6)
+    exported.checkFileAbsolutePath = filePath
+    local.checkFileAbsolutePath = filePath
+    // Reference constructs of the resource with logical ids of their own.
+    const named = new CheckGroupRef('b-ref', 4242)
+    const unnamed = new CheckGroupRef('a-ref', 4242)
+    const exports = [{ type: 'check-group', logicalId: 'b-ref', filePath, exportName: 'existing' }]
+
+    const variables = constructVariables(project, exports)
+    expect(variables.get(idKey('alert-channel', exported.logicalId))).toEqual({ name: 'onCall', filePath, kind: 'named' })
+    expect(variables.get(idKey('alert-channel', local.logicalId))).toEqual({ name: 'backup', filePath, kind: 'local' })
+    expect(variables.get(idKey('check-group', named.logicalId))).toEqual({ name: 'existing', filePath, kind: 'named' })
+    expect(variables.has(idKey('check-group', unnamed.logicalId))).toBe(false)
+    // The names the preview uses do share it.
+    expect(constructVariableNames(project, exports).get(idKey('check-group', unnamed.logicalId))).toBe('existing')
+  })
+
+  it('covers every referenceable type, and only those', () => {
+    const filePath = path.join(directory, 'resources.ts')
+    fs.writeFileSync(filePath, `
+      import { ApiCheck, EmailAlertChannel, PrivateLocation } from 'checkly/constructs'
+      export const email = new EmailAlertChannel('email', { address: 'ops@example.com' })
+      export const location = new PrivateLocation('location', { name: 'Attic', slugName: 'attic' })
+      export const check = new ApiCheck('check', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
+    `)
+    for (const construct of [
+      new EmailAlertChannel('email', { address: 'ops@example.com' }),
+      new PrivateLocation('location', { name: 'Attic', slugName: 'attic' }),
+      new ApiCheck('check', { name: 'API', request: { url: 'https://example.com', method: 'GET' } }),
+    ]) {
+      construct.checkFileAbsolutePath = filePath
+    }
+    expect([...constructVariables(project, []).keys()].sort())
+      .toEqual([idKey('alert-channel', 'email'), idKey('private-location', 'location')])
+  })
+
+  it('degrades to no bindings for a deploy when reading them fails', () => {
+    groupDeclaredIn('groups.ts', '')
+    const sources = new SourceIndex()
+    vi.spyOn(sources, 'source').mockImplementation(() => {
+      throw new Error('unreadable')
+    })
+    expect(() => constructVariables(project, [], sources)).toThrow('unreadable')
+    expect(deployConstructVariables(project, sources).size).toBe(0)
   })
 })

@@ -707,6 +707,37 @@ describe('deploy confirmation flow', () => {
     expect(ctx.style.longError).not.toHaveBeenCalled()
   })
 
+  it('plans again without constructVariable when the API refuses it then, and deploys without it', async () => {
+    vi.mocked(getGitRepoRoot).mockReturnValue(repoRoot)
+    declareProjectIn(repoRoot)
+    Session.constructExports.push({
+      type: 'alert-channel', logicalId: 'ops', filePath: path.join(repoRoot, 'src', 'alerts.ts'), exportName: 'ops',
+    })
+    const fresh = 'v1.BBBBBBBBBBBBBBBBBBBBBB'
+    vi.mocked(api.projects.preview)
+      .mockResolvedValueOnce({ planToken: PLAN_TOKEN, diff: [CHANGED] })
+      .mockRejectedValueOnce(new ValidationError({
+        statusCode: 400, error: 'Bad Request', message: '"resources[0].constructVariable" is not allowed',
+      }))
+      .mockResolvedValueOnce({ planToken: fresh, diff: [CHANGED] })
+    vi.mocked(api.projects.deploy)
+      .mockRejectedValueOnce(new ProjectPlanStaleError('The project changed since the preview.', []))
+      .mockResolvedValueOnce({ data: { project: {} as any, diff: [] } })
+    const ctx = createCommandContext({ force: true })
+
+    await Deploy.prototype.run.call(ctx as any)
+
+    const previewed = vi.mocked(api.projects.preview).mock.calls.map(([payload]) => payload.resources[0])
+    expect(previewed).toHaveLength(3)
+    expect(previewed[1]).toHaveProperty('constructVariable')
+    expect(previewed[2]).not.toHaveProperty('constructVariable')
+    const deployed = vi.mocked(api.projects.deploy).mock.calls
+    expect(deployed[0][0].resources[0]).toHaveProperty('constructVariable')
+    expect(deployed[1][0].resources[0]).not.toHaveProperty('constructVariable')
+    expect(deployed[1][1]).toMatchObject({ planToken: fresh })
+    expect(ctx.style.longError).not.toHaveBeenCalled()
+  })
+
   it('refuses a pinned deploy whose plan went stale rather than re-planning', async () => {
     planResolves()
     vi.mocked(api.projects.deploy).mockRejectedValue(
@@ -1113,6 +1144,37 @@ describe('deploy with --no-plan', () => {
     const [second] = vi.mocked(api.projects.deploy).mock.calls[1]
     expect(first.resources[0]).toHaveProperty('sourceFile')
     expect(second.resources[0]).not.toHaveProperty('sourceFile')
+    expect(ctx.style.longWarning).toHaveBeenCalledWith(
+      expect.stringContaining('does not know the fields the preview endpoint added'),
+      expect.any(String),
+    )
+  })
+
+  it('sends the older payload to an API that refuses constructVariable first and a field of the preview era next', async () => {
+    vi.mocked(getGitRepoRoot).mockReturnValue(repoRoot)
+    declareProjectIn(repoRoot)
+    Session.constructExports.push({
+      type: 'alert-channel', logicalId: 'ops', filePath: path.join(repoRoot, 'src', 'alerts.ts'), exportName: 'ops',
+    })
+    vi.mocked(api.projects.deploy)
+      .mockRejectedValueOnce(new ValidationError({
+        statusCode: 400, error: 'Bad Request', message: '"resources[0].constructVariable" is not allowed',
+      }))
+      .mockRejectedValueOnce(new ValidationError({
+        statusCode: 400, error: 'Bad Request', message: '"resources[0].sourceFile" is not allowed',
+      }))
+      .mockResolvedValueOnce({ data: { project: {} as any, diff: [] } })
+    const ctx = createCommandContext({ plan: false, force: true })
+
+    await Deploy.prototype.run.call(ctx as any)
+
+    const sent = vi.mocked(api.projects.deploy).mock.calls.map(([payload]) => payload.resources[0])
+    expect(sent).toHaveLength(3)
+    expect(sent[0]).toMatchObject({ constructVariable: { name: 'ops', file: 'src/alerts.ts', kind: 'named' } })
+    expect(sent[1]).not.toHaveProperty('constructVariable')
+    expect(sent[1]).toHaveProperty('sourceFile')
+    expect(sent[2]).not.toHaveProperty('constructVariable')
+    expect(sent[2]).not.toHaveProperty('sourceFile')
     expect(ctx.style.longWarning).toHaveBeenCalledWith(
       expect.stringContaining('does not know the fields the preview endpoint added'),
       expect.any(String),

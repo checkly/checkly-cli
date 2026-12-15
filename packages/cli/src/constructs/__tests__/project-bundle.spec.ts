@@ -115,4 +115,57 @@ describe('ProjectBundle.synthesize()', () => {
 
     expect(resources[0].payload).not.toHaveProperty('sourceFile')
   })
+
+  describe('constructVariable', () => {
+    const variables = (filePath: string) => new Map([
+      ['alert-channel:email', { name: 'ops', filePath, kind: 'named' as const }],
+    ])
+
+    it('reports a construct\'s variable with its file relative to the repository root', async () => {
+      declareAlertChannel('email', path.join(repoRoot, 'src', 'alerts', 'email.ts'))
+      declareAlertChannel('other', path.join(repoRoot, 'src', 'alerts', 'email.ts'))
+
+      const { resources } = (await bundleProject())
+        .synthesize({ repoRoot, constructVariables: variables(path.join(repoRoot, 'src', 'alerts', 'index.ts')) })
+
+      expect(resources.find(({ logicalId }) => logicalId === 'email')).toMatchObject({
+        sourceFile: 'src/alerts/email.ts',
+        constructVariable: { name: 'ops', file: 'src/alerts/index.ts', kind: 'named' },
+      })
+      expect(resources.find(({ logicalId }) => logicalId === 'email')!.payload).not.toHaveProperty('constructVariable')
+      // A construct without a binding has no key at all.
+      expect(resources.find(({ logicalId }) => logicalId === 'other')).not.toHaveProperty('constructVariable')
+    })
+
+    it('omits it without a repository root, or for a file outside the repository', async () => {
+      declareAlertChannel('email', path.join(repoRoot, 'src', 'email.ts'))
+      const bundle = await bundleProject()
+
+      expect(bundle.synthesize({ constructVariables: variables(path.join(repoRoot, 'src', 'email.ts')) })
+        .resources[0]).not.toHaveProperty('constructVariable')
+      expect(bundle.synthesize({ repoRoot, constructVariables: variables(path.resolve('/home/user/elsewhere/a.ts')) })
+        .resources[0]).not.toHaveProperty('constructVariable')
+    })
+
+    it('omits it for a file path with a backslash or a control character', async () => {
+      declareAlertChannel('email', path.join(repoRoot, 'src', 'email.ts'))
+      const bundle = await bundleProject()
+
+      for (const name of ['back\\slash.ts', 'line\nbreak.ts', 'nul\u0000.ts', 'del\u007f.ts']) {
+        expect(bundle.synthesize({ repoRoot, constructVariables: variables(path.join(repoRoot, 'src', name)) })
+          .resources[0]).not.toHaveProperty('constructVariable')
+      }
+    })
+
+    it('omits it for a file path longer than Checkly accepts', async () => {
+      declareAlertChannel('email', path.join(repoRoot, 'src', 'email.ts'))
+      const bundle = await bundleProject()
+      const deep = (length: number) => path.join(repoRoot, 'x'.repeat(length - 3), 'a.ts')
+
+      expect(bundle.synthesize({ repoRoot, constructVariables: variables(deep(4096 - 2)) }).resources[0])
+        .toMatchObject({ constructVariable: { file: `${'x'.repeat(4091)}/a.ts` } })
+      expect(bundle.synthesize({ repoRoot, constructVariables: variables(deep(4096 - 1)) }).resources[0])
+        .not.toHaveProperty('constructVariable')
+    })
+  })
 })

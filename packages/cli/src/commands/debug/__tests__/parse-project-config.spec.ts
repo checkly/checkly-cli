@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
@@ -37,6 +38,37 @@ describe('debug parse-project config handling', () => {
         expect.objectContaining({
           title: expect.stringContaining('Invalid property value'),
           fatal: true,
+        }),
+      ]))
+    })
+  })
+
+  describe('a project in a git repository', () => {
+    let fixt: FixtureSandbox
+
+    beforeAll(async () => {
+      fixt = await FixtureSandbox.create({
+        source: path.join(__dirname, 'parse-project-fixtures', 'construct-variable'),
+      })
+      // A fixture cannot hold a `.git` of its own; this makes its root the repository root.
+      await fs.mkdir(fixt.abspath('.git'))
+    }, DEFAULT_FIXT_TIMEOUT)
+
+    afterAll(async () => {
+      await fixt?.destroy()
+    })
+
+    it('prints each exported alert channel\'s variable, as a deploy sends it', async () => {
+      const result = await fixt.run('pnpm', ['checkly', 'debug', 'parse-project'])
+
+      expect(result.exitCode).toBe(0)
+      const output: ParseProjectOutput = JSON.parse(result.stdout)
+      expect(output.payload?.resources).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          type: 'alert-channel',
+          logicalId: 'ops',
+          sourceFile: 'alerts.check.js',
+          constructVariable: { name: 'opsAlerts', file: 'alerts.check.js', kind: 'named' },
         }),
       ]))
     })

@@ -104,6 +104,11 @@ export interface PreviewOutputInput {
    * `keptRelationsLine`).
    */
   hint?: boolean
+  /**
+   * The source files as the caller read them already, so that each is parsed
+   * once per command; a fresh index when not given.
+   */
+  sources?: SourceIndex
 }
 
 /** A rendered preview, and the kinds of relations it shows the deploy keeping. */
@@ -262,7 +267,7 @@ function strandedCheckName (check: StrandedCheck, project: Project): string {
 export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   const {
     heading, diff, done = false, project, verbose = false, rendering, planToken, stranded = [],
-    hint: hinted = true,
+    hint: hinted = true, sources = new SourceIndex(),
   } = input
 
   const updating: Listed[] = []
@@ -390,7 +395,6 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   // and only for what needs them: a diff to render, or a relation to name.
   // Without the rendering the deploy did not plan in full, so the relations
   // are named without them.
-  const sources = new SourceIndex()
   let variableNames: VariableNames | undefined
   const namesOf = (): VariableNames => variableNames ??= constructVariableNames(project, undefined, sources)
   // The names Checkly gives the alert channels and private locations
