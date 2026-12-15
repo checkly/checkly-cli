@@ -31,16 +31,38 @@ export class GeneratedVariableLocator extends VariableLocator {
 /**
  * A construct another file of the project exports. `id` is the local name
  * generated code binds it to; `imported` is the name the file exports it by,
- * `'default'` for a default export.
+ * `'default'` for a default export; `own` is the variable its own file
+ * binds it to, which code generated for that file refers to it by. A
+ * construct `sameFileOnly` is a top-level variable its file does not
+ * export: only code generated for that same file can refer to it.
  */
 export class FriendVariableLocator extends VariableLocator {
   imported: string
+  own: IdentifierValue
+  sameFileOnly: boolean
 
-  constructor (id: IdentifierValue, filePath: string, imported: string) {
+  constructor (id: IdentifierValue, filePath: string, imported: string, own = id, sameFileOnly = false) {
     super(id, filePath)
     this.imported = imported
+    this.own = own
+    this.sameFileOnly = sameFileOnly
   }
 }
+
+/**
+ * The construct a project exports for a friend resource, as the codegens
+ * take it. `local` is the variable its own file binds it to, for a named
+ * export too when that differs from the export name. With `sameFileOnly`,
+ * it is a top-level variable its file does not export (see
+ * `FriendVariableLocator.sameFileOnly`), bound to `local`.
+ */
+export type FriendExport = ConstructExport & { sameFileOnly?: boolean }
+
+/**
+ * A path relative to a project's root as paths are compared and imported
+ * from: `/` separators, `.` and `..` segments resolved.
+ */
+const normalizedFilePath = (filePath: string): string => path.posix.normalize(filePath.replace(/\\/g, '/'))
 
 const CHECKLY_IMPORT_FILENAME_TAG_PREFIX = 'checkly-import-filename:'
 
@@ -442,14 +464,21 @@ export class Context {
 
   #reservedIdentifiersByFilePath = new Map<string, Map<string, VariableLocator>>()
 
+  /** The identifiers reserved in the generated file at `filePath`, by name; created empty on first use. */
+  #reservedIdentifiersOf (filePath: string): Map<string, VariableLocator> {
+    let fileVariables = this.#reservedIdentifiersByFilePath.get(filePath)
+    if (fileVariables === undefined) {
+      fileVariables = new Map<string, VariableLocator>()
+      this.#reservedIdentifiersByFilePath.set(filePath, fileVariables)
+    }
+    return fileVariables
+  }
+
   #reserveIdentifierForLocator (
     filePath: string,
     locator: VariableLocator,
   ): IdentifierValue {
-    const fileVariables = this.#reservedIdentifiersByFilePath.get(filePath)
-      ?? new Map<string, VariableLocator>()
-
-    this.#reservedIdentifiersByFilePath.set(filePath, fileVariables)
+    const fileVariables = this.#reservedIdentifiersOf(filePath)
 
     const name = locator.id.value
 
@@ -567,7 +596,35 @@ export class Context {
     } while (true)
   }
 
+  /** Unset until `setImportBase` is called, for a context that resolves friends from the generated file. */
+  #importBase: { file: string | undefined } | undefined
+
+  /**
+   * Sets the file the code being generated stands for, relative to the
+   * root friends' files are relative to, which friend imports are resolved
+   * from (see `importFriendVariable`). With `undefined`, no friend is
+   * referred to by its variable: the generated file's path is relative to
+   * another root. A caller generating several resources sets it for each
+   * and resets it after. Never called, as by `checkly import`, whose
+   * friends' files and generated files share one root, friends are
+   * resolved from the generated file itself.
+   *
+   * The base belongs to the context, not to a generated file: it holds
+   * because a resource's references are rendered synchronously in its own
+   * `gencode`, into the construct file that call writes. A codegen that
+   * wrote friend references for one resource while another's `gencode`
+   * runs, or into a file shared by resources with different bases, would
+   * resolve them from the wrong file.
+   */
+  setImportBase (importBase: string | undefined): void {
+    this.#importBase = { file: importBase }
+  }
+
   importVariable (locator: GeneratedVariableLocator, file: GeneratedFile): IdentifierValue {
+    const importBase = this.#importBase === undefined ? file.path : this.#importBase.file
+    if (importBase !== undefined) {
+      this.#reserveImportBaseFriends(file.path, importBase)
+    }
     const reservedVariable = this.#reserveIdentifierForLocator(file.path, locator)
 
     file.namedImport(locator.id.value, locator.file.path, {
@@ -578,17 +635,40 @@ export class Context {
     return reservedVariable
   }
 
+  /**
+   * A reference to a friend construct from `file`, resolved from the import
+   * base (`setImportBase`, else `file` itself): an import relative to the base's directory, or,
+   * for a friend declared in the base itself, its variable as it is, with no
+   * import. Such a variable cannot be renamed, so when `file` binds its name
+   * to something else already, when the friend is a variable only its own
+   * file can use but the base is another file, and when the base is set to
+   * none, there is no reference: `MissingContextVariableMappingError`, which the
+   * callers answer with the next way to refer to the resource.
+   */
   importFriendVariable (locator: FriendVariableLocator, file: GeneratedFile): IdentifierValue {
+    const importBase = this.#importBase === undefined ? file.path : this.#importBase.file
+    if (importBase === undefined) {
+      throw new MissingContextVariableMappingError()
+    }
+    this.#reserveImportBaseFriends(file.path, importBase)
+
+    if (normalizedFilePath(locator.filePath) === normalizedFilePath(importBase)) {
+      return this.#reserveExactIdentifier(file.path, locator.own, locator)
+    }
+    if (locator.sameFileOnly) {
+      throw new MissingContextVariableMappingError()
+    }
+
     const reservedVariable = this.#reserveIdentifierForLocator(file.path, locator)
 
     if (locator.imported === 'default') {
       const bound = file.defaultImport(reservedVariable.value, locator.filePath, {
-        relativeTo: dirname(file.path),
+        relativeTo: dirname(importBase),
       })
       return bound === reservedVariable.value ? reservedVariable : new IdentifierValue(bound)
     } else {
       file.namedImport(locator.imported, locator.filePath, {
-        relativeTo: dirname(file.path),
+        relativeTo: dirname(importBase),
         alias: reservedVariable === locator.id ? undefined : reservedVariable.value,
       })
     }
@@ -596,16 +676,69 @@ export class Context {
     return reservedVariable
   }
 
+  /** Reserves `identifier` in the file as it is; `MissingContextVariableMappingError` when something else holds it. */
+  #reserveExactIdentifier (filePath: string, identifier: IdentifierValue, locator: VariableLocator): IdentifierValue {
+    const fileVariables = this.#reservedIdentifiersOf(filePath)
+    const existing = fileVariables.get(identifier.value)
+    if (existing !== undefined && existing !== locator) {
+      throw new MissingContextVariableMappingError()
+    }
+    fileVariables.set(identifier.value, locator)
+    return identifier
+  }
+
+  /** The generated files and import bases `#reserveImportBaseFriends` has reserved for. */
+  #importBaseFriendsReserved = new Set<string>()
+
+  /**
+   * Reserves in the generated file the variables of every friend declared in
+   * the import base, before anything is imported into it: code standing in
+   * for the base refers to those by their names as they are, so an import
+   * that would bind one of them takes an alias instead (`slack as slack2`),
+   * whichever reference renders first. A name the file holds already stays
+   * with its holder.
+   */
+  #reserveImportBaseFriends (filePath: string, importBase: string): void {
+    const base = normalizedFilePath(importBase)
+    const key = `${filePath}\0${base}`
+    if (this.#importBaseFriendsReserved.has(key)) {
+      return
+    }
+    this.#importBaseFriendsReserved.add(key)
+    const fileVariables = this.#reservedIdentifiersOf(filePath)
+    for (const locator of this.#friendLocators()) {
+      if (normalizedFilePath(locator.filePath) === base && !fileVariables.has(locator.own.value)) {
+        fileVariables.set(locator.own.value, locator)
+      }
+    }
+  }
+
+  * #friendLocators (): Iterable<FriendVariableLocator> {
+    yield* this.#alertChannelFriendVariablesByPhysicalId.values()
+    yield* this.#checkGroupFriendVariablesByPhysicalId.values()
+    yield* this.#privateLocationFriendVariablesByPhysicalId.values()
+    yield* this.#statusPageServiceFriendVariablesByPhysicalId.values()
+    yield* this.#statusPageFriendVariablesByPhysicalId.values()
+    yield* this.#statusPageComponentFriendVariablesByPhysicalId.values()
+  }
+
   /**
    * A locator for a friend `type` construct, bound under its export name, or
    * for a default export under `friend.local`, else a name derived from its
-   * logical id.
+   * logical id. Its own file knows it by `friend.local` where given.
    */
-  #friendLocator (type: keyof typeof VARIABLE_BASES, friend: ConstructExport): FriendVariableLocator {
+  #friendLocator (type: keyof typeof VARIABLE_BASES, friend: FriendExport): FriendVariableLocator {
     const local = friend.exportName === 'default'
       ? friend.local ?? constructVariableName(type, undefined, friend.logicalId)
       : friend.exportName
-    return new FriendVariableLocator(new IdentifierValue(local), friend.filePath, friend.exportName)
+    const id = new IdentifierValue(local)
+    return new FriendVariableLocator(
+      id,
+      friend.filePath,
+      friend.exportName,
+      friend.local !== undefined && friend.local !== local ? new IdentifierValue(friend.local) : id,
+      friend.sameFileOnly ?? false,
+    )
   }
 
   /**
@@ -636,7 +769,7 @@ export class Context {
     return locator
   }
 
-  registerFriendCheckGroup (physicalId: number, friend: ConstructExport): FriendVariableLocator {
+  registerFriendCheckGroup (physicalId: number, friend: FriendExport): FriendVariableLocator {
     const locator = this.#friendLocator('check-group', friend)
     this.#checkGroupFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
@@ -666,7 +799,7 @@ export class Context {
     return locator
   }
 
-  registerFriendAlertChannel (physicalId: number, friend: ConstructExport): FriendVariableLocator {
+  registerFriendAlertChannel (physicalId: number, friend: FriendExport): FriendVariableLocator {
     const locator = this.#friendLocator('alert-channel', friend)
     this.#alertChannelFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
@@ -696,7 +829,7 @@ export class Context {
     return locator
   }
 
-  registerFriendPrivateLocation (physicalId: string, friend: ConstructExport): FriendVariableLocator {
+  registerFriendPrivateLocation (physicalId: string, friend: FriendExport): FriendVariableLocator {
     const locator = this.#friendLocator('private-location', friend)
     this.#privateLocationFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
@@ -807,7 +940,7 @@ export class Context {
     return locator
   }
 
-  registerFriendStatusPageService (physicalId: string, friend: ConstructExport): FriendVariableLocator {
+  registerFriendStatusPageService (physicalId: string, friend: FriendExport): FriendVariableLocator {
     const locator = this.#friendLocator('status-page-service', friend)
     this.#statusPageServiceFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
@@ -837,7 +970,7 @@ export class Context {
     return locator
   }
 
-  registerFriendStatusPage (physicalId: string, friend: ConstructExport): FriendVariableLocator {
+  registerFriendStatusPage (physicalId: string, friend: FriendExport): FriendVariableLocator {
     const locator = this.#friendLocator('status-page', friend)
     this.#statusPageFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
@@ -885,7 +1018,7 @@ export class Context {
     return locator
   }
 
-  registerFriendStatusPageComponent (physicalId: string, friend: ConstructExport): FriendVariableLocator {
+  registerFriendStatusPageComponent (physicalId: string, friend: FriendExport): FriendVariableLocator {
     const locator = this.#friendLocator('status-page-component', friend)
     this.#statusPageComponentFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator

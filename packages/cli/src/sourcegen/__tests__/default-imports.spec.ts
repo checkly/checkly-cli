@@ -43,6 +43,19 @@ describe('default imports', () => {
     })).toEqual(`import alert, { opsAlert } from './alerts'\n`)
   })
 
+  it('writes a module specifier as a string literal, escaping what would end it', () => {
+    expect(render(file => {
+      file.defaultImport('alert', './it\'s')
+      file.namedImport('opsAlert', './a\\b')
+      file.plainImport('./x\'; process.exit(1); \'')
+    })).toEqual([
+      `import alert from "./it's"`,
+      `import { opsAlert } from './a\\\\b'`,
+      `import "./x'; process.exit(1); '"`,
+      '',
+    ].join('\n'))
+  })
+
   it('keeps the order modules were first imported from', () => {
     expect(render(file => {
       file.namedImport('ApiCheck', 'checkly/constructs')
@@ -70,6 +83,24 @@ describe('default imports', () => {
       `} from './alerts'`,
       '',
     ].join('\n'))
+  })
+
+  it('marks a path into a dot directory as relative', () => {
+    expect(render(file => file.namedImport('ops', '.checkly/alerts.ts', { relativeTo: '.' })))
+      .toEqual(`import { ops } from './.checkly/alerts'\n`)
+    expect(render(file => file.namedImport('ops', 'src/..hidden/alerts.ts', { relativeTo: 'src' })))
+      .toEqual(`import { ops } from './..hidden/alerts'\n`)
+  })
+
+  it('drops a TypeScript or JavaScript extension, and imports .mts and .cts files by the extension they compile to', () => {
+    const from = (file: string) => render(generated => generated.namedImport('ops', file, { relativeTo: '.' }))
+    expect(from('alerts.ts')).toEqual(`import { ops } from './alerts'\n`)
+    expect(from('alerts.js')).toEqual(`import { ops } from './alerts'\n`)
+    expect(from('alerts.tsx')).toEqual(`import { ops } from './alerts'\n`)
+    expect(from('alerts.jsx')).toEqual(`import { ops } from './alerts'\n`)
+    expect(from('alerts.mts')).toEqual(`import { ops } from './alerts.mjs'\n`)
+    expect(from('alerts.cts')).toEqual(`import { ops } from './alerts.cjs'\n`)
+    expect(from('alerts.mjs')).toEqual(`import { ops } from './alerts.mjs'\n`)
   })
 
   it('makes a relative import from the file itself', () => {

@@ -6,7 +6,9 @@ import { ConstructCodegen, sortResources } from '../constructs/construct-codegen
 import { IMPORT_REFUSED_CHECK_TYPES } from '../constructs/check-codegen.js'
 import { Context, type ProjectDefaults, type ReferencedNames } from '../constructs/internal/codegen/index.js'
 import { isSnippet, parseSnippetDependencies } from '../constructs/internal/codegen/snippet.js'
-import type { StatusPageVersion } from '../constructs/internal/codegen/context.js'
+import type { FriendExport, StatusPageVersion } from '../constructs/internal/codegen/context.js'
+import { NUMERIC_ID_TYPES } from '../services/deploy-diff/import-shape.js'
+import { IDENTIFIER } from '../services/write-back/source-file.js'
 import type { ConstructExport } from '../constructs/session.js'
 import type { AuxiliaryResourceSync, FriendResourceSync } from '../rest/projects.js'
 
@@ -16,6 +18,51 @@ export interface GenerateResource {
   logicalId: string
   physicalId?: string | number
   payload: any
+  /**
+   * The file the project declares the resource's construct in, relative to
+   * the root `GenerateFriend` files are relative to, with `/` separators.
+   * It does not move the generated file: it is the file the generated code
+   * stands in for, which friend imports are resolved from and a friend
+   * declared in the same file is told by. Friends are used only for a
+   * resource with one: the generated file's own path is relative to another
+   * root, so without it every reference renders as it would without friends.
+   * One that is not a root-relative path (see `importBaseOf`) counts as absent.
+   */
+  sourceFile?: string
+}
+
+/**
+ * The variable a friend construct is bound to in the project's code:
+ * `named`, exported by `name` from `file`; `default`, the default export of
+ * `file`, which generated code binds to `name`; `local`, a top-level
+ * variable of `file` that it does not export, which only code standing in
+ * for `file` itself can use. `file` is relative to the same root as
+ * `GenerateResource.sourceFile`, with `/` separators.
+ */
+export interface GenerateFriendVariable {
+  name: string
+  file: string
+  kind: 'named' | 'default' | 'local'
+  /**
+   * For `named` only: the variable `file` itself binds the construct to,
+   * when it exports it under another name
+   * (`const backendGroup = …; export { backendGroup as backend }`). Code
+   * standing in for `file` refers to the construct by `local`, other code
+   * imports `name`.
+   */
+  local?: string
+}
+
+/**
+ * A resource the project already declares, which generated code refers to by
+ * its variable (`variable`) rather than by `fromId()`.
+ */
+export type GenerateFriend = FriendResourceSync & { variable: GenerateFriendVariable }
+
+/** The resources to generate code for, and the account data they refer to. */
+interface ResourceChanges<R extends GenerateResource = GenerateResource> {
+  resources: R[]
+  auxiliary?: AuxiliaryResourceSync[]
 }
 
 /**
@@ -30,9 +77,13 @@ export interface GenerateResource {
  * with the payload `{ id, name, version }`), which the generated code refers
  * to with `fromId()` on the class of the page's version, named in a comment.
  */
-export interface GenerateChanges<R extends GenerateResource = GenerateResource> {
-  resources: R[]
-  auxiliary?: AuxiliaryResourceSync[]
+export interface GenerateChanges<R extends GenerateResource = GenerateResource> extends ResourceChanges<R> {
+  /**
+   * The resources of the project the resources may refer to, with the
+   * variable each is bound to (see `generateConstructFiles`). They are
+   * used only for resources with a `sourceFile`.
+   */
+  friends?: GenerateFriend[]
 }
 
 /**
@@ -40,7 +91,7 @@ export interface GenerateChanges<R extends GenerateResource = GenerateResource> 
  * already declares (`friends`), for the generated code to import from the
  * project's own files.
  */
-export interface ImportChanges<R extends GenerateResource = GenerateResource> extends GenerateChanges<R> {
+export interface ImportChanges<R extends GenerateResource = GenerateResource> extends ResourceChanges<R> {
   friends?: FriendResourceSync[]
 }
 
@@ -67,6 +118,13 @@ export interface GenerateOptions {
    * taken to declare none.
    */
   declaredPrivateLocationSlugs?: ReadonlySet<string>
+  /**
+   * Called for each friend (`GenerateChanges.friends`) that is skipped as
+   * invalid, with the friend as given and the reason. Skipping never fails
+   * the generation: a reference to the friend renders as it would without
+   * it. Absent, skipped friends go unreported.
+   */
+  onSkippedFriend?: SkippedFriendHandler
 }
 
 /** A resource the codegen could not generate, and why. */
@@ -93,6 +151,13 @@ export interface GenerateIntoProgramOptions extends GenerateOptions {
    * as not requested.
    */
   friendExport?: (type: FriendResourceSync['type'], logicalId: string) => ConstructExport | undefined
+  /**
+   * Resolves each resource's friends from its `sourceFile`, and uses none
+   * for a resource without a usable one (see `importBaseOf`). Without it,
+   * friends are resolved from the generated file, as for `checkly import`,
+   * whose friends' files and generated files share one root.
+   */
+  importBases?: boolean
   /**
    * The context to generate against, for a caller that reads it afterwards.
    * Without it, one is created from `projectDefaults`, `referencedNames` and
@@ -254,7 +319,7 @@ export type FriendType = FriendResourceSync['type']
 export type FriendRegistration<T extends FriendType> = (
   context: Context,
   friend: Extract<FriendResourceSync, { type: T }>,
-  constructExport: ConstructExport,
+  constructExport: FriendExport,
 ) => void
 
 // How each type of friend resource is made known to the codegens; a type
@@ -272,6 +337,130 @@ export const registerFriend: { [T in FriendType]: FriendRegistration<T> } = {
     context.registerFriendStatusPage(friend.physicalId, constructExport),
   'status-page-component': (context, friend, constructExport) =>
     context.registerFriendStatusPageComponent(friend.physicalId, constructExport),
+}
+
+const FRIEND_VARIABLE_KINDS: ReadonlySet<unknown> = new Set(['named', 'default', 'local'])
+
+/**
+ * Whether `file` is a path relative to a project's root as generated code
+ * can import it: `/` separators, no leading `/` or drive letter, no empty,
+ * `.` or `..` segment, and no backslash, control character, quote or
+ * backtick.
+ */
+function isRootRelativePath (file: unknown): file is string {
+  return typeof file === 'string'
+    && file !== ''
+    && !/^[A-Za-z]:/.test(file)
+    // eslint-disable-next-line no-control-regex
+    && !/[\x00-\x1f\x7f\\'"`]/.test(file)
+    && file.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..')
+}
+
+/** Called with a friend `validFriends` skips and why, for a caller that reports them. */
+export type SkippedFriendHandler = (friend: unknown, reason: string) => void
+
+/** A friend `validFriends` accepted, as the context registers it. */
+export interface FriendBinding {
+  friend: FriendResourceSync
+  friendExport: FriendExport
+}
+
+/**
+ * The physical ID of a friend of `type` as the codegens look it up: a
+ * number for a type whose IDs are numbers (`41` and `'41'` alike), a string
+ * for the rest. Undefined when it is not one.
+ */
+function friendPhysicalId (type: string, physicalId: unknown): string | number | undefined {
+  if (typeof physicalId !== 'string' && typeof physicalId !== 'number') {
+    return undefined
+  }
+  if (!NUMERIC_ID_TYPES.has(type)) {
+    return String(physicalId)
+  }
+  const id = typeof physicalId === 'number' ? physicalId : physicalId.trim() === '' ? NaN : Number(physicalId)
+  return Number.isFinite(id) ? id : undefined
+}
+
+/** The binding of a friend, or why it cannot be registered under its variable. */
+function friendBinding (friend: unknown): FriendBinding | string {
+  if (typeof friend !== 'object' || friend === null) {
+    return 'not an object'
+  }
+  const { type, logicalId, physicalId, variable } = friend as Partial<GenerateFriend>
+  if (typeof type !== 'string' || !Object.hasOwn(registerFriend, type)) {
+    return `unsupported type ${JSON.stringify(type)}`
+  }
+  if (typeof logicalId !== 'string') {
+    return 'no logical ID'
+  }
+  const id = friendPhysicalId(type, physicalId)
+  if (id === undefined) {
+    return `invalid physical ID ${JSON.stringify(physicalId)}`
+  }
+  if (typeof variable !== 'object' || variable === null) {
+    return 'no variable'
+  }
+  const { name, file, kind, local } = variable
+  if (typeof name !== 'string' || !IDENTIFIER.test(name)) {
+    return `variable name ${JSON.stringify(name)} is not an identifier`
+  }
+  if (!isRootRelativePath(file)) {
+    return `variable file ${JSON.stringify(file)} is not a relative path generated code can import`
+  }
+  if (!FRIEND_VARIABLE_KINDS.has(kind)) {
+    return `unknown variable kind ${JSON.stringify(kind)}`
+  }
+  if (local !== undefined && (kind !== 'named' || typeof local !== 'string' || !IDENTIFIER.test(local))) {
+    return `variable local ${JSON.stringify(local)} is not an identifier of a named export`
+  }
+  // A default export is bound to the variable's name; so is a variable
+  // only its own file can use, which is never imported.
+  const friendExport: FriendExport = kind === 'named'
+    ? { type, logicalId, filePath: file, exportName: name, ...(local !== undefined ? { local } : {}) }
+    : { type, logicalId, filePath: file, exportName: 'default', local: name, sameFileOnly: kind === 'local' }
+  return { friend: { type, logicalId, physicalId: id } as FriendResourceSync, friendExport }
+}
+
+/**
+ * The valid friends of `friends` (`GenerateChanges.friends`). A non-object,
+ * a friend of a type the codegens do not refer to, one without a usable
+ * physical ID, and one whose `variable` is not a JavaScript identifier, a
+ * root-relative file (`isRootRelativePath`) and a known kind are skipped,
+ * and handed to `onSkipped` with the reason: a reference to it renders as
+ * it would without the friend.
+ */
+export function validFriends (
+  friends: readonly unknown[] | undefined,
+  onSkipped?: SkippedFriendHandler,
+): FriendBinding[] {
+  const valid: FriendBinding[] = []
+  for (const friend of Array.isArray(friends) ? friends : []) {
+    const binding = friendBinding(friend)
+    if (typeof binding === 'string') {
+      onSkipped?.(friend, binding)
+    } else {
+      valid.push(binding)
+    }
+  }
+  return valid
+}
+
+/** Registers friends `validFriends` accepted on `context` under their variables. */
+export function registerFriendVariables (context: Context, friends: readonly FriendBinding[]): void {
+  for (const { friend, friendExport } of friends) {
+    const register = registerFriend[friend.type] as FriendRegistration<FriendType>
+    register(context, friend, friendExport)
+  }
+}
+
+/**
+ * The import base of a resource (`GenerateResource.sourceFile`), when it is
+ * a root-relative path (`isRootRelativePath`); otherwise friend imports are
+ * resolved from the generated file.
+ */
+export function importBaseOf (resource: GenerateResource | undefined): string | undefined {
+  const sourceFile = resource?.sourceFile
+  return isRootRelativePath(sourceFile) ? sourceFile : undefined
 }
 
 /**
@@ -442,7 +631,18 @@ export function generateIntoProgram<R extends GenerateResource> (
       if (importRefusal !== undefined) {
         throw new Error(importRefusal)
       }
-      codegen.gencode(resource.logicalId, resource as any, context)
+      if (options.importBases === true) {
+        // Friend imports are resolved from the file the resource's code
+        // stands in for.
+        context.setImportBase(importBaseOf(resource))
+      }
+      try {
+        codegen.gencode(resource.logicalId, resource as any, context)
+      } finally {
+        if (options.importBases === true) {
+          context.setImportBase(undefined)
+        }
+      }
     } catch (cause) {
       if (!(cause instanceof Error)) {
         throw cause
@@ -525,15 +725,34 @@ function unusedSnippetPaths (context: Context): Set<string> {
  * `playwrightConfigPath` assumes the root of the generated code is the
  * project's `package.json` folder (see `PlaywrightCheckCodegen`).
  *
- * Friends (resources an import plan says the project already declares) are
- * not accepted, since there is no project to import them from: a `friends`
- * field is ignored, and a reference to any resource outside `changes`
- * renders as `fromId()`, with its name from `referencedNames` when given. A
- * private location outside `changes` that `auxiliary` lists renders as its
- * slug name instead, unless its slug is in `declaredPrivateLocationSlugs`.
+ * A reference to a resource outside `changes` renders as the variable the
+ * project binds it to, when `friends` lists the resource with one (see
+ * `GenerateFriend`): an import of a `named` or `default` variable, specified
+ * relative to the directory of the referring resource's `sourceFile`, or the variable as it is,
+ * without an import, when the friend is declared in that very file. A
+ * `local` variable is used only that way. A variable the generated file
+ * cannot take as it is (another binding of the file has its name) is not
+ * used. Friends are used only for a resource with a `sourceFile`. Any other reference renders as `fromId()`, with its name from
+ * `referencedNames` when given; a private location outside `changes` that
+ * `auxiliary` lists renders as its slug name instead, unless its slug is in
+ * `declaredPrivateLocationSlugs`.
+ *
+ * One construct file thus mixes two bases by design: the files generated
+ * alongside it (scripts, specs, snippets) are imported relative to its
+ * generated path, where they are written, while friends are imported
+ * relative to `sourceFile`, where the construct's code is meant to live in
+ * the project. The returned paths do not depend on `sourceFile`.
  *
  * @experimental See the `checkly/codegen` entry: intended for Checkly's own
  * services, and not covered by semver guarantees until stated otherwise.
+ *
+ * A friend that is not valid (see `validFriends`) is skipped,
+ * and handed to `onSkippedFriend` with the reason.
+ *
+ * A friend declared in the resource's own `sourceFile` is referred to by
+ * its variable as if it were declared above the construct: the binding
+ * carries no position in the file. Code pasted above that declaration reads
+ * the `const` before it is initialized and throws when it runs.
  *
  * @throws Error if an auxiliary resource is of a type other than `snippet`
  * or `private-location`, or an auxiliary private location lacks its ID or
@@ -545,9 +764,10 @@ export function generateConstructFiles (
 ): GenerateResult {
   // Only the fields the entry documents are passed on, whatever a caller
   // from plain JavaScript hands in.
-  const { projectDefaults, referencedNames, declaredPrivateLocationSlugs } = options
+  const { projectDefaults, referencedNames, declaredPrivateLocationSlugs, onSkippedFriend } = options
   const failures: GenerateFailure[] = []
   let resources = changes.resources
+  const friends = validFriends(changes.friends, onSkippedFriend)
 
   // A resource that fails part-way may already have added a file, or an
   // import to a file, so after a failure the remaining resources are
@@ -568,12 +788,13 @@ export function generateConstructFiles (
       declaredPrivateLocationSlugs,
       playwrightConfigRelativeTo: 'generated-file',
     })
+    registerFriendVariables(context, friends)
 
     const round = generateIntoProgram(
       { resources, auxiliary: changes.auxiliary },
       program,
       codegen,
-      { context, deferRefusedSnippets: true, generateImportRefusedCheckTypes: true },
+      { context, deferRefusedSnippets: true, generateImportRefusedCheckTypes: true, importBases: true },
     )
 
     if (round.length === 0) {

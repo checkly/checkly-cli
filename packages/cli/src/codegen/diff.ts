@@ -13,7 +13,13 @@ import type { DiffLine } from '../services/deploy-diff/diff-lines.js'
 import { renderDriftDiff } from '../services/deploy-diff/drift.js'
 import { idKey } from '../services/deploy-diff/import-shape.js'
 import {
+  type GenerateFriend,
   type GenerateResource,
+  type FriendBinding,
+  importBaseOf,
+  registerFriendVariables,
+  type SkippedFriendHandler,
+  validFriends,
   registerValidAuxiliaryPrivateLocationSlugs,
   registerValidAuxiliaryStatusPages,
 } from './generate.js'
@@ -66,7 +72,9 @@ export interface GenerateDiffInput {
   /**
    * The resource as Checkly has it now, as an import plan carries it:
    * credentials masked, a check's or group's alert channel subscriptions
-   * and private location assignments as rows on the payload.
+   * and private location assignments as rows on the payload. Its
+   * `sourceFile` decides, as in `generateConstructFiles`, which friends are
+   * declared in the same file and referred to without an import.
    */
   resource: GenerateResource
   /**
@@ -114,6 +122,15 @@ export interface GenerateDiffInput {
    * `StatusPageV3`).
    */
   auxiliary?: AuxiliaryResourceSync[]
+  /**
+   * The resources of the project the code may refer to, with the variable
+   * each is bound to, as `GenerateChanges.friends` takes them: both sides
+   * refer to one by its variable as `generateConstructFiles` would, given
+   * `resource.sourceFile`, so list every resource either side refers to.
+   * Without a usable `resource.sourceFile`, none is used. A friend
+   * `generateConstructFiles` would skip is skipped here too.
+   */
+  friends?: GenerateFriend[]
 }
 
 export interface GenerateDiffOptions {
@@ -136,6 +153,12 @@ export interface GenerateDiffOptions {
    * of its slug.
    */
   declaredPrivateLocationSlugs?: ReadonlySet<string>
+  /**
+   * As `GenerateOptions.onSkippedFriend`: called for each friend of
+   * `friends` that is skipped as invalid, with the reason, once per call
+   * whatever the number of sides rendered.
+   */
+  onSkippedFriend?: SkippedFriendHandler
   /**
    * Lines of context around each change, in the construct diff and in the
    * text diff of a script. Defaults to 3; `Infinity` shows the whole construct.
@@ -211,16 +234,22 @@ function playwrightConfigRelativeTo (resource: GenerateResource | undefined): Pl
 }
 
 /**
- * Registers the auxiliary private locations' slugs, and the auxiliary status
- * pages' versions and names, on the context of each side. One that
- * `generateConstructFiles` would refuse is skipped, since a diff never throws.
+ * Registers the auxiliary private locations' slugs, the auxiliary status
+ * pages' versions and names, and the friends' variables on the context of
+ * each side, and the file the resource's code stands in for as the base
+ * friends are resolved from. One that `generateConstructFiles` would refuse
+ * or skip is skipped, since a diff never throws.
  */
-function registerAuxiliary (
+function registerOnSides (
   auxiliary: AuxiliaryResourceSync[] | undefined,
+  friends: readonly FriendBinding[],
+  importBase: string | undefined,
 ): (context: Context) => void {
   return context => {
     registerValidAuxiliaryPrivateLocationSlugs(context, auxiliary)
     registerValidAuxiliaryStatusPages(context, auxiliary)
+    registerFriendVariables(context, friends)
+    context.setImportBase(importBase)
   }
 }
 
@@ -241,7 +270,8 @@ function redactionOf (rule: GenerateDiffRedaction): GenerateDiffRedaction {
  * sides, as `generateConstructFiles` renders it, unless its slug is in
  * `declaredPrivateLocationSlugs`.
  * A status page `auxiliary` lists is referred to on both sides as
- * `generateConstructFiles` refers to it.
+ * `generateConstructFiles` refers to it, and so is a resource `friends`
+ * lists: by its variable, given `resource.sourceFile`.
  *
  * A Playwright check suite's `playwrightConfigPath` reads as
  * `generateConstructFiles` writes it for the suite as it is now, on both
@@ -268,8 +298,8 @@ export function generateConstructDiff (
 ): GenerateDiffLine[] {
   // Only the fields the entry documents are passed on, whatever a caller
   // from plain JavaScript hands in.
-  const { resource, deployed, changes, redactions, references = [], auxiliary } = input
-  const { projectDefaults, referencedNames, declaredPrivateLocationSlugs, context, maxLines } = options
+  const { resource, deployed, changes, redactions, references = [], auxiliary, friends } = input
+  const { projectDefaults, referencedNames, declaredPrivateLocationSlugs, context, maxLines, onSkippedFriend } = options
   const valid = Array.isArray(changes) ? changes.filter(change => pathOf(change) !== undefined) : []
   if (valid.length === 0) {
     return []
@@ -332,7 +362,7 @@ export function generateConstructDiff (
       }),
       playwrightConfigRelativeTo: playwrightConfigRelativeTo(resource),
       declaredPrivateLocationSlugs,
-      register: registerAuxiliary(auxiliary),
+      register: registerOnSides(auxiliary, validFriends(friends, onSkippedFriend), importBaseOf(resource)),
     })
     return lines.map((line): GenerateDiffLine => {
       if (line.kind === 'nested') {

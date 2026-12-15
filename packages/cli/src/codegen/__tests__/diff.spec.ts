@@ -258,6 +258,92 @@ describe('generateConstructDiff', () => {
     })
   })
 
+  describe('friends', () => {
+    const SOURCE = 'src/checks/orders.check.ts'
+    const references = [
+      { type: 'check-group', logicalId: 'grp-a', physicalId: 41, name: 'Backend' },
+      { type: 'check-group', logicalId: 'grp-b', physicalId: 42, name: 'Frontend' },
+    ]
+    const group = (physicalId: number, name: string, file: string, kind: 'named' | 'default' | 'local') => ({
+      type: 'check-group' as const, logicalId: name, physicalId, variable: { name, file, kind },
+    })
+    const groupChange = (friends: GenerateDiffInput['friends'], sourceFile?: string) => plain(drift(
+      apiCheck({ groupId: 42 }),
+      [{ path: '/groupId', before: { $ref: 'grp-a' }, after: { $ref: 'grp-b' } }],
+      {
+        references,
+        friends,
+        resource: { type: 'check', logicalId: 'orders-api', payload: apiCheck({ groupId: 42 }), sourceFile },
+      },
+    ))
+
+    it('renders a changed reference by the variables of the friends on both sides', () => {
+      expect(changedLines(groupChange([
+        group(41, 'backend', 'src/groups.ts', 'named'),
+        group(42, 'frontend', 'src/groups.ts', 'default'),
+      ], SOURCE))).toEqual(['-  group: backend,', '+  group: frontend,'])
+    })
+
+    it('uses a variable only its own file can use where the source file is that file, fromId() elsewhere', () => {
+      expect(changedLines(groupChange([
+        group(41, 'backend', 'src/groups.ts', 'local'),
+        group(42, 'frontend', SOURCE, 'local'),
+      ], SOURCE))).toEqual(['-  group: CheckGroupV2.fromId(41), // Backend', '+  group: frontend,'])
+    })
+
+    it('renders a same-file aliased export by its own variable, and another file\'s by its export name', () => {
+      expect(changedLines(groupChange([
+        { ...group(41, 'backend', 'src/groups.ts', 'named'), variable: { name: 'backend', file: 'src/groups.ts', kind: 'named', local: 'backendGroup' } },
+        { ...group(42, 'frontend', SOURCE, 'named'), variable: { name: 'frontend', file: SOURCE, kind: 'named', local: 'frontendGroup' } },
+      ], SOURCE))).toEqual(['-  group: backend,', '+  group: frontendGroup,'])
+    })
+
+    it('renders fromId() for a friend without a valid variable, and without friends as before', () => {
+      const unchanged = ['-  group: CheckGroupV2.fromId(41), // Backend', '+  group: CheckGroupV2.fromId(42), // Frontend']
+      expect(changedLines(groupChange([{ ...group(42, 'frontend', SOURCE, 'named'), variable: undefined as any }], SOURCE)))
+        .toEqual(unchanged)
+      expect(changedLines(groupChange(undefined, SOURCE))).toEqual(unchanged)
+    })
+
+    it('matches a group whose physical ID is given as a string, and reports a skipped friend once', () => {
+      const skipped: unknown[] = []
+      const invalid = { ...group(41, 'backend', 'src/groups.ts', 'named'), physicalId: 'forty-one' as any }
+      const lines = plain(drift(
+        apiCheck({ groupId: 42 }),
+        [{ path: '/groupId', before: { $ref: 'grp-a' }, after: { $ref: 'grp-b' } }],
+        {
+          references,
+          friends: [invalid, { ...group(42, 'frontend', 'src/groups.ts', 'named'), physicalId: '42' as any }],
+          resource: { type: 'check', logicalId: 'orders-api', payload: apiCheck({ groupId: 42 }), sourceFile: SOURCE },
+        },
+        { onSkippedFriend: friend => skipped.push(friend) },
+      ))
+      expect(changedLines(lines)).toEqual(['-  group: CheckGroupV2.fromId(41), // Backend', '+  group: frontend,'])
+      expect(skipped).toEqual([invalid])
+    })
+
+    it('renders an alert channel and a private location by their friends\' variables on both sides alike', () => {
+      const RACK = 'bbbbbbbb-0000-4000-8000-000000000002'
+      const payload = apiCheck({
+        name: 'New',
+        alertChannelSubscriptions: [{ id: 1, alertChannelId: 7, checkId: 'chk-uuid', activated: true }],
+        privateLocationAssignments: [{ id: 5, privateLocationId: RACK, checkId: 'chk-uuid' }],
+      })
+      const lines = plain(drift(payload, [{ path: '/name', before: 'Old', after: 'New' }], {
+        resource: { type: 'check', logicalId: 'orders-api', payload, sourceFile: SOURCE },
+        // A friend wins over the slug the auxiliary location would render as.
+        auxiliary: [{ type: 'private-location', physicalId: RACK, payload: { id: RACK, name: 'Rack 2', slugName: 'rack-2' } }],
+        friends: [
+          { type: 'alert-channel', logicalId: 'ops', physicalId: 7, variable: { name: 'ops', file: 'src/alerts.ts', kind: 'default' } },
+          { type: 'private-location', logicalId: 'rack', physicalId: RACK, variable: { name: 'rack', file: SOURCE, kind: 'local' } },
+        ],
+      }, { context: Infinity }))
+      expect(lines).toContain('     ops,')
+      expect(lines).toContain('     rack,')
+      expect(changedLines(lines)).toEqual(['-  name: \'Old\',', '+  name: \'New\','])
+    })
+  })
+
   it('shows a set\'s deployed elements, those still there in the current order', () => {
     const payload = apiCheck({ tags: ['new-tag', 'api'], locations: ['eu-west-1'] })
     const lines = plain(drift(payload, [

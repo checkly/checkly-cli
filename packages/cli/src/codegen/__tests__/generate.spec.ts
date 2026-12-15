@@ -12,6 +12,7 @@ import {
   UnsupportedScriptError,
   type GenerateChanges,
   type GeneratedConstructFile,
+  type GenerateFriend,
 } from '../index.js'
 import { generateIntoProgram, type ImportChanges } from '../generate.js'
 import type { ProjectDefaults } from '../../constructs/internal/codegen/index.js'
@@ -312,7 +313,7 @@ describe('generateConstructFiles', () => {
     expect(changes.resources.map(resource => resource.logicalId)).toEqual(before)
   })
 
-  it('ignores friends, which only an import of a loaded project can resolve', () => {
+  it('ignores a friend without the variable it is bound to', () => {
     const changes = { ...fixture(), friends: [{ type: 'check-group', logicalId: 'backend', physicalId: 42 }] }
     const { files } = generateConstructFiles(changes)
     expect(file(files, API_CHECK)).toContain('  group: CheckGroupV2.fromId(42),\n')
@@ -499,6 +500,237 @@ describe('generateConstructFiles', () => {
       expect(file(files, URL_MONITOR)).toContain('    opsEmailAlert,\n')
       expect(file(files, URL_MONITOR)).toContain('    AlertChannel.fromId(8),\n')
       expect(file(files, API_CHECK)).toContain('  group: CheckGroupV2.fromId(42),\n')
+    })
+  })
+
+  describe('friends', () => {
+    const OUTSIDE_LOCATION = 'bbbbbbbb-0000-4000-8000-000000000002'
+    const OUTSIDE_COMPONENT = 'cccccccc-0000-4000-8000-000000000099'
+    const MONITOR_SOURCE = 'src/monitors/homepage.check.ts'
+
+    /** The fixture with `sourceFile` set on the resources named in `sourceFiles`, and `friends`. */
+    const withFriends = (friends: GenerateFriend[], sourceFiles: Record<string, string> = {}): GenerateChanges => {
+      const changes = fixture()
+      for (const resource of changes.resources) {
+        if (Object.hasOwn(sourceFiles, resource.logicalId)) {
+          resource.sourceFile = sourceFiles[resource.logicalId]
+        }
+      }
+      return { ...changes, friends }
+    }
+
+    const location = (name: string, file: string, kind: GenerateFriend['variable']['kind']): GenerateFriend => ({
+      type: 'private-location', logicalId: 'rack', physicalId: OUTSIDE_LOCATION, variable: { name, file, kind },
+    })
+
+    it('imports a named friend relative to the source file, without moving the generated file', () => {
+      const { files, failures } = generateConstructFiles(withFriends(
+        [{ type: 'check-group', logicalId: 'backend', physicalId: 42, variable: { name: 'backend', file: 'src/groups/index.ts', kind: 'named' } }],
+        { 'api-check': 'src/checks/orders.check.ts' },
+      ))
+      expect(failures).toEqual([])
+      const source = file(files, API_CHECK)
+      expect(source).toContain('import { backend } from \'../groups/index\'\n')
+      expect(source).toContain('  group: backend,\n')
+      // Its own scripts are still imported relative to where they are written.
+      expect(source).toContain('./setup-script')
+      const paths = (generated: GeneratedConstructFile[]) => generated.map(({ path }) => path).sort()
+      expect(paths(files)).toEqual(paths(generateConstructFiles(fixture()).files))
+    })
+
+    it('imports a friend exported by default under its variable', () => {
+      const { files } = generateConstructFiles(withFriends(
+        [{ type: 'alert-channel', logicalId: 'pager', physicalId: 8, variable: { name: 'pager', file: 'src/alerts.ts', kind: 'default' } }],
+        { 'url-monitor': MONITOR_SOURCE },
+      ))
+      const source = file(files, URL_MONITOR)
+      expect(source).toContain('import pager from \'../alerts\'\n')
+      expect(source).toContain('    opsEmailAlert,\n    pager,\n')
+    })
+
+    it('refers to a friend declared in the source file itself by its variable, with no import', () => {
+      for (const kind of ['local', 'named'] as const) {
+        const { files } = generateConstructFiles(withFriends(
+          [location('rack', MONITOR_SOURCE, kind)],
+          { 'url-monitor': MONITOR_SOURCE },
+        ))
+        const source = file(files, URL_MONITOR)
+        expect(source).toContain('    officeLocation,\n    rack,\n')
+        expect(source).not.toMatch(/import .*rack/)
+      }
+    })
+
+    it('aliases a generated construct\'s import that would take the name of a variable of the source file', () => {
+      const { files } = generateConstructFiles(withFriends(
+        [location('officeLocation', MONITOR_SOURCE, 'local')],
+        { 'url-monitor': MONITOR_SOURCE },
+      ))
+      const source = file(files, URL_MONITOR)
+      expect(source).toContain('  officeLocation as officeLocation2,\n')
+      expect(source).toContain('    officeLocation2,\n    officeLocation,\n')
+    })
+
+    it('refers to a friend only another file can use by fromId(), named in a comment', () => {
+      const { files } = generateConstructFiles(
+        withFriends([location('rack', 'src/locations.ts', 'local')], { 'url-monitor': MONITOR_SOURCE }),
+        { referencedNames: { 'private-location': { [OUTSIDE_LOCATION]: 'Rack 2' } } },
+      )
+      const source = file(files, URL_MONITOR)
+      expect(source).toContain(`    PrivateLocation.fromId('${OUTSIDE_LOCATION}'), // Rack 2\n`)
+      expect(source).not.toContain('rack,')
+    })
+
+    it('uses friends only for a resource with a source file, whose root the generated path does not share', () => {
+      const friends: GenerateFriend[] = [{
+        type: 'status-page-component',
+        logicalId: 'legacy-api',
+        physicalId: OUTSIDE_COMPONENT,
+        variable: { name: 'legacyApi', file: 'src/status.ts', kind: 'named' },
+      }]
+      const without = file(generateConstructFiles(withFriends(friends)).files, RULE)
+      expect(without).toContain(`StatusPageV3Component.fromId('${OUTSIDE_COMPONENT}')`)
+      expect(without).not.toContain('legacyApi')
+      const withSource = file(generateConstructFiles(withFriends(friends, { 'outage-rule': 'src/rules/api.ts' })).files, RULE)
+      expect(withSource).toContain('import { legacyApi } from \'../status\'\n')
+      expect(withSource).toContain('      component: legacyApi,\n')
+    })
+
+    it('skips a friend without a valid variable', () => {
+      const invalid = [
+        { type: 'check-group', logicalId: 'backend', physicalId: 42 },
+        { type: 'check-group', logicalId: 'backend', physicalId: 42, variable: { name: 'back end', file: 'src/g.ts', kind: 'named' } },
+        { type: 'check-group', logicalId: 'backend', physicalId: 42, variable: { name: 'backend', file: 'src/g.ts', kind: 'other' } },
+        { type: 'check-group', logicalId: 'backend', physicalId: 42, variable: { name: 'backend', file: '', kind: 'named' } },
+        { type: 'check', logicalId: 'backend', physicalId: 42, variable: { name: 'backend', file: 'src/g.ts', kind: 'named' } },
+      ]
+      for (const friend of invalid) {
+        const skipped: [unknown, string][] = []
+        const { files, failures } = generateConstructFiles(
+          { ...fixture(), friends: [friend as any] },
+          { onSkippedFriend: (skippedFriend, reason) => skipped.push([skippedFriend, reason]) },
+        )
+        expect(failures).toEqual([])
+        expect(file(files, API_CHECK)).toContain('  group: CheckGroupV2.fromId(42),\n')
+        expect(skipped).toEqual([[friend, expect.any(String)]])
+      }
+    })
+
+    it('reports each skipped friend once with why, and none of the valid ones', () => {
+      const skipped: [unknown, string][] = []
+      const valid = location('rack', 'src/locations.ts', 'named')
+      const friends = [
+        null,
+        { ...valid, physicalId: undefined },
+        { type: 'check-group', logicalId: 'backend', physicalId: 'forty-two', variable: valid.variable },
+        { ...valid, variable: { ...valid.variable, name: 'back end' } },
+        valid,
+      ]
+      generateConstructFiles(
+        { ...fixture(), friends: friends as any },
+        { onSkippedFriend: (friend, reason) => skipped.push([friend, reason]) },
+      )
+      expect(skipped).toEqual([
+        [null, 'not an object'],
+        [friends[1], 'invalid physical ID undefined'],
+        [friends[2], 'invalid physical ID "forty-two"'],
+        [friends[3], 'variable name "back end" is not an identifier'],
+      ])
+    })
+
+    it('matches a group or an alert channel whose physical ID is given as a string', () => {
+      const { files } = generateConstructFiles(withFriends([
+        { type: 'check-group', logicalId: 'backend', physicalId: '42' as any, variable: { name: 'backend', file: 'src/groups.ts', kind: 'named' } },
+        { type: 'alert-channel', logicalId: 'pager', physicalId: '8' as any, variable: { name: 'pager', file: 'src/alerts.ts', kind: 'named' } },
+      ], { 'api-check': 'src/a.check.ts', 'url-monitor': MONITOR_SOURCE }))
+      expect(file(files, API_CHECK)).toContain('  group: backend,\n')
+      expect(file(files, URL_MONITOR)).toContain('    pager,\n')
+    })
+
+    it('skips a friend whose file is not a root-relative path generated code can import, quotes included', () => {
+      const files = ['src/it\'s.ts', 'src/"x".ts', 'src/`x`.ts', '/abs/g.ts', 'C:/g.ts', 'src/../g.ts', './g.ts',
+        'src//g.ts', 'src\\g.ts', 'src/g\n.ts']
+      for (const groupFile of files) {
+        const skipped: string[] = []
+        const { files: generated } = generateConstructFiles(
+          { ...fixture(), friends: [{ type: 'check-group', logicalId: 'backend', physicalId: 42, variable: { name: 'backend', file: groupFile, kind: 'named' } }] },
+          { onSkippedFriend: (_, reason) => skipped.push(reason) },
+        )
+        expect(file(generated, API_CHECK)).toContain('  group: CheckGroupV2.fromId(42),\n')
+        expect(skipped).toEqual([`variable file ${JSON.stringify(groupFile)} is not a relative path generated code can import`])
+      }
+    })
+
+    it('uses no friend when the source file is not a root-relative path', () => {
+      const friends: GenerateFriend[] = [
+        { type: 'check-group', logicalId: 'backend', physicalId: 42, variable: { name: 'backend', file: 'src/groups.ts', kind: 'named' } },
+      ]
+      const expected = file(generateConstructFiles(withFriends(friends)).files, API_CHECK)
+      for (const sourceFile of ['src/it\'s.check.ts', '/abs/a.check.ts', 'src/../a.check.ts', 'src\\a.check.ts']) {
+        expect(file(generateConstructFiles(withFriends(friends, { 'api-check': sourceFile })).files, API_CHECK))
+          .toEqual(expected)
+      }
+    })
+
+    it('refers to one of two friends the source file declares under one variable by it, the other by fromId()', () => {
+      const { files } = generateConstructFiles(
+        withFriends([
+          { type: 'alert-channel', logicalId: 'pager', physicalId: 8, variable: { name: 'rack', file: MONITOR_SOURCE, kind: 'local' } },
+          location('rack', MONITOR_SOURCE, 'local'),
+        ], { 'url-monitor': MONITOR_SOURCE }),
+        { referencedNames: { 'private-location': { [OUTSIDE_LOCATION]: 'Rack 2' } } },
+      )
+      const source = file(files, URL_MONITOR)
+      expect(source).toContain(`    PrivateLocation.fromId('${OUTSIDE_LOCATION}'), // Rack 2\n`)
+      expect(source).toContain('    opsEmailAlert,\n    rack,\n')
+      expect(source).not.toMatch(/import .*rack/)
+    })
+
+    it('refers to an aliased export by the variable its own file binds, and imports it by the export name elsewhere', () => {
+      const backend = (groupFile: string): GenerateFriend => ({
+        type: 'check-group',
+        logicalId: 'backend',
+        physicalId: 42,
+        variable: { name: 'backend', file: groupFile, kind: 'named', local: 'backendGroup' },
+      })
+      const sameFile = file(generateConstructFiles(withFriends([backend('src/a.check.ts')], { 'api-check': 'src/a.check.ts' })).files, API_CHECK)
+      expect(sameFile).toContain('  group: backendGroup,\n')
+      expect(sameFile).not.toMatch(/import .*backend/)
+      const otherFile = file(generateConstructFiles(withFriends([backend('src/groups.ts')], { 'api-check': 'src/a.check.ts' })).files, API_CHECK)
+      expect(otherFile).toContain('import { backend } from \'./groups\'\n')
+      expect(otherFile).toContain('  group: backend,\n')
+    })
+
+    it('skips a friend whose local is not an identifier, or not of a named export', () => {
+      for (const variable of [
+        { name: 'backend', file: 'src/g.ts', kind: 'named', local: 'back end' },
+        { name: 'backend', file: 'src/g.ts', kind: 'default', local: 'backendGroup' },
+      ]) {
+        const skipped: unknown[] = []
+        generateConstructFiles(
+          { ...fixture(), friends: [{ type: 'check-group', logicalId: 'backend', physicalId: 42, variable } as any] },
+          { onSkippedFriend: friend => skipped.push(friend) },
+        )
+        expect(skipped).toHaveLength(1)
+      }
+    })
+
+    it('keeps the names of the source file\'s own friends, aliasing an import that would take one', () => {
+      const { files } = generateConstructFiles(withFriends(
+        [
+          { type: 'alert-channel', logicalId: 'pager', physicalId: 8, variable: { name: 'rack', file: 'src/alerts.ts', kind: 'named' } },
+          location('rack', MONITOR_SOURCE, 'local'),
+        ],
+        { 'url-monitor': MONITOR_SOURCE },
+      ))
+      const source = file(files, URL_MONITOR)
+      expect(source).toContain('import { rack as rack2 } from \'../alerts\'\n')
+      expect(source).toContain('    rack2,\n')
+      expect(source).toContain('    officeLocation,\n    rack,\n')
+    })
+
+    it('generates the same files with source files but no friends', () => {
+      const changes = withFriends([], { 'api-check': 'src/a.check.ts', 'url-monitor': MONITOR_SOURCE })
+      expect(generateConstructFiles(changes)).toEqual(generateConstructFiles(fixture()))
     })
   })
 
