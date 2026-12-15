@@ -196,9 +196,12 @@ export function planChangeLines (
   const detachments = shown.filter(entry => detached(entry) && !isRemovedReference(entry))
   // What the deploy changes comes first, so that a long first plan does not
   // push its few real edits past the window with resources it only baselines.
+  // A resource written for a baseline that loses relations the deploy prunes
+  // is not set a baseline for: the lines of those relations name it.
+  const baselineOnly = (entry: DiffEntry) => writtenForBaseline(entry) && prunedOn(entry, diff).size === 0
   const rest = [
     ...shown.filter(entry => entry.action !== 'DELETE' && !detached(entry) && !writtenForBaseline(entry)),
-    ...shown.filter(writtenForBaseline),
+    ...shown.filter(baselineOnly),
   ]
   const named = (entry: DiffEntry): string => isReference(entry, references)
     ? referenceLabel(entry, options.prettyTypes, names)

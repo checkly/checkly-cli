@@ -21,7 +21,7 @@ import {
   describedName, fromIdArgument, fromIdOf, isReference, isRemovedReference, referenceKeys, removedReferenceNote,
 } from './reference-label.js'
 import {
-  auxiliaryRelationNames, type ListName, printableName, relationNoun, type RelationNames, unmanagedRelationKinds,
+  auxiliaryRelationNames, printableName, relationNoun, type RelationNames, unmanagedRelationKinds,
   unmanagedRelations,
 } from './relation-spelling.js'
 import { changedByCauseAlone, renderResourceDiff, type RenderedLine } from './render.js'
@@ -140,20 +140,14 @@ interface Listed {
   owner?: string
   /** For a pruned relation: the `<type>:<logicalId>` key of that check or group. */
   ownerKey?: string
-  /** For a check or group that loses relations: it keeps others the project does not manage too. */
-  keeps?: boolean
 }
+
+const keyOf = ({ resourceType, logicalId }: Listed): string => `${resourceType}:${logicalId}`
 
 const compareEntries = (a: Listed, b: Listed): number =>
   a.resourceType.localeCompare(b.resourceType) || a.logicalId.localeCompare(b.logicalId)
 
 const GAP = chalk.dim('⋯')
-
-/** The kinds of relations a deploy prunes, by list, as the line above the diffs names them. */
-const PRUNED_KINDS: ReadonlyArray<[ListName, string]> = [
-  ['alertChannels', 'alert channel subscriptions this project does not manage'],
-  ['privateLocations', 'private location assignments not in the code'],
-]
 
 /**
  * Printed once, after the diffs that show them or else under the overview,
@@ -276,10 +270,6 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   const deleting: Listed[] = []
   const detaching: Listed[] = []
   const pruning: Listed[] = []
-  // Checks and groups whose only change is the relations the deploy prunes:
-  // listed, with their diff, so that the relations show in the construct
-  // they are removed from.
-  const pruneOwners: Listed[] = []
   const unmanaged: Listed[] = []
   // Written only to set a baseline: compared with what is live, for want of
   // an earlier planned deploy, and found the same. Listed with their own
@@ -326,6 +316,15 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
     const construct = project.data[type as keyof ProjectData]?.[logicalId]
     const pruned = prunedOn(change, diff)
     const keeps = (withUnmanagedChanges(change, diff, false).changes?.length ?? 0) > 0
+    // A check or group that loses relations the deploy prunes is updated, as
+    // its private locations or alert channels are part of it: it is listed
+    // and counted as an update, whose diff shows them removed and points out
+    // any it keeps.
+    if (pruned.size > 0 && construct !== undefined
+      && (action === ResourceDeployStatus.UPDATE || action === ResourceDeployStatus.UNCHANGED)) {
+      updating.push({ resourceType: type, logicalId, physicalId, construct })
+      continue
+    }
     if (onlyUnmanagedChanges(change) && keeps) {
       unmanaged.push({ resourceType: type, logicalId, physicalId, construct })
     }
@@ -334,13 +333,7 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
       // `!` row, as a baseline rather than as an update.
       baselining.push({ resourceType: type, logicalId, physicalId, construct })
     } else if (onlyUnmanagedChanges(change)) {
-      // Never an update: what the deploy deletes, if anything, is the
-      // relation, not the check or group it hangs off. With the deployed
-      // state to render it from, a check or group that loses such relations
-      // is listed for its diff, which shows them removed.
-      if (pruned.size > 0 && construct !== undefined) {
-        pruneOwners.push({ resourceType: type, logicalId, physicalId, construct, keeps })
-      }
+      // Relations the deploy keeps alone change nothing: the `!` row says it.
       continue
     } else if (action === ResourceDeployStatus.UPDATE) {
       updating.push({ resourceType: type, logicalId, physicalId, construct })
@@ -414,7 +407,7 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   let ids: ReturnType<typeof physicalIdsFromPlan> | undefined
   const diffOf = (listed: Listed): RenderedLine[] | undefined => {
     const { resourceType, logicalId } = listed
-    const key = `${resourceType}:${logicalId}`
+    const key = keyOf(listed)
     if (rendered.has(key)) {
       return rendered.get(key)
     }
@@ -470,15 +463,6 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
     listed.flatMap(one => entryOf(one) ?? []).map(entry => withUnmanagedChanges(entry, diff, false)),
     listed.flatMap(keptRelationTypes),
   )
-  // What the relations the deploy prunes of these resources are, each kind
-  // with why it goes: a private location the code does not declare is removed
-  // whatever the flags, an alert channel subscription by
-  // --prune-unmanaged-relations.
-  const prunedKindsOf = (listed: Listed[]): string => {
-    const lists = new Set(listed.flatMap(({ resourceType: type, logicalId }) =>
-      [...prunedOn({ type, logicalId }, diff)]))
-    return PRUNED_KINDS.filter(([list]) => lists.has(list)).map(([, kind]) => kind).join(' and ')
-  }
   // A verb agreeing with a count, in the past tense once the deploy is done.
   const verb = (count: number, present: string, plural: string, past: string) =>
     done ? past : count === 1 ? present : plural
@@ -488,16 +472,13 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   const showsKept = (listed: Listed): boolean =>
     listed.construct !== undefined && (diffOf(listed)?.some(line => kindOf(line) === 'kept') ?? false)
 
-  // A check or group whose only change is the pruned relations is listed
-  // only when its diff shows them removed; otherwise their rows say it.
-  const sortedPruneOwners = pruneOwners.filter(removesLines).sort(compareEntries)
   // A pruned relation shows in the diff of its check or group when that
   // diff removes something and the relation is among the deployed rows the
   // diff renders (a subscription switched off never is), so it needs no row
-  // of its own there; it is still counted as pruned.
+  // of its own there.
   const shownInDiff = ({ resourceType, physicalId, ownerKey }: Listed): boolean => {
-    const owner = [...sortedUpdating, ...sortedPruneOwners]
-      .find(({ resourceType: type, logicalId }) => `${type}:${logicalId}` === ownerKey)
+    const owner = sortedUpdating
+      .find(listed => keyOf(listed) === ownerKey)
     const before = owner !== undefined
       ? rendering?.plan.find(entry => entry.type === owner.resourceType && entry.logicalId === owner.logicalId)?.before
       : undefined
@@ -509,13 +490,7 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   }
   const sortedPruning = pruning.sort(compareEntries)
   const prunedRows = sortedPruning.filter(listed => !shownInDiff(listed))
-  // A check or group listed for its diff, which loses some relations and
-  // keeps others, is listed once: the diff marks the kept ones `!`, and its
-  // row says it keeps them, in place of a `!` row of its own.
-  const keyOf = ({ resourceType, logicalId }: Listed) => `${resourceType}:${logicalId}`
-  const keepingPruneOwners = sortedPruneOwners.filter(({ keeps }) => keeps === true)
-  const listedForDiff = new Set(keepingPruneOwners.map(keyOf))
-  const sortedUnmanaged = unmanaged.filter(listed => !listedForDiff.has(keyOf(listed))).sort(compareEntries)
+  const sortedUnmanaged = unmanaged.sort(compareEntries)
 
   if (!sortedCreating.length && !sortedDeleting.length && !sortedDetaching.length && !sortedUnreferencing.length
     && !sortedUpdating.length && !sortedBaselining.length && !sortedPruning.length && !sortedUnmanaged.length
@@ -646,10 +621,8 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   // its marker, after a line that says what the diffs hold and one legend for
   // them all, as `checkly pull` prints its code diffs. A resource listed only
   // for the relations the deploy keeps (`keep`) is no update: its header has
-  // the `!` of its row in the overview. One listed for the relations the
-  // deploy prunes (`prune`) is marked as changed, and the line above the
-  // diffs says what it loses.
-  const diffBlocks = (listedBlocks: Array<{ listed: Listed, role: 'update' | 'prune' | 'keep' }>): string[] => {
+  // the `!` of its row in the overview.
+  const diffBlocks = (listedBlocks: Array<{ listed: Listed, role: 'update' | 'keep' }>): string[] => {
     const blocks = listedBlocks
       .map(block => ({ ...block, lines: diffOf(block.listed) ?? [] }))
       .filter(({ lines }) => lines.length > 0)
@@ -660,27 +633,21 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
     // Counted as the totals count them: every update, with a diff or not, and
     // a resource once, so an update that also keeps relations is an update.
     const keeping = blocks.filter(({ role }) => role === 'keep').map(({ listed }) => listed)
-    const pruned = blocks.filter(({ role }) => role === 'prune').map(({ listed }) => listed)
     const updates = listedBlocks.filter(({ role }) => role === 'update').length
-    // Updates, and resources that lose relations, whose diffs show kept
-    // lines too: said with their count, so that the line names every kind of
-    // line the diffs below hold. All of them: "1 resource to update, keeping
-    // …"; some: "2 resources to update (1 keeping …)", which reads as part of
-    // that count.
-    const keepingToo = (role: 'update' | 'prune', count: number): string => {
-      const keepingToo = blocks.filter(block => block.role === role && showsKept(block.listed))
-        .map(({ listed }) => listed)
-      const keepingWhat = `keeping ${keptKindsOf(keepingToo)} added in Checkly`
-      return keepingToo.length === 0
-        ? ''
-        : keepingToo.length === count ? `, ${keepingWhat}` : ` (${keepingToo.length} ${keepingWhat})`
-    }
+    // Updates whose diffs show kept lines too: said with their count, so that
+    // the line names every kind of line the diffs below hold. All of them: "1
+    // resource to update, keeping …"; some: "2 resources to update (1 keeping
+    // …)", which reads as part of that count.
+    const updatesKeeping = blocks.filter(block => block.role === 'update' && showsKept(block.listed))
+      .map(({ listed }) => listed)
+    const keepingWhat = `keeping ${keptKindsOf(updatesKeeping)} added in Checkly`
+    const keepingToo = updatesKeeping.length === 0
+      ? ''
+      : updatesKeeping.length === updates ? `, ${keepingWhat}` : ` (${updatesKeeping.length} ${keepingWhat})`
     // Counts of resources, the first spelled out with its noun: "1 resource
     // to update, 1 keeps …".
     const summary = ([
-      [updates, `${done ? 'updated' : 'to update'}${keepingToo('update', updates)}`],
-      [pruned.length,
-        `${verb(pruned.length, 'loses', 'lose', 'lost')} ${prunedKindsOf(pruned)}${keepingToo('prune', pruned.length)}`],
+      [updates, `${done ? 'updated' : 'to update'}${keepingToo}`],
       [keeping.length, `${verb(keeping.length, 'keeps', 'keep', 'kept')} ${keptKindsOf(keeping)} added in Checkly`],
     ] as const)
       .filter(([count]) => count > 0)
@@ -739,15 +706,6 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
       type: `${PRETTY_RESOURCE_TYPES[listed.resourceType] ?? listed.resourceType}Ref`,
       ...referenceCells(listed),
     })),
-    // One that keeps relations too says so, and names those its diff does not
-    // show, as an update does.
-    ...sortedPruneOwners.map(listed => {
-      const row = withConstruct(MARKER.update, listed)
-      if (listed.keeps !== true) {
-        return row
-      }
-      return withRelations({ ...row, detail: keepsDetail(listed) }, relationLines(listed), `${MARKER.warn} `)
-    }),
     ...prunedRows.map(listed => withNote(
       MARKER.prune, listed,
       chalk.red(`${relationNoun(listed.resourceType)}${listed.owner ? ` on ${listed.owner}` : ''} `
@@ -806,12 +764,12 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
   // Printed after the diffs when one shows them, so that it follows the
   // `!` lines it is about; otherwise after the rows.
   // A plan with nothing to apply prints the diffs of the `!` rows alone.
-  const keptInDiff = (!nothingToApply && [...sortedUpdating, ...keepingPruneOwners].some(showsKept))
+  const keptInDiff = (!nothingToApply && sortedUpdating.some(showsKept))
     || sortedUnmanaged.some(showsKept)
-  const namesAny = keptInDiff || sortedUnmanaged.length > 0 || keepingPruneOwners.length > 0 || namesUnmanaged
-  // The kinds of every relation the rows and diffs name: the `!` rows', the
-  // updates' and those of the resources that lose others.
-  const keptKinds = namesAny ? keptKindsOf([...sortedUnmanaged, ...sortedUpdating, ...keepingPruneOwners]) : undefined
+  const namesAny = keptInDiff || sortedUnmanaged.length > 0 || namesUnmanaged
+  // The kinds of every relation the rows and diffs name: the `!` rows' and the
+  // updates'.
+  const keptKinds = namesAny ? keptKindsOf([...sortedUnmanaged, ...sortedUpdating]) : undefined
   const hint = keptKinds !== undefined && hinted ? [chalk.dim(unmanagedHint(keptKinds)), ''] : []
   const hintAfterRows = keptInDiff ? [] : hint
   const hintAfterDiffs = keptInDiff ? hint : []
@@ -847,20 +805,11 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
 
   output.push(...diffBlocks([
     ...sortedUpdating.map(listed => ({ listed, role: 'update' as const })),
-    ...sortedPruneOwners.map(listed => ({ listed, role: 'prune' as const })),
     ...sortedUnmanaged.filter(showsKept).map(listed => ({ listed, role: 'keep' as const })),
   ]))
   output.push(...hintAfterDiffs)
 
-  const keepingListed = [...sortedUnmanaged, ...keepingPruneOwners]
-  const keepingCount = keepingListed.length
-  // Pruned relations are counted by kind; a private location assignment of a
-  // check and one of a group are the same kind.
-  const prunedByKind = new Map<string, number>()
-  for (const { resourceType } of sortedPruning) {
-    const noun = relationNoun(resourceType)
-    prunedByKind.set(noun, (prunedByKind.get(noun) ?? 0) + 1)
-  }
+  const keepingCount = sortedUnmanaged.length
   const counted = (count: number, text: string, colour: (s: string) => string): string[] =>
     count > 0 ? [colour(`${count} ${text}`)] : []
   output.push([
@@ -874,15 +823,13 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
       `${sortedUnreferencing.length === 1 ? 'reference' : 'references'} ${done ? 'removed' : 'to remove'}`,
       chalk.yellow,
     ),
-    ...[...prunedByKind].flatMap(([noun, count]) => counted(count, `${noun}${count === 1 ? '' : 's'} pruned`, chalk.red)),
     ...counted(skipping.length, 'skipped (testOnly)', chalk.dim),
-    // The `!` rows, and the resources that lose some relations and keep
-    // others: the totals count each resource once, so an update that keeps
-    // relations is counted as an update, and the line above the diffs is the
-    // one that says it keeps them.
+    // The `!` rows: the totals count each resource once, so an update that
+    // keeps relations (or loses those the deploy prunes) is counted as an
+    // update, and the line above the diffs is the one that says it keeps them.
     ...counted(
       keepingCount,
-      `${verb(keepingCount, 'keeps', 'keep', 'kept')} ${keptKindsOf(keepingListed)} added in Checkly`,
+      `${verb(keepingCount, 'keeps', 'keep', 'kept')} ${keptKindsOf(sortedUnmanaged)} added in Checkly`,
       chalk.yellow,
     ),
     chalk.dim(`${unchanged} unchanged`),

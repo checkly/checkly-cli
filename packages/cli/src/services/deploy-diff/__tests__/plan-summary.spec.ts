@@ -104,6 +104,20 @@ describe('planChangeLines', () => {
     ])
   })
 
+  it('names a resource written to set the baseline that loses pruned relations by those relations alone', () => {
+    const owner: DiffEntry = {
+      type: 'check', logicalId: 'signup', physicalId: 's1', action: 'UPDATE', basis: 'live',
+      changes: [{ path: '/alertChannels/7', origin: 'unmanaged', before: { ref: 'ops' } }],
+    }
+    const relation: DiffEntry = {
+      type: 'alert-channel-subscription', logicalId: 'signup#ops', physicalId: 7, action: 'DELETE',
+      origin: 'unmanaged', foldedInto: { type: 'check', logicalId: 'signup' },
+    }
+    const lines = planChangeLines([owner, relation], options)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/^Delete the .+ on Check: signup, which this project does not manage$/)
+  })
+
   it('lists what the deploy changes before what it baselines, and sums up each kind it leaves out', () => {
     // A first plan of a large project: the two real edits must not be pushed
     // past the window by the resources that only set a baseline.
