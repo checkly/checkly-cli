@@ -49,7 +49,7 @@ export function isPrunedRelation (entry: DiffEntry): boolean {
 }
 
 /** A private location assignment the code does not declare, which this deploy removes. */
-export function isPrunedPrivateLocation (entry: DiffEntry): boolean {
+function isPrunedPrivateLocation (entry: DiffEntry): boolean {
   return isPrunedRelation(entry) && RELATION_LISTS[entry.type] === 'privateLocations'
 }
 

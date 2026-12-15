@@ -1431,8 +1431,7 @@ describe('deploy of a private location the code does not declare', () => {
     await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_3')
 
     const output = JSON.parse(ctx.logged[ctx.logged.length - 1])
-    expect(output.changes).toContain('Remove the private locations that are assigned to this project\'s checks and '
-      + 'groups in Checkly but not in the code')
+    expect(output.changes.join('\n')).not.toContain('Remove the private locations that are assigned')
     expect(output.changes).toContain('Remove the private location pl-1, which is not in the code, from Check: chk')
     expect(output.changes.join('\n')).not.toContain('prune-unmanaged-relations')
     expect(output.changes.join('\n')).not.toContain('Keep the')
@@ -1458,7 +1457,7 @@ describe('deploy of a private location the code does not declare', () => {
       + 'exist in Checkly only. Run `npx checkly pull` to add them to your code')
   })
 
-  it('says under "This will:" what it removes and what --prune-unmanaged-relations deletes', async () => {
+  it('says under "This will:" what --prune-unmanaged-relations deletes, and shows the location removed in the plan', async () => {
     vi.mocked(detectCliMode).mockReturnValue('interactive')
     vi.mocked(prompts).mockResolvedValue({ confirm: true })
     planResolves([owner, pruned])
@@ -1468,8 +1467,8 @@ describe('deploy of a private location the code does not declare', () => {
 
     const printed = ctx.loggedToStderr.join('\n')
     expect(printed).toContain('This will:\n')
-    expect(printed).toContain('\n  - Remove the private locations that are assigned to this project\'s checks and '
-      + 'groups in Checkly but not in the code\n')
+    // The plan shows the location removed; no option line restates it.
+    expect(printed).not.toContain('Remove the private locations that are assigned')
     expect(printed).toContain('\n  - Delete the alert channel subscriptions on this project\'s checks and groups that '
       + 'the project does not manage')
     expect(printed).toContain('private location assignment on Check chk not in the code, removed by this deploy')

@@ -40,7 +40,6 @@ import {
   type DriftedResource,
   driftLines,
   findDeployDrift,
-  isPrunedPrivateLocation,
   planChangeLines,
   planHasNoChanges,
   reducePlanForAgent,
@@ -891,12 +890,6 @@ export default class Deploy extends AuthCommand {
         : deletions === undefined || deletions.length > 0
           ? ['Delete any resources removed from code, losing their run history. Pass --preserve-resources to keep them in your Checkly account instead']
           : [],
-      // Read off the plan: a private location the code does not declare is
-      // removed without the flag, by a Checkly API that knows to.
-      ...plan?.diff.some(isPrunedPrivateLocation)
-        ? ['Remove the private locations that are assigned to this project\'s checks and groups in Checkly '
-          + 'but not in the code']
-        : [],
       ...pruneRelations
         ? ['Delete the alert channel subscriptions on this project\'s checks and groups that the project '
           + 'does not manage']
