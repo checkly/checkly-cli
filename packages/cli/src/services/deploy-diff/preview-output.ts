@@ -634,24 +634,14 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
     // a resource once, so an update that also keeps relations is an update.
     const keeping = blocks.filter(({ role }) => role === 'keep').map(({ listed }) => listed)
     const updates = listedBlocks.filter(({ role }) => role === 'update').length
-    // Updates whose diffs show kept lines too: said with their count, so that
-    // the line names every kind of line the diffs below hold. All of them: "1
-    // resource to update, keeping …"; some: "2 resources to update (1 keeping
-    // …)", which reads as part of that count.
-    const updatesKeeping = blocks.filter(block => block.role === 'update' && showsKept(block.listed))
-      .map(({ listed }) => listed)
-    const keepingWhat = `keeping ${keptKindsOf(updatesKeeping)} added in Checkly`
-    const keepingToo = updatesKeeping.length === 0
-      ? ''
-      : updatesKeeping.length === updates ? `, ${keepingWhat}` : ` (${updatesKeeping.length} ${keepingWhat})`
-    // Counts of resources, the first spelled out with its noun: "1 resource
-    // to update, 1 keeps …".
+    // Worded as the totals word them, and the legend below says what the
+    // `!` lines inside an update's diff are: "1 to update, 1 keeps …".
     const summary = ([
-      [updates, `${done ? 'updated' : 'to update'}${keepingToo}`],
+      [updates, done ? 'updated' : 'to update'],
       [keeping.length, `${verb(keeping.length, 'keeps', 'keep', 'kept')} ${keptKindsOf(keeping)} added in Checkly`],
     ] as const)
       .filter(([count]) => count > 0)
-      .map(([count, what], index) => `${index === 0 ? resources(count) : count} ${what}`)
+      .map(([count, what]) => `${count} ${what}`)
       .join(', ')
     // The legend explains the `-`, `+` and `!` lines, a line for each kind
     // printed: a resource reported by notes alone has none.

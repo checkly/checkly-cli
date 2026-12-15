@@ -470,7 +470,7 @@ describe('formatPreview', () => {
         '  ~ ApiCheck  api-health  src/api-health.check.ts',
         '    2 unchanged',
         '',
-        '1 resource to update',
+        '1 to update',
         '  - live in Checkly   replaced or removed by this deploy',
         '  + in your code      added or changed by this deploy',
         '',
@@ -566,7 +566,7 @@ describe('formatPreview', () => {
         '      ! alertChannels: AlertChannel.fromId(98) (switched off)',
         '      ! alertChannels: AlertChannel.fromId(97)',
         '',
-        '1 resource keeps alert channel subscriptions added in Checkly',
+        '1 keeps alert channel subscriptions added in Checkly',
         '  - live in Checkly   replaced or removed by this deploy',
         '  + in your code      added or changed by this deploy',
         '  ! in Checkly only   not in your code, kept by this deploy',
@@ -594,7 +594,7 @@ describe('formatPreview', () => {
       expect(updated).toContain('Deploys keep them:')
       expect(updated).toContain('  !     AlertChannel.fromId(99), // On-call Slack')
       // One resource, counted once: as the update it is, which keeps them.
-      expect(updated).toContain('\n1 resource to update, keeping alert channel subscriptions added in Checkly\n')
+      expect(updated).toContain('\n1 to update\n')
       expect(updated).toContain('1 to update, 2 unchanged')
     })
 
@@ -615,7 +615,7 @@ describe('formatPreview', () => {
       const diff = [...unchangedEntries, updateEntry, keeping]
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
       expect(text).toContain([
-        '1 resource to update, 1 keeps alert channel subscriptions added in Checkly',
+        '1 to update, 1 keeps alert channel subscriptions added in Checkly',
         '  - live in Checkly   replaced or removed by this deploy',
         '  + in your code      added or changed by this deploy',
         '  ! in Checkly only   not in your code, kept by this deploy',
@@ -641,12 +641,12 @@ describe('formatPreview', () => {
       })
       const diff = [unchangedEntries[0], keeping('api-health', 'a1'), keeping('signup', 's1')]
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
-      expect(text).toContain('\n2 resources keep private location assignments added in Checkly\n')
+      expect(text).toContain('\n2 keep private location assignments added in Checkly\n')
       expect(text).toContain('  ! ApiCheck  signup      src/signup.check.ts  keeps private location assignments added in Checkly')
       expect(text).toContain('The private location assignments marked ! exist in Checkly only.')
 
       const done = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local }, done: true }))
-      expect(done).toContain('\n2 resources kept private location assignments added in Checkly\n')
+      expect(done).toContain('\n2 kept private location assignments added in Checkly\n')
     })
 
     it('names the kind of the kept rows a diff shows when the plan does not report them', () => {
@@ -666,11 +666,11 @@ describe('formatPreview', () => {
       }
       const diff = [...unchangedEntries, check]
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
-      expect(text).toContain('\n1 resource to update, keeping alert channel subscriptions added in Checkly\n')
+      expect(text).toContain('\n1 to update\n')
       expect(text).toContain('The alert channel subscriptions marked ! exist in Checkly only.')
     })
 
-    it('says which updates keep them, when only some do', () => {
+    it('counts updates that keep them as updates, whether or not each keeps some', () => {
       const { local } = withExports()
       vi.mocked(renderResourceDiff).mockImplementation(({ entry }) => entry.logicalId === 'signup'
         ? [{ kind: 'remove', text: '  muted: false,' }, { kind: 'add', text: '  muted: true,' }]
@@ -679,9 +679,10 @@ describe('formatPreview', () => {
       const other: DiffEntry = { ...updateEntry, logicalId: 'signup', physicalId: 's1' }
       const diff = [unchangedEntries[0], keeping, other]
       const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
-      expect(text).toContain('\n2 resources to update (1 keeping alert channel subscriptions added in Checkly)\n')
+      expect(text).toContain('\n2 to update\n')
+      expect(text).not.toContain('keeping')
       const done = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local }, done: true }))
-      expect(done).toContain('\n2 resources updated (1 keeping alert channel subscriptions added in Checkly)\n')
+      expect(done).toContain('\n2 updated\n')
     })
 
     it('counts the check that loses pruned relations as an update, once', () => {
@@ -873,7 +874,7 @@ describe('formatPreview', () => {
           '  ~ ApiCheck  api-health  src/api-health.check.ts',
           '    2 unchanged',
           '',
-          '1 resource to update, keeping alert channel subscriptions added in Checkly',
+          '1 to update',
           '  - live in Checkly   replaced or removed by this deploy',
           '  + in your code      added or changed by this deploy',
           '  ! in Checkly only   not in your code, kept by this deploy',
@@ -902,7 +903,7 @@ describe('formatPreview', () => {
         }
         const diff = [...unchangedEntries, prunedAssignment('pa1'), prunedSubscription, check]
         const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
-        expect(text).toContain('\n1 resource to update\n')
+        expect(text).toContain('\n1 to update\n')
         expect(text).toContain('\n1 to update, 2 unchanged\n')
       })
 
@@ -923,7 +924,7 @@ describe('formatPreview', () => {
         const diff = [...unchangedEntries, prunedAssignment('pa1'), check]
         const text = uncoloured(formatPreview({ diff, project, rendering: { plan: diff, local } }))
         expect(text).toContain([
-          '1 resource to update',
+          '1 to update',
           '  - live in Checkly   replaced or removed by this deploy',
           '  + in your code      added or changed by this deploy',
           '',
@@ -934,7 +935,7 @@ describe('formatPreview', () => {
         expect(text).toContain('1 to update, 2 unchanged')
         // After the deploy, the same.
         const done = uncoloured(formatPreview({ done: true, diff, project, rendering: { plan: diff, local } }))
-        expect(done).toContain('\n1 resource updated\n')
+        expect(done).toContain('\n1 updated\n')
         expect(done).toContain('\n1 updated, 2 unchanged\n')
       })
     })
@@ -1369,7 +1370,7 @@ new ApiCheck('api-health', {
         '',
         NOTE(3),
         '',
-        '1 resource to update',
+        '1 to update',
         '  - live in Checkly   replaced or removed by this deploy',
         '  + in your code      added or changed by this deploy',
         '',
