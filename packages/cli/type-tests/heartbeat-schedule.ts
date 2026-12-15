@@ -23,8 +23,6 @@ export const cronInUtc: HeartbeatMonitorProps = {
   graceUnit: 'minutes',
 }
 
-// A heartbeat takes either a period or a cron expression: both, neither, or
-// a timezone without an expression fail to compile.
 // @ts-expect-error a period next to an expression
 export const both: HeartbeatMonitorProps = {
   name: 'Both',

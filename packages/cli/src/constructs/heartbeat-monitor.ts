@@ -9,8 +9,6 @@ import { KNOWN_TIME_ZONES, TimeZone } from './time-zone.js'
 type TimeUnits = 'seconds' | 'minutes' | 'hours' | 'days'
 
 const EXPRESSION_MAX_LENGTH = 255
-const PERIOD_AND_EXPRESSION =
-  'A heartbeat takes either period and periodUnit or a cron expression, not both.'
 
 export interface HeartbeatGrace {
   /**
@@ -166,7 +164,11 @@ export class HeartbeatMonitor extends Monitor {
 
     for (const property of ['period', 'periodUnit'] as const) {
       if (this.heartbeat[property] !== undefined) {
-        diagnostics.add(new ConflictingPropertyDiagnostic('expression', property, new Error(PERIOD_AND_EXPRESSION)))
+        diagnostics.add(new ConflictingPropertyDiagnostic(
+          'expression',
+          property,
+          new Error('A heartbeat takes either period and periodUnit or a cron expression, not both.'),
+        ))
       }
     }
 

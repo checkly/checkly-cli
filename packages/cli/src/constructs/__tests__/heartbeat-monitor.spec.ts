@@ -55,11 +55,8 @@ describe('HeartbeatMonitor', () => {
       expect(monitor.synthesize().heartbeat).toStrictEqual({
         expression: '0 15 * * 1-5', timezone: 'UTC', grace: 30, graceUnit: 'minutes',
       })
-    })
-
-    it('sends the configured timezone', () => {
-      const monitor = new HeartbeatMonitor('heartbeat', { ...cronProps, timezone: 'Europe/Berlin' })
-      expect(monitor.synthesize().heartbeat).toHaveProperty('timezone', 'Europe/Berlin')
+      const berlin = new HeartbeatMonitor('heartbeat', { ...cronProps, timezone: 'Europe/Berlin' })
+      expect(berlin.synthesize().heartbeat).toHaveProperty('timezone', 'Europe/Berlin')
     })
   })
 
