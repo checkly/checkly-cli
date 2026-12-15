@@ -115,6 +115,14 @@ describe('HeartbeatMonitor', () => {
       ])
     })
 
+    it('treats an expression of null as no expression', async () => {
+      const props = { ...periodProps, expression: null } as unknown as HeartbeatMonitorProps
+      expect((await validate(props)).isFatal()).toBe(false)
+      expect(new HeartbeatMonitor('heartbeat', props).synthesize().heartbeat).toStrictEqual({
+        period: 1, periodUnit: 'days', grace: 1, graceUnit: 'hours',
+      })
+    })
+
     it('still accepts a grace of 0 with a period', async () => {
       expect((await validate({ ...periodProps, grace: 0 })).isFatal()).toBe(false)
     })

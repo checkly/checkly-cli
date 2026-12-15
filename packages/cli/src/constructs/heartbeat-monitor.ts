@@ -73,7 +73,7 @@ function _customPeriodGraceValidation (heartbeat: Heartbeat) {
   const MAX_PERIOD_GRACE_DAYS = 365
   const MIN_PERIOD_SECONDS = 30
 
-  if (heartbeat.period !== undefined || heartbeat.expression === undefined) {
+  if (heartbeat.period !== undefined || heartbeat.expression == null) {
     const addedTimePeriod = now.plus({ [heartbeat.periodUnit!]: heartbeat.period })
     if (
       addedTimePeriod.diff(now, 'days').days > MAX_PERIOD_GRACE_DAYS
@@ -153,7 +153,7 @@ export class HeartbeatMonitor extends Monitor {
     await super.validate(diagnostics)
 
     const { expression, timezone, grace } = this.heartbeat
-    if (expression === undefined) {
+    if (expression == null) {
       if (timezone !== undefined) {
         diagnostics.add(new ConflictingPropertyDiagnostic(
           'timezone',
@@ -199,7 +199,7 @@ export class HeartbeatMonitor extends Monitor {
     return {
       ...super.synthesize(),
       checkType: CheckTypes.HEARTBEAT,
-      heartbeat: expression === undefined
+      heartbeat: expression == null
         ? { period, periodUnit, grace, graceUnit }
         : { expression, timezone: timezone ?? 'UTC', grace, graceUnit },
     }
