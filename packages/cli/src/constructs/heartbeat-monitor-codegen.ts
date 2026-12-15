@@ -1,11 +1,18 @@
 import { Codegen, Context } from './internal/codegen/index.js'
 import { expr, ident } from '../sourcegen/index.js'
 import { buildMonitorProps, MonitorResource } from './monitor-codegen.js'
-import { Heartbeat } from './heartbeat-monitor.js'
+import { HeartbeatGrace } from './heartbeat-monitor.js'
+
+export interface HeartbeatResource extends HeartbeatGrace {
+  period?: number | null
+  periodUnit?: HeartbeatGrace['graceUnit'] | null
+  expression?: string | null
+  timezone?: string | null
+}
 
 export interface HeartbeatMonitorResource extends MonitorResource {
   checkType: 'HEARTBEAT'
-  heartbeat: Heartbeat
+  heartbeat: HeartbeatResource
 }
 
 export class HeartbeatMonitorCodegen extends Codegen<HeartbeatMonitorResource> {
@@ -27,8 +34,16 @@ export class HeartbeatMonitorCodegen extends Codegen<HeartbeatMonitorResource> {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {
-          builder.number('period', resource.heartbeat.period)
-          builder.string('periodUnit', resource.heartbeat.periodUnit)
+          const { period, periodUnit, expression, timezone } = resource.heartbeat
+          if (expression) {
+            builder.string('expression', expression)
+            if (timezone && timezone !== 'UTC') {
+              builder.string('timezone', timezone)
+            }
+          } else {
+            builder.number('period', period!)
+            builder.string('periodUnit', periodUnit!)
+          }
           builder.number('grace', resource.heartbeat.grace)
           builder.string('graceUnit', resource.heartbeat.graceUnit)
 
