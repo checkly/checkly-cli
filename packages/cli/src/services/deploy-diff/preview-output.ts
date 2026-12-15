@@ -586,6 +586,13 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
     detail: chalk.dim(sourceFileOf(listed) ?? ''),
     sub: subLines(listed),
   })
+  // A resource that keeps relations added in Checkly: its file, as every
+  // row of a construct of the code names it, then what it keeps.
+  const keepsDetail = (listed: Listed): string => {
+    const file = sourceFileOf(listed)
+    const keeps = chalk.yellow(`keeps ${keptKindsOf([listed])} added in Checkly`)
+    return file !== undefined ? `${chalk.dim(file)}  ${keeps}` : keeps
+  }
   // Named by its construct's class when the code declares it (a `!` row),
   // as the other rows and the diff headers name it; by its type otherwise.
   const withNote = (marker: string, listed: Listed, note: string): Row => ({
@@ -739,13 +746,7 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
       if (listed.keeps !== true) {
         return row
       }
-      const file = sourceFileOf(listed)
-      const keeps = chalk.yellow(`keeps ${keptKindsOf([listed])} added in Checkly`)
-      return withRelations(
-        { ...row, detail: file !== undefined ? `${chalk.dim(file)}  ${keeps}` : keeps },
-        relationLines(listed),
-        `${MARKER.warn} `,
-      )
+      return withRelations({ ...row, detail: keepsDetail(listed) }, relationLines(listed), `${MARKER.warn} `)
     }),
     ...prunedRows.map(listed => withNote(
       MARKER.prune, listed,
@@ -758,10 +759,7 @@ export function renderPreview (input: PreviewOutputInput): PreviewOutput {
     // After what the deploy changes, so that the eye lands on that first.
     ...sortedBaselining.map(listed => withConstruct(MARKER.baseline, listed)),
     ...sortedUnmanaged.map(listed => withRelations(
-      withNote(
-        MARKER.warn, listed,
-        chalk.yellow(`keeps ${keptKindsOf([listed])} added in Checkly`),
-      ),
+      withNote(MARKER.warn, listed, keepsDetail(listed)),
       relationLines(listed),
       `${MARKER.warn} `,
     )),
