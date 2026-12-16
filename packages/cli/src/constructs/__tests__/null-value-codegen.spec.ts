@@ -97,11 +97,13 @@ describe('a null value', () => {
           tls: true,
           serviceDefinition: 'REFLECTION',
           method: '/grpc.health.v1.Health/Check',
+          messages: null,
+          streamTermination: null,
         },
       },
     }
     expectLeftOut(program => new GrpcMonitorCodegen(program), resource, [
-      'degradedResponseTime', 'maxResponseTime', 'timeout',
+      'degradedResponseTime', 'maxResponseTime', 'timeout', 'messages', 'streamTermination',
     ])
   })
 

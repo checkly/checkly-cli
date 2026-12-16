@@ -537,3 +537,21 @@ describe('GrpcMonitor', () => {
     })
   })
 })
+
+describe('gRPC streaming configuration', () => {
+  it('synthesizes the request sequence and both observation limits', () => {
+    setupProject()
+    const grpcConfig = { method: 'example.Chat/Exchange', messages: [{ name: 'first' }, { name: 'second' }], streamTermination: { durationSeconds: 10, maxMessages: 5 } }
+    const monitor = new GrpcMonitor('stream', { name: 'stream', request: { url: 'grpc.example.com', port: 50051, grpcConfig } })
+    expect(monitor.synthesize().request.grpcConfig).toEqual(grpcConfig)
+  })
+  it('reports conflicting single/sequence inputs and an invalid deadline', async () => {
+    setupProject()
+    const monitor = new GrpcMonitor('invalid-stream', { name: 'stream', request: { url: 'grpc.example.com', port: 50051, timeout: 10, grpcConfig: { method: 'example.Chat/Exchange', message: '{}', messages: [{}], streamTermination: { durationSeconds: 10 } } } })
+    const diagnostics = new Diagnostics()
+    await monitor.validate(diagnostics)
+    expect(diagnostics.isFatal()).toBe(true)
+    expect(diagnostics.observations.map(value => value.message).join(' ')).toContain('either message or messages')
+    expect(diagnostics.observations.map(value => value.message).join(' ')).toContain('below the request timeout')
+  })
+})

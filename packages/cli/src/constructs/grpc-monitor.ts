@@ -119,6 +119,34 @@ export class GrpcMonitor extends Monitor {
       ))
       return
     }
+    const invalid = (property: string, message: string) =>
+      diagnostics.add(new InvalidPropertyValueDiagnostic(`request.grpcConfig.${property}`, new Error(message)))
+    if (config.mode === 'HEALTH' && (config.messages !== undefined || config.streamTermination != null)) {
+      invalid('messages', 'Streaming messages and observation limits cannot be used in HEALTH mode.')
+    }
+    if (config.messages !== undefined) {
+      if (!Array.isArray(config.messages) || config.messages.length < 1 || config.messages.length > 100
+        || Buffer.byteLength(JSON.stringify(config.messages), 'utf8') > 65536) {
+        invalid('messages', 'Use a non-empty array of at most 100 messages and 64 KiB in total.')
+      }
+      if (config.message) invalid('message', 'Use either message or messages, not both.')
+    }
+    const limits = config.streamTermination
+    if (limits != null) {
+      if (limits.durationSeconds === undefined && limits.maxMessages === undefined) {
+        invalid('streamTermination', 'Select a duration or received-message limit.')
+      }
+      if (limits.durationSeconds !== undefined && (!Number.isFinite(limits.durationSeconds)
+        || limits.durationSeconds <= 0 || limits.durationSeconds > 180
+        || limits.durationSeconds >= (this.request.timeout ?? 60))) {
+        invalid('streamTermination.durationSeconds',
+          'Duration must be positive, at most 180 seconds, and below the request timeout.')
+      }
+      if (limits.maxMessages !== undefined && (!Number.isInteger(limits.maxMessages)
+        || limits.maxMessages < 1 || limits.maxMessages > 10000)) {
+        invalid('streamTermination.maxMessages', 'Received-message limit must be a whole number between 1 and 10000.')
+      }
+    }
     if (config.mode === 'HEALTH' && config.encoding === 'FLATBUFFERS') {
       diagnostics.add(new InvalidPropertyValueDiagnostic(
         'request.grpcConfig.encoding',

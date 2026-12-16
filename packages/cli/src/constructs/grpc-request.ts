@@ -4,10 +4,12 @@ import { IPFamily } from './ip.js'
 /**
  * The gRPC monitoring mode.
  *
- * - `BEHAVIOR` invokes a unary method (requires `method`).
+ * - `BEHAVIOR` invokes a gRPC method (requires `method`).
  * - `HEALTH` queries the standard gRPC health-check service (allows `service`).
  */
 export type GrpcMode = 'BEHAVIOR' | 'HEALTH'
+
+export type GrpcMessage = string | number | boolean | null | GrpcMessage[] | { [key: string]: GrpcMessage }
 
 /**
  * How the service definition is resolved in `BEHAVIOR` mode.
@@ -42,7 +44,7 @@ export interface GrpcMetadata {
  */
 export interface GrpcConfig {
   /**
-   * The gRPC monitoring mode. `BEHAVIOR` invokes a unary method (requires
+   * The gRPC monitoring mode. `BEHAVIOR` invokes a gRPC method (requires
    * `method`); `HEALTH` queries the standard gRPC health-check service (allows
    * `service`).
    *
@@ -111,6 +113,12 @@ export interface GrpcConfig {
    * The JSON request message sent as the gRPC call payload in `BEHAVIOR` mode.
    */
   message?: string
+
+  /** Ordered JSON messages for client/bidi streaming. Mutually exclusive with message. */
+  messages?: GrpcMessage[]
+
+  /** Stop server/bidi observation at the first configured limit. */
+  streamTermination?: { durationSeconds?: number, maxMessages?: number } | null
 
   /**
    * The service name to query in `HEALTH` mode. An empty value queries overall

@@ -542,7 +542,7 @@ const GRPC_REQUEST_KEYS = ['url', 'port', 'ipFamily', 'skipSSL', 'timeout'] as c
 // but with a rule the refusal names that reason rather than a generic one.
 const GRPC_CONFIG_KEYS = [
   'mode', 'tls', 'metadata', 'encoding', 'serviceDefinition', 'method', 'protoContent', 'bfbsContent', 'message',
-  'service',
+  'messages', 'streamTermination', 'service',
 ] as const satisfies readonly (keyof GrpcConfig)[]
 const TRACEROUTE_REQUEST_KEYS = [
   'url', 'protocol', 'port', 'ipFamily', 'maxHops', 'maxUnknownHops', 'ptrLookup', 'timeout',

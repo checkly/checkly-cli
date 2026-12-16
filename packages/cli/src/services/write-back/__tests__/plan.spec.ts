@@ -1369,6 +1369,51 @@ new TracerouteMonitor('trace', { name: 'Trace', request: { url: 'example.com', m
 `)
   })
 
+  it('writes the gRPC streaming messages and observation limits', async () => {
+    const grpcConfig = { method: 'example.Chat/Exchange', messages: [{ name: 'first' }], streamTermination: { maxMessages: 5 } }
+    await declare('stream.check.ts', `import { GrpcMonitor } from 'checkly/constructs'
+
+new GrpcMonitor('grpc', {
+  name: 'Grpc',
+  request: { url: 'grpc.example.com', port: 443, grpcConfig: { method: 'example.Chat/Exchange', messages: [{ name: 'first' }], streamTermination: { maxMessages: 5 } } },
+})
+`, () => {
+      new GrpcMonitor('grpc', { name: 'Grpc', request: { url: 'grpc.example.com', port: 443, grpcConfig } })
+    })
+    const plan = await planWriteBack({
+      diff: [{
+        type: 'check',
+        logicalId: 'grpc',
+        action: 'UPDATE',
+        changes: [
+          { path: '/request/grpcConfig/messages/1', origin: 'remote', before: null, after: { name: 'second' } },
+          { path: '/request/grpcConfig/streamTermination/durationSeconds', origin: 'remote', before: null, after: 10 },
+        ],
+        before: {
+          checkType: 'GRPC',
+          name: 'Grpc',
+          request: {
+            url: 'grpc.example.com',
+            port: 443,
+            grpcConfig: {
+              method: 'example.Chat/Exchange',
+              messages: [{ name: 'first' }, { name: 'second' }],
+              streamTermination: { durationSeconds: 10, maxMessages: 5 },
+            },
+          },
+        },
+        redactions: [],
+      }],
+      project,
+      cwd: dir,
+    })
+    expect(plan.skipped.map(describeSkip)).toEqual([])
+    expect(plan.applied.map(line => [line.logicalId, line.property, line.rendered])).toEqual([
+      ['grpc', 'request.grpcConfig.messages', '[{ name: \'first\' }, { name: \'second\' }]'],
+      ['grpc', 'request.grpcConfig.streamTermination', '{ durationSeconds: 10, maxMessages: 5 }'],
+    ])
+  })
+
   it('refuses what the monitor request rules do not cover', async () => {
     await declare('refused.check.ts', `import { GrpcMonitor, SslMonitor, DnsMonitor } from 'checkly/constructs'
 const dnsPort = 53

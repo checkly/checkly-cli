@@ -82,6 +82,18 @@ describe('GrpcMonitorCodegen', () => {
     ...overrides,
   })
 
+  it('round-trips streaming messages and both observation limits through codegen', async () => {
+    const original = resource()
+    original.request.grpcConfig.messages = [{ name: 'first' }, { name: 'second' }]
+    original.request.grpcConfig.streamTermination = { durationSeconds: 10.5, maxMessages: 5 }
+    const source = await renderResource(env, p => new GrpcMonitorCodegen(p), original)
+    expect(source).toContain('messages: [')
+    expect(source).toContain('name: \'first\'')
+    expect(source).toContain('name: \'second\'')
+    expect(source).toContain('durationSeconds: 10.5')
+    expect(source).toContain('maxMessages: 5')
+  })
+
   it('emits a compiling GrpcMonitor construct', async () => {
     const source = await renderResource(env, p => new GrpcMonitorCodegen(p), resource())
     expect(source).toContain('GrpcMonitor')

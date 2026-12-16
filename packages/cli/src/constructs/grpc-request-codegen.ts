@@ -1,11 +1,12 @@
-import { GeneratedFile, object, Program, Value } from '../sourcegen/index.js'
+import { GeneratedFile, object, Program, Value, unknown } from '../sourcegen/index.js'
 import { valueForGrpcAssertion } from './grpc-assertion-codegen.js'
-import { GrpcRequest } from './grpc-request.js'
+import { GrpcConfig, GrpcRequest } from './grpc-request.js'
 import { Context } from './internal/codegen/index.js'
 
 /** The request as the API returns it: a stored row, whose nullable columns can be null. */
-export type GrpcRequestResource = Omit<GrpcRequest, 'timeout'> & {
+export type GrpcRequestResource = Omit<GrpcRequest, 'timeout' | 'grpcConfig'> & {
   timeout?: number | null
+  grpcConfig: Omit<GrpcConfig, 'messages'> & { messages?: GrpcConfig['messages'] | null }
 }
 
 export function valueForGrpcRequest (
@@ -61,6 +62,13 @@ export function valueForGrpcRequest (
 
       if (config.encoding === 'FLATBUFFERS' && config.bfbsContent) {
         builder.string('bfbsContent', config.bfbsContent)
+      }
+
+      if (config.mode !== 'HEALTH' && config.messages != null) {
+        builder.value('messages', unknown(config.messages))
+      }
+      if (config.mode !== 'HEALTH' && config.streamTermination != null) {
+        builder.value('streamTermination', unknown(config.streamTermination))
       }
 
       if (config.message) {
