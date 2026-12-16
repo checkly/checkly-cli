@@ -627,6 +627,44 @@ new HeartbeatMonitor('beat', { name: 'Beat', period: 1, periodUnit: unit, grace:
     expect(plan.applied.map(line => [line.property, line.rendered])).toEqual([['grace', '10']])
   })
 
+  it('writes a heartbeat\'s cron expression and timezone, but not a switch between a cron expression and a period', async () => {
+    await declare('beat.check.ts', `import { HeartbeatMonitor } from 'checkly/constructs'
+new HeartbeatMonitor('cron', { name: 'Cron', expression: '0 15 * * 1-5', grace: 5, graceUnit: 'minutes' })
+new HeartbeatMonitor('period', { name: 'Period', period: 1, periodUnit: 'hours', grace: 5, graceUnit: 'minutes' })
+`, () => {
+      new HeartbeatMonitor('cron', { name: 'Cron', expression: '0 15 * * 1-5', grace: 5, graceUnit: 'minutes' })
+      new HeartbeatMonitor('period', { name: 'Period', period: 1, periodUnit: 'hours', grace: 5, graceUnit: 'minutes' })
+    })
+    const heartbeat = (logicalId: string, changes: unknown[], after: Record<string, unknown>) => ({
+      type: 'check',
+      logicalId,
+      action: 'UPDATE',
+      changes,
+      before: { checkType: 'HEARTBEAT', name: logicalId, heartbeat: { grace: 5, graceUnit: 'minutes', ...after } },
+      redactions: [],
+    })
+    const plan = await planWriteBack({
+      diff: [
+        heartbeat('cron', [
+          { path: '/heartbeat/expression', origin: 'remote', before: '0 15 * * 1-5', after: '0 9 * * *' },
+          { path: '/heartbeat/timezone', origin: 'remote', before: 'UTC', after: 'Europe/Berlin' },
+        ], { expression: '0 9 * * *', timezone: 'Europe/Berlin' }),
+        heartbeat('period', [
+          { path: '/heartbeat/period', origin: 'remote', before: 1, after: null },
+          { path: '/heartbeat/periodUnit', origin: 'remote', before: 'hours', after: null },
+          { path: '/heartbeat/expression', origin: 'remote', before: null, after: '0 15 * * 1-5' },
+        ], { expression: '0 15 * * 1-5', timezone: 'UTC' }),
+      ] as DiffEntry[],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied.map(line => [line.logicalId, line.property, line.previous, line.rendered])).toEqual([
+      ['cron', 'expression', '\'0 15 * * 1-5\'', '\'0 9 * * *\''],
+      ['cron', 'timezone', undefined, '\'Europe/Berlin\''],
+    ])
+    expect(plan.skipped.map(skip => skip.logicalId)).toEqual(['period', 'period', 'period'])
+  })
+
   it('lists every construct class checkly/constructs exports, or excludes it on purpose', () => {
     // Every concrete resource class must be named so a new one cannot fall
     // back to a base's rules. Left out on purpose: the abstract bases, which

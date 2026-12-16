@@ -588,7 +588,11 @@ const _everyRequestKeyIsListed: [
   Covers<SslRequest, typeof SSL_NESTED_KEYS[number] | 'sslConfig' | 'assertions'>,
   Covers<SslConfig, typeof SSL_CONFIG_KEYS[number] | 'handshakeTimeout' | 'sslClientCertificateId'>,
 ] = [true, true, true, true, true, true, true, true, true, true]
-const HEARTBEAT_KEYS = ['period', 'periodUnit', 'grace', 'graceUnit'] as const satisfies readonly (keyof HeartbeatMonitorProps)[]
+const HEARTBEAT_SCHEDULE_KEYS = [
+  'period', 'periodUnit', 'expression', 'timezone',
+] as const satisfies readonly (keyof HeartbeatMonitorProps)[]
+const HEARTBEAT_GRACE_KEYS = ['grace', 'graceUnit'] as const satisfies readonly (keyof HeartbeatMonitorProps)[]
+const HEARTBEAT_KEYS = [...HEARTBEAT_SCHEDULE_KEYS, ...HEARTBEAT_GRACE_KEYS] as const
 const GROUP_KEYS = [
   'name', 'activated', 'muted', 'concurrency', 'environmentVariables', 'runtimeId',
 ] as const satisfies readonly (keyof CheckGroupV1Props)[]
@@ -1075,7 +1079,8 @@ export const RULES_BY_CLASS: ReadonlyMap<ConstructClass, readonly Rule[]> = new 
   ]],
   [HeartbeatMonitor, [
     ...CHECK_RULES,
-    ...HEARTBEAT_KEYS.map(key => ({ pointer: ['heartbeat', key], target: [key], group: key.startsWith('period') ? 'period' : 'grace' })),
+    ...HEARTBEAT_SCHEDULE_KEYS.map(key => ({ pointer: ['heartbeat', key], target: [key], group: 'schedule' })),
+    ...HEARTBEAT_GRACE_KEYS.map(key => ({ pointer: ['heartbeat', key], target: [key], group: 'grace' })),
   ]],
   [CheckGroupV1, [...GROUP_RULES, ...alertRules('group')]],
   [CheckGroupV2, [...GROUP_RULES, ...alertRules('group-v2')]],
