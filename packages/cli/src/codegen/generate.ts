@@ -48,11 +48,15 @@ export interface GenerateResource {
    * <local> = new …` and `export { <local> as <name> }`, `const <name> =
    * new …` and `export default <name>`, or `const <name> = new …` for a
    * `local` one). Used only for an alert channel, check group, private
-   * location, status page or status page service, with a usable
+   * location, status page, status page service, check, dashboard,
+   * maintenance window or status page automation rule, with a usable
    * `sourceFile` that `variable.file` equals, and a variable a friend could
    * have (see `validFriends`); otherwise ignored, and the construct is
-   * exported under the name the codegen derives. A friend import that would
-   * take the same name is imported under an alias instead.
+   * exported under the name the codegen derives, or for a check, dashboard,
+   * maintenance window or automation rule written as a bare `new …`
+   * statement. A check whose `sourceFile` is one of its own files declares
+   * no variable either. A friend import that would take the same name is
+   * imported under an alias instead.
    */
   variable?: GenerateFriendVariable
 }
@@ -533,6 +537,21 @@ const OWN_VARIABLE_TYPES: ReadonlySet<string> = new Set([
   'private-location',
   'status-page',
   'status-page-service',
+  'check',
+  'dashboard',
+  'maintenance-window',
+  'status-page-automation-rule',
+])
+
+/**
+ * The resource types whose construct no other generated code refers to and
+ * whose codegen declares it with `Context.declareConstruct`.
+ */
+const DECLARED_ONLY_TYPES: ReadonlySet<string> = new Set([
+  'check',
+  'dashboard',
+  'maintenance-window',
+  'status-page-automation-rule',
 ])
 
 /** A check's stored script paths (`scriptPath`, `setupScriptPath`, `tearDownScriptPath`), each if a string. */
@@ -603,7 +622,8 @@ function ownVariableOf (resource: GenerateResource, sourceFile: string): OwnVari
  *   imports are resolved from it, unless the resource is a check and it is
  *   one of the check's own files (`checkOwnFilePrefix`), when the codegen's own
  *   path is kept and friend imports are resolved from that path;
- * - its variable is `GenerateResource.variable`, when usable;
+ * - its variable is `GenerateResource.variable`, when usable and the
+ *   construct is generated into `sourceFile`;
  * - a check's scripts go to their stored paths, used as relative to the
  *   root `sourceFile` is relative to, when they are root-relative paths
  *   (`isRootRelativePath`), and other script and style files next to
@@ -637,7 +657,9 @@ export function constructDeclarationOf (resource: GenerateResource | undefined):
       }
     }
   }
-  const variable = ownVariableOf(resource, sourceFile)
+  // A check's own file (a spec, a Playwright config) declares no construct,
+  // so it has no variable to declare one under.
+  const variable = prefix === undefined ? ownVariableOf(resource, sourceFile) : undefined
   return {
     importBase: sourceFile,
     ...(prefix !== undefined ? {} : { file: sourceFile }),
@@ -787,9 +809,12 @@ export function generateIntoProgram<R extends GenerateResource> (
 
   // Set around both phases: `prepare` picks the construct's file and
   // reserves its variable, `gencode` writes it and resolves its imports.
+  // One declaration object per resource, which the context keeps what it
+  // reserved for the resource by.
+  const declarations = new Map(resources.map(resource => [resource, constructDeclarationOf(resource)]))
   const declare = (resource: R | undefined) => {
     if (options.asDeclared === true) {
-      context.setDeclaration(resource === undefined ? undefined : constructDeclarationOf(resource))
+      context.setDeclaration(resource === undefined ? undefined : declarations.get(resource))
     }
   }
 
@@ -798,6 +823,13 @@ export function generateIntoProgram<R extends GenerateResource> (
       declare(resource)
       try {
         codegen.prepare(resource.logicalId, resource as any, context)
+        // The variable of a construct no other code refers to is reserved
+        // here too, before any resource's gencode imports into its file.
+        const declaration = options.asDeclared === true ? declarations.get(resource) : undefined
+        if (declaration?.file !== undefined && DECLARED_ONLY_TYPES.has(resource.type)
+          && importRefusalOf(resource, options) === undefined) {
+          context.reserveDeclaredVariable(program.constructFilePath(declaration.file))
+        }
       } finally {
         declare(undefined)
       }
@@ -822,9 +854,7 @@ export function generateIntoProgram<R extends GenerateResource> (
       // A check type `checkly import` refuses must not be written into a
       // project: a suite that reaches a plan (an API without the rule that
       // leaves them out) is reported as not importable instead.
-      const importRefusal = resource.type === 'check' && options.generateImportRefusedCheckTypes !== true
-        ? IMPORT_REFUSED_CHECK_TYPES.get(resource.payload?.checkType)
-        : undefined
+      const importRefusal = importRefusalOf(resource, options)
       if (importRefusal !== undefined) {
         throw new Error(importRefusal)
       }
@@ -839,6 +869,10 @@ export function generateIntoProgram<R extends GenerateResource> (
         throw cause
       }
 
+      // A failed resource leaves no name taken in its file.
+      if (options.asDeclared === true) {
+        context.releaseDeclaredVariable(declarations.get(resource)!)
+      }
       failures.set(resource.logicalId, {
         resource,
         cause,
@@ -847,6 +881,13 @@ export function generateIntoProgram<R extends GenerateResource> (
   }
 
   return [...failures.values()]
+}
+
+/** Why `checkly import` refuses a check of the resource's type, if it does and the options do not allow it. */
+function importRefusalOf (resource: GenerateResource, options: GenerateIntoProgramOptions): string | undefined {
+  return resource.type === 'check' && options.generateImportRefusedCheckTypes !== true
+    ? IMPORT_REFUSED_CHECK_TYPES.get(resource.payload?.checkType)
+    : undefined
 }
 
 /**

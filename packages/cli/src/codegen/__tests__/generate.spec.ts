@@ -20,6 +20,7 @@ import type { ProjectDefaults } from '../../constructs/internal/codegen/index.js
 import type { ConstructExport } from '../../constructs/session.js'
 import { ConstructCodegen, sortResources } from '../../constructs/construct-codegen.js'
 import { Program } from '../../sourcegen/index.js'
+import { DECLARABLE_RESOURCES } from './helpers/declarable-resources.js'
 
 const require = createRequire(import.meta.url)
 
@@ -842,7 +843,7 @@ describe('generateConstructFiles', () => {
       expect(file(files, 'src/services.ts')).toMatch(/\nconst apiService = new StatusPageService\('api-service', \{[^]*\n\nexport \{ apiService as api \}\n$/)
     })
 
-    it('ignores a variable of another file, of a check, or one a friend could not have', () => {
+    it('ignores a variable of another file, or one a friend could not have', () => {
       const derived = file(generate([group({ sourceFile: 'src/groups.ts' })]), 'src/groups.ts')
       expect(derived).toContain('export const backendGroup = new CheckGroupV2(')
       for (const variable of [
@@ -857,10 +858,121 @@ describe('generateConstructFiles', () => {
       const files = generate([{
         ...monitor,
         sourceFile: 'src/monitor.ts',
-        variable: { name: 'homepage', file: 'src/monitor.ts', kind: 'named' },
+        variable: { name: 'homepage', file: 'src/other.ts', kind: 'named' },
       }])
       expect(file(files, 'src/monitor.ts')).toContain('\nnew UrlMonitor(\'url-monitor\', {')
       expect(file(files, 'src/monitor.ts')).not.toContain('homepage')
+    })
+
+    it('declares every check type, a dashboard, a maintenance window and an automation rule as each kind of variable does', () => {
+      const cases: [GenerateFriend['variable'], string, string | undefined][] = [
+        [{ name: 'declared', file: 'src/declared.ts', kind: 'named' }, 'export const declared = ', undefined],
+        [{ name: 'declared', file: 'src/declared.ts', kind: 'named', local: 'declaredLocally' }, 'const declaredLocally = ', 'export { declaredLocally as declared }'],
+        [{ name: 'declared', file: 'src/declared.ts', kind: 'default' }, 'const declared = ', 'export default declared'],
+        [{ name: 'declared', file: 'src/declared.ts', kind: 'local' }, 'const declared = ', undefined],
+      ]
+      for (const { family, type, logicalId, construct, payload } of DECLARABLE_RESOURCES) {
+        const resource = { type, logicalId, physicalId: `${logicalId}-uuid`, payload: payload(1), sourceFile: 'src/declared.ts' }
+        // Without a variable, the construct is a bare statement.
+        const bare = file(generate([resource]), 'src/declared.ts')
+        expect(bare, family).toContain(`\nnew ${construct}('${logicalId}', {`)
+        expect(bare, family).not.toMatch(/^(export )?const /m)
+        for (const [variable, opener, tail] of cases) {
+          const source = file(generate([{ ...resource, variable }]), 'src/declared.ts')
+          const label = `${family} as ${JSON.stringify(variable)}`
+          const lines = source.trimEnd().split('\n')
+          expect(lines, label).toContain(`${opener}new ${construct}('${logicalId}', {`)
+          expect(lines.filter(line => line.startsWith('export ')), label)
+            .toEqual(tail === undefined ? (variable.kind === 'named' ? [`${opener}new ${construct}('${logicalId}', {`] : []) : [tail])
+          if (tail !== undefined) {
+            expect(source.endsWith(`})\n\n${tail}\n`), label).toBe(true)
+          }
+        }
+      }
+    })
+
+    it('declares a check under its variable, aliasing an import of another resource that would take its name', () => {
+      const channel = fixture().resources.find(resource => resource.logicalId === 'email-channel')!
+      const files = generate([
+        { ...channel, sourceFile: 'src/alerts.ts', variable: { name: 'orders', file: 'src/alerts.ts', kind: 'named' } },
+        {
+          ...check('orders', { checkType: 'API', request: { url: 'https://example.com', method: 'GET' } }, 'src/orders.ts'),
+          variable: { name: 'orders', file: 'src/orders.ts', kind: 'named' },
+        },
+        { type: 'alert-channel-subscription', logicalId: 'subscription', payload: { alertChannelId: 7, checkId: 'orders' } },
+      ])
+      const source = file(files, 'src/orders.ts')
+      expect(source).toContain('import { orders as orders2 } from \'./alerts\'\n')
+      expect(source).toContain('export const orders = new ApiCheck(\'orders\', {')
+      expect(source).toContain('    orders2,\n')
+    })
+
+    it('keeps a check\'s variable against an import another resource in its file generates first', () => {
+      const result = generateConstructFiles({
+        resources: [
+          group({ sourceFile: 'src/checks.ts', variable: { name: 'backend', file: 'src/checks.ts', kind: 'named' } }),
+          { type: 'private-location-group-assignment', logicalId: 'assignment', payload: { privateLocationId: 'pl-uuid', groupId: 41 } },
+          {
+            ...check('orders', { checkType: 'API', request: { url: 'https://example.com', method: 'GET' } }, 'src/checks.ts'),
+            variable: { name: 'api', file: 'src/checks.ts', kind: 'named' },
+          },
+        ],
+        friends: [{ type: 'private-location', logicalId: 'rack', physicalId: 'pl-uuid', variable: { name: 'api', file: 'src/locations.ts', kind: 'named' } }],
+      })
+      expect(result.failures).toEqual([])
+      const source = file(result.files, 'src/checks.ts')
+      // The group is generated first and imports the location, which takes an alias.
+      expect(source.indexOf('new CheckGroupV2(')).toBeLessThan(source.indexOf('new ApiCheck('))
+      expect(source).toContain('import { api as api2 } from \'./locations\'\n')
+      expect(source).toContain('    api2,\n')
+      expect(source).toContain('export const api = new ApiCheck(\'orders\', {')
+    })
+
+    it('leaves the variable of a check `checkly import` refuses to the next construct bound to it', () => {
+      const target = new Program({ rootDirectory: '.', constructFileSuffix: '.check', specFileSuffix: '.spec', language: 'typescript' })
+      const bound = { name: 'api', file: 'src/checks.ts', kind: 'named' as const }
+      const changes: ImportChanges = {
+        resources: [
+          { ...check('suite', { checkType: 'PLAYWRIGHT', testCommand: 'npx playwright test' }, 'src/checks.ts'), variable: bound },
+          { ...check('orders', { checkType: 'API', request: { url: 'https://example.com', method: 'GET' } }, 'src/checks.ts'), variable: bound },
+        ],
+      }
+      const failures = generateIntoProgram(changes, target, new ConstructCodegen(target), { asDeclared: true })
+      expect(failures.map(({ resource }) => resource.logicalId)).toEqual(['suite'])
+      const source = target.render().find(({ path }) => path === 'src/checks.ts')!.content
+      expect(source).toContain('export const api = new ApiCheck(\'orders\', {')
+      expect(source).not.toContain('PlaywrightCheck')
+    })
+
+    it('declares a check under a numbered name when one of the file\'s imports binds its variable', () => {
+      const api = (variable: string, fields: Record<string, unknown> = {}) => ({
+        ...check('orders', { checkType: 'API', request: { url: 'https://example.com', method: 'GET' }, ...fields }, 'src/orders.ts'),
+        variable: { name: variable, file: 'src/orders.ts', kind: 'named' as const },
+      })
+      // The frequency is written with `Frequency` from `checkly/constructs`.
+      const helper = file(generate([api('Frequency')]), 'src/orders.ts')
+      expect(helper).toContain('import { ApiCheck, Frequency, RetryStrategyBuilder } from \'checkly/constructs\'\n')
+      expect(helper).toContain('export const Frequency2 = new ApiCheck(\'orders\', {')
+      expect(helper).toContain('  frequency: Frequency.EVERY_10M,\n')
+      expect(helper.match(/^export const Frequency\b/m)).toBeNull()
+      // The class itself, imported before the construct is built.
+      expect(file(generate([api('ApiCheck')]), 'src/orders.ts')).toContain('export const ApiCheck2 = new ApiCheck(\'orders\', {')
+      // A secret, imported from the secrets file.
+      const secret = file(generate([api('API_KEY', {
+        environmentVariables: [{ key: 'API_KEY', value: 'hidden', locked: true, secret: true }],
+      })]), 'src/orders.ts')
+      expect(secret).toMatch(/^import \{ API_KEY \} from /m)
+      expect(secret).toContain('export const API_KEY2 = new ApiCheck(\'orders\', {')
+    })
+
+    it('declares no variable for a check whose source file is its own spec', () => {
+      const generatedPath = 'resources/browser-checks/home/home.check.ts'
+      const files = generate([{
+        ...check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: 'tests/home.spec.ts' }, 'tests/home.spec.ts'),
+        variable: { name: 'home', file: 'tests/home.spec.ts', kind: 'named' },
+      }])
+      expect(file(files, generatedPath)).toContain('\nnew BrowserCheck(\'home\', {')
+      expect(file(files, generatedPath)).not.toMatch(/^(export )?const /m)
     })
 
     it('renames a friend import that would take the construct\'s own name, never the construct', () => {

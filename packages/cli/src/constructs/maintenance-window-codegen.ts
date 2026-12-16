@@ -292,7 +292,7 @@ export class MaintenanceWindowCodegen extends Codegen<MaintenanceWindowResource>
 
     file.namedImport(construct, 'checkly/constructs')
 
-    file.section(expr(ident(construct), builder => {
+    context.declareConstruct(file, () => expr(ident(construct), builder => {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {

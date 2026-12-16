@@ -1,6 +1,6 @@
 import path, { dirname } from 'node:path'
 
-import { CaseFormat, DeclarationBuilder, GeneratedFile, IdentifierValue, cased } from '../../../sourcegen/index.js'
+import { CaseFormat, DeclarationBuilder, GeneratedFile, IdentifierValue, Value, cased, decl } from '../../../sourcegen/index.js'
 import { ProgramFile, StaticAuxiliaryFile } from '../../../sourcegen/program.js'
 import { isSafeSnippetFilename, parseSnippetDependencies } from './snippet.js'
 import type { ConstructExport } from '../../session.js'
@@ -329,6 +329,9 @@ export interface SupportFiles {
   tearDownScript?: string
 }
 
+/** A variable `Context.reserveDeclaredVariable` reserved for a construct no other generated code refers to. */
+class DeclaredVariableLocator extends VariableLocator {}
+
 /**
  * How the project declares the construct being generated, set per resource
  * with `Context.setDeclaration`. Paths are relative to the root of the
@@ -560,11 +563,16 @@ export class Context {
     return fileVariables
   }
 
-  /** Reserves `name`, the locator's own identifier by default, or the next numbered one free in the file. */
+  /**
+   * Reserves `name`, the locator's own identifier by default, or the next
+   * numbered one free in the file. A name `taken` answers true for counts as
+   * held by something else.
+   */
   #reserveIdentifierForLocator (
     filePath: string,
     locator: VariableLocator,
     name = locator.id.value,
+    taken: (name: string) => boolean = () => false,
   ): IdentifierValue {
     const fileVariables = this.#reservedIdentifiersOf(filePath)
 
@@ -572,7 +580,7 @@ export class Context {
 
     // First use? Let it through.
     const existingLocator = fileVariables.get(name)
-    if (existingLocator === undefined) {
+    if (existingLocator === undefined && !taken(name)) {
       fileVariables.set(name, locator)
       return identifier
     }
@@ -593,7 +601,7 @@ export class Context {
       const newName = `${name}${nth}`
 
       const existingLocator = fileVariables.get(newName)
-      if (existingLocator === undefined) {
+      if (existingLocator === undefined && !taken(newName)) {
         fileVariables.set(newName, locator)
         return new IdentifierValue(newName)
       }
@@ -862,6 +870,96 @@ export class Context {
     }
   }
 
+  /** The variables `reserveDeclaredVariable` reserved, by the declaration they were reserved for. */
+  #declaredVariables = new WeakMap<ConstructDeclaration, DeclaredVariableLocator>()
+
+  /**
+   * Reserves in the file at `filePath` the variable the current declaration
+   * (`setDeclaration`) names, for `declareConstruct` to declare the
+   * construct under, before any construct is generated: the declaration of
+   * a construct no other generated code refers to then keeps its name
+   * against a reference that another resource generated into the same file
+   * earlier would bind, which is imported under an alias instead. Called
+   * while preparing, as the `register*` methods reserve the variables of
+   * the constructs other code refers to.
+   */
+  reserveDeclaredVariable (filePath: string): void {
+    const declaration = this.#declaration
+    const variable = declaration?.variable
+    if (declaration === undefined || variable === undefined) {
+      return
+    }
+    this.releaseDeclaredVariable(declaration)
+    const locator = new DeclaredVariableLocator(new IdentifierValue(ownLocalOf(variable)), filePath)
+    locator.id = this.#reserveIdentifierForLocator(filePath, locator)
+    this.#declaredVariables.set(declaration, locator)
+  }
+
+  /** Gives up what `reserveDeclaredVariable` reserved for `declaration`, for a resource that failed to generate. */
+  releaseDeclaredVariable (declaration: ConstructDeclaration): void {
+    const locator = this.#declaredVariables.get(declaration)
+    if (locator !== undefined) {
+      this.#releaseIdentifier(locator)
+      this.#declaredVariables.delete(declaration)
+    }
+  }
+
+  /**
+   * Adds to `file` the construct `value` builds, for a construct type no
+   * other generated code refers to (a check, a dashboard, a maintenance
+   * window, a status page automation rule). With a declared variable
+   * (`setDeclaration`), the construct is declared under it and exported as
+   * the project's code does (`exportConstruct`), its identifier reserved by
+   * `reserveDeclaredVariable` or, without that, before `value` is built: a
+   * reference to another construct that would take the same name is
+   * imported under an alias instead. A name the file holds already, or that
+   * one of its imports binds (a class or helper from `checkly/constructs`, a
+   * secret), cannot be aliased: the construct then takes the next numbered
+   * name and is exported under it. Should building `value` fail, the
+   * reservation is given up. Without a declared variable the construct is
+   * added as a bare expression statement, as `checkly import` writes it.
+   *
+   * A known limit: a construct generated into the same file later that
+   * imports a class or helper of `checkly/constructs` by this construct's
+   * name binds it a second time, since those imports take no alias. Code
+   * declaring a construct under such a name would have to import the
+   * package by namespace, which generated code does not.
+   */
+  declareConstruct (file: GeneratedFile, value: () => Value): void {
+    const declaration = this.#declaration
+    const variable = declaration?.variable
+    if (declaration === undefined || variable === undefined) {
+      file.section(value())
+      return
+    }
+    const name = ownLocalOf(variable)
+    const importBinds = (candidate: string) => file.importBinds(candidate)
+    let locator = this.#declaredVariables.get(declaration)
+    if (locator === undefined || locator.filePath !== file.path) {
+      this.releaseDeclaredVariable(declaration)
+      locator = new DeclaredVariableLocator(new IdentifierValue(name), file.path)
+      locator.id = this.#reserveIdentifierForLocator(file.path, locator, name, importBinds)
+      this.#declaredVariables.set(declaration, locator)
+    }
+    let built: Value
+    try {
+      built = value()
+    } catch (err) {
+      this.releaseDeclaredVariable(declaration)
+      throw err
+    }
+    // An import the construct needed may bind the name by now.
+    if (importBinds(locator.id.value)) {
+      this.#releaseIdentifier(locator)
+      locator.id = this.#reserveIdentifierForLocator(file.path, locator, name, importBinds)
+    }
+    const id = locator.id
+    file.section(decl(id, builder => {
+      builder.variable(built)
+      this.exportConstruct(builder, id)
+    }))
+  }
+
   /**
    * A reference from `file` to a construct generated in this run: the
    * variable as it is when `file` declares it, else an import of it from
@@ -1014,7 +1112,12 @@ export class Context {
    * name is then free to be the one the old registration held.
    */
   releaseVariable (locator: GeneratedVariableLocator): void {
-    const reserved = this.#reservedIdentifiersByFilePath.get(locator.file.path)
+    this.#releaseIdentifier(locator)
+  }
+
+  /** Gives up the identifier the locator holds in its file, if it still holds it. */
+  #releaseIdentifier (locator: VariableLocator): void {
+    const reserved = this.#reservedIdentifiersByFilePath.get(locator.filePath)
     if (reserved?.get(locator.id.value) === locator) {
       reserved.delete(locator.id.value)
     }

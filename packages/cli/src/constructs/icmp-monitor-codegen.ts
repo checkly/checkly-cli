@@ -27,7 +27,7 @@ export class IcmpMonitorCodegen extends Codegen<IcmpMonitorResource> {
 
     file.namedImport(construct, 'checkly/constructs')
 
-    file.section(expr(ident(construct), builder => {
+    context.declareConstruct(file, () => expr(ident(construct), builder => {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {

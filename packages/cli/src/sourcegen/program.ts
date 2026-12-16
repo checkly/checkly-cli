@@ -76,11 +76,13 @@ export class Program {
     return Array.from(this.#generatedConstructFiles)
   }
 
+  /** The path `generatedConstructFile(path)` gives its file, without creating it. */
+  constructFilePath (path: string): string {
+    return this.#shouldModifyPath(path) ? path + this.#options.constructFileSuffix + this.#ext : path
+  }
+
   generatedConstructFile (path: string): GeneratedFile {
-    if (this.#shouldModifyPath(path)) {
-      path += this.#options.constructFileSuffix
-      path += this.#ext
-    }
+    path = this.constructFilePath(path)
 
     let file = this.#generatedFiles.get(path)
     if (file === undefined) {
@@ -298,6 +300,16 @@ export class GeneratedFile extends ProgramFile {
     const imports = this.#importsOf(from)
     imports.default ??= local
     return imports.default
+  }
+
+  /** Whether an import of the file binds `local`: a named import (under its alias, if any) or a default import. */
+  importBinds (local: string): boolean {
+    for (const imports of this.#moduleImports.values()) {
+      if (imports.default === local || imports.named.some(({ identifier, alias }) => (alias ?? identifier) === local)) {
+        return true
+      }
+    }
+    return false
   }
 
   plainImport (from: string, options?: ImportOptions) {

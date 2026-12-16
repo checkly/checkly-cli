@@ -11,6 +11,7 @@ import {
   type GenerateDiffOptions,
   type GenerateDiffRedaction,
 } from '../index.js'
+import { DECLARABLE_RESOURCES } from './helpers/declarable-resources.js'
 
 /**
  * `generateConstructDiff`: a resource's drift as a construct diff, the
@@ -1505,6 +1506,9 @@ describe('generateConstructDiff', () => {
           { id: 'svc-uuid', name: 'Api' }, { id: 'svc-uuid', name: 'API' },
           { path: '/name', before: 'Api', after: 'API' },
         ],
+        ...DECLARABLE_RESOURCES.map(({ type, logicalId, payload, changed }): typeof cases[number] => [
+          type, logicalId, payload(1), payload(2), { path: changed, before: 1, after: 2 },
+        ]),
       ]
       const variables: NonNullable<GenerateDiffInput['resource']['variable']>[] = [
         { name: 'declared', file: 'src/declared.ts', kind: 'named' },

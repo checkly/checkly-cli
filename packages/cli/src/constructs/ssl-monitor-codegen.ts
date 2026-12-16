@@ -71,7 +71,7 @@ export class SslMonitorCodegen extends Codegen<SslMonitorResource> {
       assertions: wireReq.assertions,
     }
 
-    file.section(expr(ident(construct), builder => {
+    context.declareConstruct(file, () => expr(ident(construct), builder => {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {
