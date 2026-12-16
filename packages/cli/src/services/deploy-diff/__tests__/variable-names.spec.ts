@@ -9,10 +9,14 @@ import { ApiCheck } from '../../../constructs/api-check.js'
 import { CheckGroupRef } from '../../../constructs/check-group-ref.js'
 import { CheckGroupV1 } from '../../../constructs/check-group-v1.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
+import { Dashboard } from '../../../constructs/dashboard.js'
 import { EmailAlertChannel } from '../../../constructs/email-alert-channel.js'
+import { MaintenanceWindow } from '../../../constructs/maintenance-window.js'
 import { PrivateLocation } from '../../../constructs/private-location.js'
 import { Project } from '../../../constructs/project.js'
 import { type ConstructExport, Session } from '../../../constructs/session.js'
+import { StatusPageV3 } from '../../../constructs/status-page-v3.js'
+import { StatusPageV3AutomationRule } from '../../../constructs/status-page-v3-automation-rule.js'
 import { idKey } from '../import-shape.js'
 import { SourceIndex } from '../source-index.js'
 import { constructVariableNames, constructVariables, deployConstructVariables } from '../variable-names.js'
@@ -407,23 +411,97 @@ describe('constructVariables', () => {
     expect(constructVariableNames(project, exports).get(idKey('check-group', unnamed.logicalId))).toBe('existing')
   })
 
-  it('covers every referenceable type, and only those', () => {
+  it('covers every type that records its source file, and no relation', () => {
     const filePath = path.join(directory, 'resources.ts')
-    fs.writeFileSync(filePath, `
-      import { ApiCheck, EmailAlertChannel, PrivateLocation } from 'checkly/constructs'
-      export const email = new EmailAlertChannel('email', { address: 'ops@example.com' })
-      export const location = new PrivateLocation('location', { name: 'Attic', slugName: 'attic' })
-      export const check = new ApiCheck('check', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
-    `)
-    for (const construct of [
-      new EmailAlertChannel('email', { address: 'ops@example.com' }),
+    const email = new EmailAlertChannel('email', { address: 'ops@example.com' })
+    const page = new StatusPageV3('page', { name: 'ACME', url: 'acme-status' })
+    const constructs = [
+      email,
       new PrivateLocation('location', { name: 'Attic', slugName: 'attic' }),
-      new ApiCheck('check', { name: 'API', request: { url: 'https://example.com', method: 'GET' } }),
-    ]) {
+      page,
+      // Subscribing the channel adds an alert-channel-subscription, a relation with no variable of its own.
+      new ApiCheck('check', {
+        name: 'API',
+        request: { url: 'https://example.com', method: 'GET' },
+        alertChannels: [email],
+      }),
+      new Dashboard('dashboard', { customUrl: 'acme', header: 'ACME' }),
+      new MaintenanceWindow('window', {
+        name: 'Weekly',
+        tags: ['database'],
+        startsAt: new Date('2030-01-01T09:00:00.000Z'),
+        endsAt: new Date('2030-01-01T10:00:00.000Z'),
+      }),
+      new StatusPageV3AutomationRule('rule', {
+        statusPage: page,
+        name: 'API down',
+        firstUpdate: 'Investigating',
+        lastUpdate: 'Resolved',
+        tags: [],
+        components: [],
+      }),
+    ]
+    const exports: ConstructExport[] = []
+    for (const construct of constructs) {
       construct.checkFileAbsolutePath = filePath
+      exports.push({ type: construct.type, logicalId: construct.logicalId, filePath, exportName: `the_${construct.logicalId}` })
     }
-    expect([...constructVariables(project, []).keys()].sort())
-      .toEqual([idKey('alert-channel', 'email'), idKey('private-location', 'location')])
+    expect(Object.keys(project.data['alert-channel-subscription'])).not.toHaveLength(0)
+    const variables = constructVariables(project, exports)
+    expect([...variables.keys()].sort()).toEqual([
+      idKey('alert-channel', 'email'),
+      idKey('check', 'check'),
+      idKey('dashboard', 'dashboard'),
+      idKey('maintenance-window', 'window'),
+      idKey('private-location', 'location'),
+      idKey('status-page-automation-rule', 'rule'),
+      idKey('status-page', 'page'),
+    ])
+    expect(variables.get(idKey('check', 'check'))).toEqual({ name: 'the_check', filePath, kind: 'named' })
+    // The preview names only the constructs it refers to.
+    expect([...constructVariableNames(project, exports).keys()].sort()).toEqual([
+      idKey('alert-channel', 'email'),
+      idKey('private-location', 'location'),
+      idKey('status-page', 'page'),
+    ])
+  })
+
+  it('binds a check by its declaration in each form: named, default and local', () => {
+    const declare = (fileName: string, source: string, logicalId: string) => {
+      const filePath = path.join(directory, fileName)
+      fs.writeFileSync(filePath, source)
+      const check = new ApiCheck(logicalId, { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
+      check.checkFileAbsolutePath = filePath
+      return filePath
+    }
+    const named = declare('named.check.ts', `
+      import { ApiCheck } from 'checkly/constructs'
+      export const homepage = new ApiCheck('named', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
+    `, 'named')
+    const byDefault = declare('default.check.ts', `
+      import { ApiCheck } from 'checkly/constructs'
+      const homepage = new ApiCheck('default', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
+      export default homepage
+    `, 'default')
+    const local = declare('local.check.ts', `
+      import { ApiCheck } from 'checkly/constructs'
+      const homepage = new ApiCheck('local', { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
+    `, 'local')
+    // A check made in a loop is held in no variable.
+    declare('loop.check.ts', `
+      import { ApiCheck } from 'checkly/constructs'
+      for (const id of ['loop']) {
+        new ApiCheck(id, { name: 'API', request: { url: 'https://example.com', method: 'GET' } })
+      }
+    `, 'loop')
+
+    const variables = constructVariables(project, [
+      { type: 'check', logicalId: 'default', filePath: byDefault, exportName: 'default' },
+    ])
+    expect(variables.get(idKey('check', 'named'))).toEqual({ name: 'homepage', filePath: named, kind: 'named' })
+    expect(variables.get(idKey('check', 'default'))).toEqual({ name: 'homepage', filePath: byDefault, kind: 'default' })
+    expect(variables.get(idKey('check', 'local'))).toEqual({ name: 'homepage', filePath: local, kind: 'local' })
+    expect(variables.has(idKey('check', 'loop'))).toBe(false)
   })
 
   it('degrades to no bindings for a deploy when reading them fails', () => {
@@ -433,6 +511,17 @@ describe('constructVariables', () => {
       throw new Error('unreadable')
     })
     expect(() => constructVariables(project, [], sources)).toThrow('unreadable')
-    expect(deployConstructVariables(project, sources).size).toBe(0)
+    expect(deployConstructVariables(project, sources, directory).size).toBe(0)
+  })
+
+  it('computes no bindings for a deploy outside a git repository, which sends none', () => {
+    const { filePath } = groupDeclaredIn('groups.ts', 'this file is not read')
+    Session.constructExports.push({ type: 'check-group', logicalId: 'grp', filePath, exportName: 'websiteTeam' })
+    const sources = new SourceIndex()
+    const read = vi.spyOn(sources, 'source')
+    expect(deployConstructVariables(project, sources, undefined).size).toBe(0)
+    expect(read).not.toHaveBeenCalled()
+    expect(deployConstructVariables(project, sources, directory).get(groupKey))
+      .toEqual({ name: 'websiteTeam', filePath, kind: 'named' })
   })
 })

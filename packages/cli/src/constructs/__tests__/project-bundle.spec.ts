@@ -2,11 +2,18 @@ import path from 'node:path'
 
 import { describe, it, expect, beforeEach } from 'vitest'
 
+import { ApiCheck } from '../api-check.js'
+import { Dashboard } from '../dashboard.js'
 import { EmailAlertChannel } from '../email-alert-channel.js'
+import { MaintenanceWindow } from '../maintenance-window.js'
 import { Project } from '../project.js'
 import { resolveSourceFile } from '../project-bundle.js'
 import { Session } from '../session.js'
+import { StatusPageV3 } from '../status-page-v3.js'
+import { StatusPageV3AutomationRule } from '../status-page-v3-automation-rule.js'
 import { Bundler } from '../../services/check-parser/bundler.js'
+import { SourceIndex } from '../../services/deploy-diff/source-index.js'
+import { deployConstructVariables } from '../../services/deploy-diff/variable-names.js'
 
 const repoRoot = path.resolve('/home/user/repo')
 
@@ -178,6 +185,46 @@ describe('ProjectBundle.synthesize()', () => {
         .toMatchObject({ constructVariable: { file: `${'x'.repeat(4091)}/a.ts` } })
       expect(bundle.synthesize({ repoRoot, constructVariables: variables(deep(4096 - 1)) }).resources[0])
         .not.toHaveProperty('constructVariable')
+    })
+
+    it('carries the variable of a check, a dashboard, a maintenance window and an automation rule in a deploy payload', async () => {
+      const filePath = path.join(repoRoot, 'src', 'monitoring.ts')
+      Session.checkFileAbsolutePath = filePath
+      const page = new StatusPageV3('page', { name: 'ACME', url: 'acme-status' })
+      const constructs = [
+        new ApiCheck('api', { name: 'API', request: { url: 'https://example.com', method: 'GET' } }),
+        new Dashboard('board', { customUrl: 'acme', header: 'ACME' }),
+        new MaintenanceWindow('window', {
+          name: 'Weekly',
+          tags: ['database'],
+          startsAt: new Date('2030-01-01T09:00:00.000Z'),
+          endsAt: new Date('2030-01-01T10:00:00.000Z'),
+        }),
+        new StatusPageV3AutomationRule('rule', {
+          statusPage: page,
+          name: 'API down',
+          firstUpdate: 'Investigating',
+          lastUpdate: 'Resolved',
+          tags: [],
+          components: [],
+        }),
+      ]
+      Session.checkFileAbsolutePath = undefined
+      // The exports loading the project saw; the file itself cannot be read here.
+      for (const { type, logicalId } of constructs) {
+        Session.constructExports.push({ type, logicalId, filePath, exportName: `${logicalId}Variable` })
+      }
+      const constructVariables = deployConstructVariables(Session.project!, new SourceIndex(), repoRoot)
+
+      const { resources } = (await bundleProject()).synthesize({ repoRoot, constructVariables })
+
+      for (const { type, logicalId } of constructs) {
+        expect(resources.find(resource => resource.type === type && resource.logicalId === logicalId), type)
+          .toMatchObject({
+            sourceFile: 'src/monitoring.ts',
+            constructVariable: { name: `${logicalId}Variable`, file: 'src/monitoring.ts', kind: 'named' },
+          })
+      }
     })
   })
 })

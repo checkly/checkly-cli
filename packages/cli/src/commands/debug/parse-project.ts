@@ -45,7 +45,7 @@ export type ParseProjectOutput = {
       // Present when the project lives in a git repository: the declaring
       // file relative to the repository root, as a deploy sends it.
       sourceFile?: string
-      // Present for a referenceable construct bound to a variable, in a git
+      // Present for a construct bound to a variable, in a git
       // repository: the variable, as a deploy sends it.
       constructVariable?: DeployConstructVariable
     }[]
@@ -247,8 +247,9 @@ export default class ParseProjectCommand extends Command {
         const synthesizeStartedAt = performance.now()
         // Same envelope as `checkly deploy` sends, including the per-resource
         // `sourceFile` and `constructVariable` relative to the git repository root.
-        const constructVariables = deployConstructVariables(project, new SourceIndex())
-        const synthesized = bundle.synthesize({ repoRoot: getGitRepoRoot(), constructVariables })
+        const repoRoot = getGitRepoRoot()
+        const constructVariables = deployConstructVariables(project, new SourceIndex(), repoRoot)
+        const synthesized = bundle.synthesize({ repoRoot, constructVariables })
         synthesizeMs = performance.now() - synthesizeStartedAt
         return synthesized
       })()

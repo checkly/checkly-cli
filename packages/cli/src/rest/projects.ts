@@ -229,10 +229,12 @@ export interface DeployResourceSync extends ResourceSync {
    */
   sourceFile?: string
   /**
-   * The variable the user's code binds a referenceable construct (an alert
-   * channel, a group, a private location, a status page, service or
-   * component) to, for code Checkly generates to refer to it by. Absent when
-   * the construct has none, or outside a git repository. Unlike `sourceFile`,
+   * The variable the user's code binds the construct to: for a
+   * referenceable construct (an alert channel, a group, a private location,
+   * a status page, service or component), for code Checkly generates to
+   * refer to it by; for a check, dashboard, maintenance window or status page
+   * automation rule, for code Checkly generates to declare it under. Absent
+   * when the construct has none, or outside a git repository. Unlike `sourceFile`,
    * an absent value tells Checkly the construct has no variable.
    */
   constructVariable?: DeployConstructVariable

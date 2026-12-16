@@ -21,11 +21,11 @@ export interface ProjectSynthesizeOptions {
    */
   repoRoot?: string
   /**
-   * The variable each referenceable construct is bound to in the user's
-   * code (`constructVariables`), keyed `<type>:<logicalId>`. With
+   * The variable each construct of the `BOUND_TYPES` is bound to in the
+   * user's code (`constructVariables`), keyed `<type>:<logicalId>`. With
    * `repoRoot`, each construct that has one reports it as its
    * `constructVariable`, so code Checkly generates can refer to the
-   * construct by that variable.
+   * construct by that variable, or declare it under that variable.
    */
   constructVariables?: ConstructVariables
 }

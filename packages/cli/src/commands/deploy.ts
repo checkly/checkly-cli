@@ -524,7 +524,7 @@ export default class Deploy extends AuthCommand {
     // The source files are parsed once, for the construct variables sent with
     // the payload and for the variable names the rendered plan uses.
     const sources = new SourceIndex()
-    const constructVariables = deployConstructVariables(project, sources)
+    const constructVariables = deployConstructVariables(project, sources, repoRoot)
     const synthesize = (): ProjectSync =>
       ({ ...projectBundle.synthesize({ repoRoot, constructVariables }), repoInfo })
     // Every request carrying the payload goes through it, so that once an API

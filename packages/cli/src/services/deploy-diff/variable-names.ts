@@ -55,7 +55,7 @@ export function constructVariableNames (
   exports: readonly ConstructExport[] = Session.constructExports,
   sources: SourceIndex = new SourceIndex(),
 ): VariableNames {
-  const variables = bindings(project, exports, sources, () => true)
+  const variables = bindings(project, REFERENCEABLE_TYPES, exports, sources, () => true)
   const names = new Map<string, string>()
   for (const type of REFERENCEABLE_TYPES) {
     const constructs = project.data[type] as Record<string, Construct>
@@ -125,9 +125,23 @@ export interface ConstructVariable {
 export type ConstructVariables = ReadonlyMap<string, ConstructVariable>
 
 /**
- * The variable each referenceable construct of the project is bound to in
- * the user's code, found in the order `constructVariableNames` names them
- * by: the declaring file's own export (`named`); else the top-level
+ * The construct types a deploy sends a variable binding for: the
+ * referenceable ones, which generated code refers to by their variable, and
+ * the other types that record the file declaring them, which generated code
+ * declares under their variable.
+ */
+export const BOUND_TYPES: ReadonlyArray<keyof Project['data']> = [
+  ...REFERENCEABLE_TYPES,
+  'check',
+  'dashboard',
+  'maintenance-window',
+  'status-page-automation-rule',
+]
+
+/**
+ * The variable each construct of the project of a `BOUND_TYPES` type is
+ * bound to in the user's code, found in the order `constructVariableNames`
+ * names them by: the declaring file's own export (`named`); else the top-level
  * declaration in the declaring file, `named` when `export const` declares
  * it, `default` when the exports loading the project saw show the file
  * exporting the construct as its default export, else `local`; else the
@@ -148,19 +162,20 @@ export function constructVariables (
   exports: readonly ConstructExport[] = Session.constructExports,
   sources: SourceIndex = new SourceIndex(),
 ): ConstructVariables {
-  return bindings(project, exports, sources, name => SENDABLE_NAME.test(name))
+  return bindings(project, BOUND_TYPES, exports, sources, name => SENDABLE_NAME.test(name))
 }
 
-/** The bindings of `constructVariables`, by the names `accepts` lets through. */
+/** The bindings of `constructVariables` for the constructs of `types`, by the names `accepts` lets through. */
 function bindings (
   project: Project,
+  types: ReadonlyArray<keyof Project['data']>,
   exports: readonly ConstructExport[],
   sources: SourceIndex,
   accepts: (name: string) => boolean,
 ): ConstructVariables {
   const index = indexExports(exports)
   const variables = new Map<string, ConstructVariable>()
-  for (const type of REFERENCEABLE_TYPES) {
+  for (const type of types) {
     const constructs = project.data[type] as Record<string, Construct>
     for (const [logicalId, construct] of Object.entries(constructs)) {
       const key = idKey(type, logicalId)
@@ -175,11 +190,20 @@ function bindings (
 
 /**
  * `constructVariables` as a deploy sends them, with the exports loading the
- * project saw. The bindings are a convenience for code Checkly generates
- * later, so a failure to read them never fails the command: it is logged
- * (`DEBUG=checkly:*`) and the deploy goes out without any.
+ * project saw. Outside a git repository (no `repoRoot`) a deploy sends
+ * none, so none are computed. The bindings are a convenience for code
+ * Checkly generates later, so a failure to read them never fails the
+ * command: it is logged (`DEBUG=checkly:*`) and the deploy goes out without
+ * any.
  */
-export function deployConstructVariables (project: Project, sources: SourceIndex): ConstructVariables {
+export function deployConstructVariables (
+  project: Project,
+  sources: SourceIndex,
+  repoRoot: string | undefined,
+): ConstructVariables {
+  if (repoRoot === undefined) {
+    return new Map()
+  }
   try {
     return constructVariables(project, Session.constructExports, sources)
   } catch (err) {
