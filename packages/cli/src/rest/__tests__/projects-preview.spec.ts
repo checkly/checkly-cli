@@ -59,25 +59,26 @@ describe('Projects.preview', () => {
     vi.useRealTimers()
   })
 
-  it('asks for the changes detail level by default and sends no flags it was not given', async () => {
+  it('asks for the changes detail level by default, always prunes private locations, and sends no other flags', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: plan })
 
     expect(await projects.preview(sync)).toEqual(plan)
 
     expect(api.post).toHaveBeenCalledWith(
-      '/v1/projects/preview?detail=changes',
+      '/v1/projects/preview?detail=changes&prunePrivateLocations=true',
       sync,
       expect.objectContaining({ transformRequest: expect.any(Function) }),
     )
   })
 
-  it('sends the detail level and both flags the caller asked for, and asks a full preview for status pages', async () => {
+  it('sends the detail level and both flags the caller asked for, and asks a full preview for auxiliary resources', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: plan })
 
     await projects.preview(sync, { detail: 'full', preserveResources: true, pruneRelations: true })
 
     expect(api.post).toHaveBeenCalledWith(
-      '/v1/projects/preview?detail=full&preserveResources=true&pruneRelations=true&auxiliaryTypes=status-page',
+      '/v1/projects/preview?detail=full&preserveResources=true&pruneRelations=true&prunePrivateLocations=true'
+      + '&auxiliaryTypes=status-page&auxiliaryTypes=alert-channel&auxiliaryTypes=private-location',
       sync,
       expect.anything(),
     )
@@ -230,7 +231,7 @@ describe('Projects.deploy with a plan token', () => {
     projects = new Projects(() => api)
   })
 
-  it('sends the plan, its token and the pruning flag, and omits all three when unset', async () => {
+  it('sends the plan, its token and both pruning flags, and omits them all without a plan', async () => {
     const applied = { project: sync.project, diff: [] }
     vi.mocked(api.post).mockResolvedValue({ data: { id: 'd1', logicalId: 'my-project', status: 'PENDING' } })
     vi.mocked(api.get).mockResolvedValue(
@@ -241,7 +242,7 @@ describe('Projects.deploy with a plan token', () => {
 
     expect(api.post).toHaveBeenCalledWith(
       '/v1/projects/deploy?dryRun=false&scheduleOnDeploy=false&scheduleOnDeployScope=changed&plan=true&pruneRelations=true'
-      + '&planToken=v1.token%2Bslash%2Fvalue',
+      + '&prunePrivateLocations=true&planToken=v1.token%2Bslash%2Fvalue',
       sync,
       expect.anything(),
     )
@@ -256,6 +257,23 @@ describe('Projects.deploy with a plan token', () => {
 
     expect(api.post).toHaveBeenCalledWith(
       '/v1/projects/deploy?dryRun=false&scheduleOnDeploy=false&scheduleOnDeployScope=changed',
+      sync,
+      expect.anything(),
+    )
+  })
+
+  it('prunes private locations on every planned deploy, without the relations flag', async () => {
+    const applied = { project: sync.project, diff: [] }
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 'd1', logicalId: 'my-project', status: 'PENDING' } })
+    vi.mocked(api.get).mockResolvedValue(
+      sseStream(sse('complete', { id: 'd1', status: 'SUCCEEDED', progress: 100, result: applied, error: null })),
+    )
+
+    await projects.deploy(sync, { plan: true })
+
+    expect(api.post).toHaveBeenCalledWith(
+      '/v1/projects/deploy?dryRun=false&scheduleOnDeploy=false&scheduleOnDeployScope=changed&plan=true'
+      + '&prunePrivateLocations=true',
       sync,
       expect.anything(),
     )

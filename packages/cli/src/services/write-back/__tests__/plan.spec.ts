@@ -25,8 +25,8 @@ import { GrpcMonitor } from '../../../constructs/grpc-monitor.js'
 import { Monitor } from '../../../constructs/monitor.js'
 import * as literalEdit from '../literal-edit.js'
 import {
-  applyWriteBack, type ConstructClass, hasWritableChanges, planWriteBack, type Rule, RULES_BY_CLASS, setIdentityDigest,
-  type WriteBackSkip, WRITTEN_BY_CLASS,
+  applyWriteBack, type ConstructClass, hasWritableChanges, planWriteBack, RELATION_PROPERTIES, type Rule,
+  RULES_BY_CLASS, setIdentityDigest, type WriteBackSkip, WRITTEN_BY_CLASS,
 } from '../plan.js'
 
 /** A skip as one line: the resource, the property if any, and the reason. */
@@ -410,6 +410,7 @@ describe('planWriteBack', () => {
       'check api request.basicAuth: contains a locked or secret value that Checkly does not return',
       'check api request.url: Checkly reported two different current values',
       'check api activated: Checkly reported two different current values',
+      'check api alertChannels: Checkly did not report which alert channel it is; edit alertChannels by hand',
     ])
   })
 
@@ -1084,7 +1085,9 @@ new CheckGroupV1('own', { name: 'Own', alertEscalationPolicy: AlertEscalationBui
     // class's written list; this holds the rule table to the same list.
     for (const [cls, rules] of RULES_BY_CLASS) {
       const targets = new Set(rules.filter(rule => rule.companion === undefined).map(rule => rule.target[0]))
-      expect([...targets].sort(), cls.name).toEqual([...new Set(WRITTEN_BY_CLASS.get(cls))].sort())
+      // The relation lists are edited from the relations, not by rules.
+      const written = WRITTEN_BY_CLASS.get(cls)?.filter(key => !RELATION_PROPERTIES.includes(key))
+      expect([...targets].sort(), cls.name).toEqual([...new Set(written)].sort())
     }
     expect(WRITTEN_BY_CLASS.size).toBe(RULES_BY_CLASS.size)
   })
@@ -3074,7 +3077,7 @@ const hidden = new CheckGroupV2('hidden', { name: 'Hidden' })
     ])
   })
 
-  it('spells a group the project only references by id, or does not declare, with fromId', async () => {
+  it('writes a group the project holds as an exported fromId() variable by it, importing it', async () => {
     await declare('refs.ts', `import { CheckGroupV2 } from 'checkly/constructs'
 
 export const shared = CheckGroupV2.fromId(42)
@@ -3085,6 +3088,26 @@ export const shared = CheckGroupV2.fromId(42)
       project,
       cwd: dir,
     })
+    expect(byRef.skipped.map(describeSkip)).toEqual([])
+    expect(byRef.applied.map(line => line.rendered)).toEqual(['shared'])
+    expect(byRef.files[0].text).toContain('import { shared } from \'./refs\'\n')
+    // Reported by its physical id, it is the same resource.
+    const byPhysicalId = await planWriteBack({ diff: [checkEntry(42, { $id: '42' })], project, cwd: dir })
+    expect(byPhysicalId.applied.map(line => line.rendered)).toEqual(['shared'])
+  })
+
+  it('spells a group the project references by id without a variable it can import, or does not declare, with fromId', async () => {
+    await declare('refs.ts', `import { CheckGroupV2 } from 'checkly/constructs'
+
+const shared = CheckGroupV2.fromId(42)
+`, () => CheckGroupV2.fromId(42))
+    await declareCheck(`\n  group: CheckGroupV2.fromId(1),`)
+    const byRef = await planWriteBack({
+      diff: [checkEntry(42, { $ref: 'check-group-42' }), known('check-group', 'check-group-42', 42)],
+      project,
+      cwd: dir,
+    })
+    // Not exported: written as the reference it is, never refused.
     expect(byRef.skipped.map(describeSkip)).toEqual([])
     expect(byRef.applied.map(line => line.rendered)).toEqual(['CheckGroupV2.fromId(42)'])
     // A numeric id arrives as a string.
@@ -3466,6 +3489,27 @@ new MaintenanceWindow('mw', {
       expect(result.skipped).toEqual([])
       expect(statusPagesLine(result)).toBe('[page]')
     })
+
+    it('writes a page the project holds as a StatusPage.fromId() variable above the window by that variable', async () => {
+      const unlinkedAcme: DiffChange = {
+        path: `/statusPageVisibility/statusPageIds/${key({ $ref: 'acme' })}`, origin: 'remote', before: { $ref: 'acme' },
+      }
+      const result = await planWriteBack({ diff: [ACME, window([unlinkedAcme], [V2_PAGE_ID])], project, cwd: dir })
+      expect(result.skipped).toEqual([])
+      expect(statusPagesLine(result)).toBe('[legacy]')
+    })
+  })
+
+  describe('held in the code as an inline StatusPage.fromId()', () => {
+    beforeEach(() => declareWindow(
+      'const page = new StatusPageV3(\'acme\', { name: \'ACME\', url: \'acme\' })',
+      `statusPages: [page, StatusPage.fromId('${V2_PAGE_ID}')],\n    services: [StatusPageService.fromId('${SERVICE_ID}')],`,
+      () => {
+        const page = new StatusPageV3('acme', { name: 'ACME', url: 'acme' })
+        return { statusPages: [page, StatusPage.fromId(V2_PAGE_ID)], services: [StatusPageService.fromId(SERVICE_ID)] }
+      },
+    ))
+    const ACME = known('status-page', 'acme', 'acme-uuid')
 
     it('writes a page the project references by StatusPage.fromId() by that class, without an auxiliary entry', async () => {
       const unlinkedAcme: DiffChange = {

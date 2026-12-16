@@ -546,7 +546,7 @@ new ApiCheck('api', {
     expect(result.imports).toEqual([])
     expect(result.text).not.toContain('GrpcAssertionBuilder')
     const reparsed = findConstructOptions(parseSource('a.ts', result.text), 'api', NAMES)
-    expect(readsBack(reparsed, result.applied[0])).toBe(true)
+    expect(readsBack(reparsed, result.applied[0], result.text)).toBe(true)
     // And the same object is replaceable on a later run.
     expect(apply('a.ts', result.text, [assertions([], 'GrpcAssertionBuilder')]).applied[0]?.rendered).toBe('[]')
   })
@@ -618,7 +618,7 @@ new ApiCheck('api', {
     expect(result.imports).toEqual([])
     expect(result.text).toContain('  startsAt: new Date(\'2026-01-01T00:00:00.000Z\'),\n  endsAt: new Date(\'2026-01-03T00:00:00.000Z\'),')
     const reparsed = findConstructOptions(parseSource('a.ts', result.text), 'api', NAMES)
-    expect(result.applied.every(edit => readsBack(reparsed, edit))).toBe(true)
+    expect(result.applied.every(edit => readsBack(reparsed, edit, result.text))).toBe(true)
     // A file that binds `Date` to something of its own does not hold the global.
     const shadowed = apply('a.ts', text.replace('const when = new Date()', 'import { Date } from \'./dates.js\''), [
       date('2026-01-01T00:00:00.000Z'),
@@ -682,7 +682,7 @@ new ApiCheck('api', {
       .replace('\'checkly/constructs\'\n', '\'checkly/constructs\'\nimport { backendGroup } from \'./groups\'\n')
       .replace('group: null', 'group: backendGroup'))
     const reparsed = findConstructOptions(parseSource(FILE, result.text), 'api', NAMES)
-    expect(result.applied.every(edit => readsBack(reparsed, edit))).toBe(true)
+    expect(result.applied.every(edit => readsBack(reparsed, edit, result.text))).toBe(true)
   })
 
   it('imports a construct its file exports as the default with a default import, and reads back', () => {
@@ -694,7 +694,7 @@ new ApiCheck('api', {
       .replace('\'checkly/constructs\'\n', '\'checkly/constructs\'\nimport backendGroup from \'./groups\'\n')
       .replace('group: null', 'group: backendGroup'))
     const reparsed = findConstructOptions(parseSource(FILE, result.text), 'api', NAMES)
-    expect(result.applied.every(edit => readsBack(reparsed, edit))).toBe(true)
+    expect(result.applied.every(edit => readsBack(reparsed, edit, result.text))).toBe(true)
     // The default import now holds the construct, so the code needs no edit.
     expect(applyTo(result.text, [group(42, { 42: backend })]).applied).toEqual([])
   })
@@ -764,7 +764,7 @@ new ApiCheck('api', {
     expect(result.text).toContain('import { ApiCheck, CheckGroupV2 } from \'checkly/constructs\'')
     expect(result.text).toContain('  group: CheckGroupV2.fromId(7),\n')
     const reparsed = findConstructOptions(parseSource(FILE, result.text), 'api', NAMES)
-    expect(readsBack(reparsed, result.applied[0])).toBe(true)
+    expect(readsBack(reparsed, result.applied[0], result.text)).toBe(true)
   })
 
   it('names two constructs of one export name apart, importing the second under the codegen\'s alias', () => {

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { diffLines, type DiffLine, type DiffLinesOptions } from '../diff-lines.js'
+import { addedLineIndexes, diffLines, type DiffLine, type DiffLinesOptions } from '../diff-lines.js'
 
 const lines = (count: number, from = 1) =>
   Array.from({ length: count }, (_, index) => `line${index + from}`).join('\n') + '\n'
 
-const OP_BY_KIND: Record<DiffLine['kind'], string> = { context: ' ', remove: '-', add: '+', hunk: '@@' }
+const OP_BY_KIND: Record<DiffLine['kind'], string> = { context: ' ', remove: '-', add: '+', kept: '!', hunk: '@@' }
 
 /**
  * The typed lines spelled as `diff -u` would print them, less the hunk
@@ -182,6 +182,83 @@ describe('diffLines()', () => {
     it('still reports nothing for texts that do not differ', () => {
       expect(unifiedDiff(lines(5), lines(5), { keepFirstLine: true })).toEqual([])
       expect(diffLines('a\nb\n', 'a\nb', { keepFirstLine: true })).toEqual([])
+    })
+  })
+
+  describe('with gapAtEnd', () => {
+    it('ends with a hunk boundary when lines follow the last hunk', () => {
+      const before = lines(11)
+      expect(unifiedDiff(before, before.replace('line5\n', 'five\n'), { context: 1, gapAtEnd: true })).toEqual([
+        '--- deployed',
+        '+++ local',
+        '@@',
+        ' line4',
+        '-line5',
+        '+five',
+        ' line6',
+        '@@',
+      ])
+    })
+
+    it('adds none when the last hunk reaches the end', () => {
+      const before = lines(11)
+      expect(unifiedDiff(before, before.replace('line10\n', 'ten\n'), { context: 1, gapAtEnd: true })).toEqual([
+        '--- deployed',
+        '+++ local',
+        '@@',
+        ' line9',
+        '-line10',
+        '+ten',
+        ' line11',
+      ])
+      expect(unifiedDiff(lines(5), lines(5), { gapAtEnd: true })).toEqual([])
+    })
+  })
+
+  describe('with openOnContent', () => {
+    const source = [
+      'new ApiCheck(\'api\', {',
+      '  name: \'API\',',
+      '  tags: [',
+      '    \'a\',',
+      '  ],',
+      '  frequency: 10,',
+      '  group: grp,',
+      '  muted: false,',
+      '  retries: 1,',
+      '  degraded: 5,',
+      '})',
+    ].join('\n')
+
+    it('opens a hunk below a gap after the bracket-only lines of its context', () => {
+      const after = source.replace('muted: false', 'muted: true')
+      expect(unifiedDiff(source, after, { pairProperties: true, openOnContent: true })).toEqual([
+        '--- deployed',
+        '+++ local',
+        '@@',
+        '   frequency: 10,',
+        '   group: grp,',
+        '-  muted: false,',
+        '+  muted: true,',
+        '   retries: 1,',
+        '   degraded: 5,',
+        ' })',
+      ])
+      // Without the option the hunk opens on the `],` of the list it leaves out.
+      expect(unifiedDiff(source, after, { pairProperties: true })[3]).toBe('   ],')
+    })
+
+    it('keeps a bracket-only line at the start of the text', () => {
+      const before = '],\na\nb'
+      expect(unifiedDiff(before, '],\na\nc', { openOnContent: true })).toEqual([
+        '--- deployed',
+        '+++ local',
+        '@@',
+        ' ],',
+        ' a',
+        '-b',
+        '+c',
+      ])
     })
   })
 
@@ -446,5 +523,70 @@ describe('diffLines()', () => {
       '-second()',
       '+first()',
     ])
+  })
+})
+
+describe('kept lines', () => {
+  const code = [
+    'new ApiCheck(\'api\', {',
+    '  name: \'API\',',
+    '  locations: [',
+    '    \'eu-west-1\',',
+    '  ],',
+    '  frequency: Frequency.EVERY_10M,',
+    '})',
+  ].join('\n')
+  const withChannels = [
+    'new ApiCheck(\'api\', {',
+    '  name: \'API\',',
+    '  locations: [',
+    '    \'eu-west-1\',',
+    '  ],',
+    '  alertChannels: [',
+    '    AlertChannel.fromId(5),',
+    '  ],',
+    '  frequency: Frequency.EVERY_10M,',
+    '})',
+  ].join('\n')
+
+  it('finds the lines a text gains, a whole property with its closing bracket', () => {
+    expect([...addedLineIndexes(code, withChannels)!]).toEqual([5, 6, 7])
+  })
+
+  it('points them out in a diff of two equal texts, as a change with its context', () => {
+    const kept = addedLineIndexes(code, withChannels)
+    expect(unifiedDiff(withChannels, withChannels, { pairProperties: true, kept, context: 1 })).toEqual([
+      '--- deployed',
+      '+++ local',
+      '@@',
+      '   ],',
+      '!  alertChannels: [',
+      '!    AlertChannel.fromId(5),',
+      '!  ],',
+      '   frequency: Frequency.EVERY_10M,',
+    ])
+  })
+
+  it('points them out beside the changes of a diff, and leaves a line the other side lacks an addition', () => {
+    const deployed = withChannels.replace('EVERY_10M', 'EVERY_5M')
+    const kept = addedLineIndexes(code, withChannels)
+    expect(unifiedDiff(deployed, withChannels, { pairProperties: true, kept, context: 0 })).toEqual([
+      '--- deployed',
+      '+++ local',
+      '@@',
+      '!  alertChannels: [',
+      '!    AlertChannel.fromId(5),',
+      '!  ],',
+      '-  frequency: Frequency.EVERY_5M,',
+      '+  frequency: Frequency.EVERY_10M,',
+    ])
+    const lacking = deployed.replace('    AlertChannel.fromId(5),\n', '')
+    expect(unifiedDiff(lacking, withChannels, { pairProperties: true, kept, context: 0 })).toContain(
+      '+    AlertChannel.fromId(5),',
+    )
+  })
+
+  it('reports nothing for equal texts with no kept lines', () => {
+    expect(unifiedDiff(code, code, { kept: new Set() })).toEqual([])
   })
 })

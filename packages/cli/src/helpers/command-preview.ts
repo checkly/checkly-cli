@@ -1,4 +1,4 @@
-import type { DiffEntry } from '../rest/projects.js'
+import type { DiffEntry, StrandedCheck } from '../rest/projects.js'
 
 export type CommandClassification = {
   readOnly: boolean
@@ -23,6 +23,8 @@ export type FlagMetadata = Record<string, { setFromDefault?: boolean } | undefin
 export type CommandPlanPreview = {
   planToken: string
   diff: DiffEntry[]
+  /** The checks the plan would leave with no location, which Checkly refuses to deploy. */
+  stranded?: StrandedCheck[]
 }
 
 /**
@@ -44,6 +46,14 @@ export type CommandTerminalPreview = {
    * command without applying anything.
    */
   alternatives?: CommandAlternative[]
+  /** The choice that applies the command, when there are alternatives. `Yes, apply these changes` when left out. */
+  applyTitle?: string
+  /**
+   * The choice the list starts on, so the one Enter picks. Cancel when left
+   * out; `apply` suits a command whose apply changes nothing the user has to
+   * weigh, asked only because an alternative is on offer.
+   */
+  initialChoice?: 'apply' | 'cancel'
 }
 
 export type CommandAlternative = {

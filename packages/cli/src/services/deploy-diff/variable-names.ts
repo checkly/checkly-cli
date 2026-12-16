@@ -2,7 +2,8 @@ import path from 'node:path'
 
 import type { Project } from '../../constructs/project.js'
 import { type ConstructExport, Session } from '../../constructs/session.js'
-import { exportedNamesOf, findConstructVariable, IDENTIFIER } from '../write-back/source-file.js'
+import type { Construct } from '../../constructs/construct.js'
+import { findDeclarationOf, IDENTIFIER } from '../write-back/source-file.js'
 import { idKey, REFERENCEABLE_TYPES } from './import-shape.js'
 import { SourceIndex } from './source-index.js'
 
@@ -27,6 +28,16 @@ export type VariableNames = ReadonlyMap<string, string>
  * construct's declaration. A construct with none of these is left out and keeps its
  * generated name.
  *
+ * A reference construct (`fromId()`) the code holds in a variable
+ * (`export const onCall = AlertChannel.fromId(5)`) is named the same way, and
+ * one it does not (an inline `fromId()` in a list) is left out, to be
+ * rendered as the reference it is. Every `fromId()` of a resource makes the
+ * same logical id, and the project keeps only the first, so a variable
+ * another `fromId()` of the resource was assigned to is found among the
+ * exports. Of several reference constructs of one resource with logical ids
+ * of their own, every one goes by the name of the first by logical id that
+ * has one, so that the resource has one name wherever the code refers to it.
+ *
  * The name is the one where the construct is made. A file that imports the
  * construct under an alias, or reaches it through a namespace, still calls
  * it something else. And two constructs that go by the same name in
@@ -41,19 +52,36 @@ export function constructVariableNames (
 ): VariableNames {
   const names = new Map<string, string>()
   for (const type of REFERENCEABLE_TYPES) {
-    for (const [logicalId, construct] of Object.entries(project.data[type])) {
-      // A reference construct (`fromId(...)`) is rendered as the reference it is.
-      if (construct.member === false) {
-        continue
-      }
+    const constructs = project.data[type] as Record<string, Construct>
+    // The name of each referenced resource, by physical id, from the first
+    // reference construct by logical id that has one.
+    const referenced = new Map<string, string>()
+    // The reference constructs, by logical id, and the resource each points at.
+    const references: Array<{ logicalId: string, physicalId: string }> = []
+    for (const logicalId of Object.keys(constructs).sort()) {
+      const construct = constructs[logicalId]
       const declaredIn = construct.checkFileAbsolutePath
       const declared = () => {
         const source = declaredIn !== undefined ? sources.source(declaredIn) : undefined
-        return source && findConstructVariable(source, logicalId, exportedNamesOf(construct))
+        return source && findDeclarationOf(source, construct)?.variable
       }
       const name = ownExportName(exports, type, logicalId, declaredIn, declared)
         ?? declared()
         ?? exportsOf(exports, type, logicalId)[0]?.exportName
+      const physicalId = construct.member === false ? referencedId(construct) : undefined
+      if (physicalId === undefined) {
+        if (name !== undefined) {
+          names.set(idKey(type, logicalId), name)
+        }
+        continue
+      }
+      references.push({ logicalId, physicalId })
+      if (name !== undefined && !referenced.has(physicalId)) {
+        referenced.set(physicalId, name)
+      }
+    }
+    for (const { logicalId, physicalId } of references) {
+      const name = referenced.get(physicalId)
       if (name !== undefined) {
         names.set(idKey(type, logicalId), name)
       }
@@ -62,8 +90,14 @@ export function constructVariableNames (
   return names
 }
 
+/** The physical id a reference construct points at, as text; undefined for one without. */
+function referencedId (construct: Construct): string | undefined {
+  const { physicalId } = construct
+  return physicalId === undefined || physicalId === null ? undefined : String(physicalId)
+}
+
 /** The exports `exports` lists for a construct under a name another file can import it by. */
-function exportsOf (exports: readonly ConstructExport[], type: string, logicalId: string): ConstructExport[] {
+export function exportsOf (exports: readonly ConstructExport[], type: string, logicalId: string): ConstructExport[] {
   return exports.filter(candidate => candidate.type === type && candidate.logicalId === logicalId
     && candidate.exportName !== 'default' && IDENTIFIER.test(candidate.exportName))
 }
