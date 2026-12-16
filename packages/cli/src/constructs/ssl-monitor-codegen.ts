@@ -49,7 +49,7 @@ export class SslMonitorCodegen extends Codegen<SslMonitorResource> {
       unique: true,
     })
 
-    const file = this.program.generatedConstructFile(filePath.fullPath)
+    const file = this.program.generatedConstructFile(context.constructFilePath(filePath.fullPath))
 
     file.namedImport(construct, 'checkly/constructs')
 

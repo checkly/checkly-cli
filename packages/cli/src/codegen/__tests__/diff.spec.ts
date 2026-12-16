@@ -1293,6 +1293,233 @@ describe('generateConstructDiff', () => {
     })
   })
 
+  describe('a construct its project declares', () => {
+    const group = (concurrency: number) => ({
+      id: 41,
+      name: 'Backend',
+      activated: true,
+      muted: false,
+      concurrency,
+      locations: ['eu-west-1'],
+      tags: [],
+      doubleCheck: false,
+      retryStrategy: null,
+    })
+
+    /** The construct lines of the file `generateConstructFiles` writes for `resource` at `filePath`. */
+    function fileLines (resource: GenerateDiffInput['resource'], filePath: string, auxiliary?: GenerateDiffInput['auxiliary']): string[] {
+      const { files, failures } = generateConstructFiles({ resources: [resource], auxiliary })
+      expect(failures).toEqual([])
+      const match = files.find(file => file.path === filePath)
+      expect(match?.kind).toBe('construct')
+      return match!.content.trimEnd().split('\n')
+    }
+
+    /** The lines of the whole construct on the current side. */
+    const currentSide = (lines: string[]) => lines.filter(line => /^[ +]/.test(line)).map(line => line.slice(1))
+
+    it('declares each construct a project can declare as each kind of variable does, on both sides, as the file does', () => {
+      const alertChannel = (sendDegraded: boolean) => ({
+        id: 7,
+        type: 'EMAIL',
+        config: { address: 'ops@example.com' },
+        sendRecovery: true,
+        sendFailure: true,
+        sendDegraded,
+        sslExpiry: false,
+        sslExpiryThreshold: 30,
+      })
+      type Payload = Record<string, unknown>
+      const cases: [type: string, logicalId: string, before: Payload, after: Payload, GenerateDiffChange][] = [
+        ['check-group', 'backend-group', group(1), group(3), { path: '/concurrency', before: 1, after: 3 }],
+        ['alert-channel', 'ops', alertChannel(false), alertChannel(true), { path: '/sendDegraded', before: false, after: true }],
+        [
+          'private-location', 'rack',
+          { id: 'pl-uuid', name: 'Rack', slugName: 'office-rack' }, { id: 'pl-uuid', name: 'Office Rack', slugName: 'office-rack' },
+          { path: '/name', before: 'Rack', after: 'Office Rack' },
+        ],
+        [
+          'status-page', 'page',
+          { id: 'page-uuid', name: 'Status', url: 'acme', version: 3 }, { id: 'page-uuid', name: 'ACME Status', url: 'acme', version: 3 },
+          { path: '/name', before: 'Status', after: 'ACME Status' },
+        ],
+        [
+          'status-page-service', 'api-service',
+          { id: 'svc-uuid', name: 'Api' }, { id: 'svc-uuid', name: 'API' },
+          { path: '/name', before: 'Api', after: 'API' },
+        ],
+      ]
+      const variables: NonNullable<GenerateDiffInput['resource']['variable']>[] = [
+        { name: 'declared', file: 'src/declared.ts', kind: 'named' },
+        { name: 'declared', file: 'src/declared.ts', kind: 'named', local: 'declaredLocally' },
+        { name: 'declared', file: 'src/declared.ts', kind: 'default' },
+        { name: 'declared', file: 'src/declared.ts', kind: 'local' },
+      ]
+      for (const [type, logicalId, deployed, payload, change] of cases) {
+        for (const variable of variables) {
+          const resource = { type, logicalId, payload, sourceFile: 'src/declared.ts', variable }
+          const input = { resource, deployed, changes: [change], redactions: [] }
+          const lines = plain(generateConstructDiff(input, { context: Infinity }))
+          expect(changedLines(lines), `${type} as ${JSON.stringify(variable)}`).toHaveLength(2)
+          // The construct as the file holds it, below its imports.
+          const constructLines = fileLines(resource, 'src/declared.ts')
+          const opener = constructLines.findIndex(line => / = new [A-Z]\w*\(/.test(line))
+          expect(constructLines[opener]).toContain(`${variable.local ?? variable.name} = new `)
+          expect(currentSide(lines.slice(1)), `${type} as ${JSON.stringify(variable)}`).toEqual(constructLines.slice(opener))
+        }
+      }
+    })
+
+    /** The lines naming a file, on the current side of a diff with the whole construct shown. */
+    const pathLines = (lines: string[]) => lines.filter(line => /entrypoint:|playwrightConfigPath:/.test(line))
+
+    const browserCheck = (frequency: number) => ({
+      id: 'home-uuid',
+      checkType: 'BROWSER',
+      name: 'Home',
+      frequency,
+      activated: true,
+      muted: false,
+      locations: ['eu-west-1'],
+      tags: [],
+      script: 'test()',
+      scriptPath: 'tests/home.spec.ts',
+    })
+
+    it('shows a script and stylesheet at the paths the files are written to', () => {
+      const api = (frequency: number) => apiCheck({
+        frequency,
+        localSetupScript: 'setup()',
+        setupScriptPath: 'scripts/setup.ts',
+        localTearDownScript: 'teardown()',
+      })
+      const dashboard = (refreshRate: number) => ({ id: 'board-uuid', header: 'Board', customCSS: 'body {}', refreshRate })
+      const cases: [GenerateDiffInput['resource'], Record<string, unknown>, GenerateDiffChange, string[]][] = [
+        [
+          { type: 'check', logicalId: 'home', payload: browserCheck(10), sourceFile: 'src/checks/home.check.ts' },
+          browserCheck(5), { path: '/frequency', before: 5, after: 10 },
+          ['    entrypoint: \'../../tests/home.spec.ts\','],
+        ],
+        [
+          { type: 'check', logicalId: 'orders-api', payload: api(10), sourceFile: 'src/checks/orders.check.ts' },
+          api(5), { path: '/frequency', before: 5, after: 10 },
+          ['    entrypoint: \'../../scripts/setup.ts\',', '    entrypoint: \'./orders-api-teardown.ts\','],
+        ],
+        [
+          { type: 'dashboard', logicalId: 'board', payload: dashboard(60), sourceFile: 'src/board.ts' },
+          dashboard(30), { path: '/refreshRate', before: 30, after: 60 },
+          ['    entrypoint: \'./board.css\','],
+        ],
+      ]
+      for (const [resource, deployed, change, expected] of cases) {
+        const input = { resource, deployed, changes: [change], redactions: [] }
+        const lines = plain(generateConstructDiff(input, { context: Infinity }))
+        expect(changedLines(lines)).toHaveLength(2)
+        const shown = pathLines(currentSide(lines))
+        expect(shown).toEqual(expected)
+        expect(pathLines(fileLines(resource, resource.sourceFile!))).toEqual(shown)
+      }
+    })
+
+    it('shows a check declared in its own spec file with the paths of the generated construct', () => {
+      const resource = { type: 'check', logicalId: 'home', payload: browserCheck(10), sourceFile: 'packages/web/tests/home.spec.ts' }
+      const lines = plain(generateConstructDiff({
+        resource,
+        deployed: browserCheck(5),
+        changes: [{ path: '/frequency', before: 5, after: 10 }],
+        redactions: [],
+      }, { context: Infinity }))
+      const shown = pathLines(currentSide(lines))
+      expect(shown).toEqual(['    entrypoint: \'../../../packages/web/tests/home.spec.ts\','])
+      expect(pathLines(fileLines(resource, 'resources/browser-checks/home/home.check.ts'))).toEqual(shown)
+    })
+
+    it('lists the changes rather than throwing for a resource whose logical ID is not a string', () => {
+      const resource = { type: 'check', logicalId: 42, payload: browserCheck(10), sourceFile: 'src/home.check.ts' }
+      const lines = plain(generateConstructDiff({
+        resource: resource as unknown as GenerateDiffInput['resource'],
+        deployed: browserCheck(5),
+        changes: [{ path: '/frequency', before: 5, after: 10 }],
+        redactions: [],
+      }))
+      expect(lines.length).toBeGreaterThan(0)
+    })
+
+    it('refers to the friends of a check declared in its own spec as the file at the generated path does', () => {
+      const payload = { ...browserCheck(10), alertChannelSubscriptions: [{ id: 1, alertChannelId: 8, checkId: 'home-uuid', activated: true }] }
+      const resource = { type: 'check', logicalId: 'home', payload, sourceFile: 'tests/home.spec.ts' }
+      // A variable only the spec could use is not one the generated construct file can.
+      const friends: GenerateDiffInput['friends'] = [
+        { type: 'alert-channel', logicalId: 'ops', physicalId: 8, variable: { name: 'ops', file: 'tests/home.spec.ts', kind: 'local' } },
+      ]
+      const lines = plain(generateConstructDiff({
+        resource,
+        deployed: { ...payload, frequency: 5 },
+        changes: [{ path: '/frequency', before: 5, after: 10 }],
+        redactions: [],
+        friends,
+      }, { context: Infinity }))
+      const reference = (text: string[]) => text.filter(line => line.includes('AlertChannel.fromId') || /^\s*ops,$/.test(line))
+      const shown = reference(currentSide(lines))
+      expect(shown).toEqual(['    AlertChannel.fromId(8),'])
+      const { files, failures } = generateConstructFiles({
+        resources: [resource, { type: 'alert-channel-subscription', logicalId: 'sub', payload: { alertChannelId: 8, checkId: 'home-uuid' } }],
+        friends,
+      })
+      expect(failures).toEqual([])
+      const construct = files.find(file => file.path === 'resources/browser-checks/home/home.check.ts')!
+      expect(reference(construct.content.split('\n'))).toEqual(shown)
+    })
+
+    it('shows a Playwright check suite\'s config path relative to its source file, as the file does', () => {
+      const suite = (frequency: number) => ({
+        id: 'suite-uuid',
+        checkType: 'PLAYWRIGHT',
+        name: 'Smoke',
+        frequency,
+        activated: true,
+        muted: false,
+        locations: ['eu-west-1'],
+        tags: [],
+        testCommand: 'npx playwright test --config e2e/playwright.config.ts',
+      })
+      const resource = { type: 'check', logicalId: 'smoke', payload: suite(10), sourceFile: 'src/suites/smoke.ts' }
+      const lines = plain(generateConstructDiff({
+        resource,
+        deployed: suite(5),
+        changes: [{ path: '/frequency', before: 5, after: 10 }],
+        redactions: [],
+      }, { context: Infinity }))
+      const shown = pathLines(currentSide(lines))
+      expect(shown).toEqual(['  playwrightConfigPath: \'../../e2e/playwright.config.ts\','])
+      expect(pathLines(fileLines(resource, 'src/suites/smoke.ts'))).toEqual(shown)
+    })
+
+    it('shows the config path of a Playwright check suite declared in its config, relative to the generated construct, as the file does', () => {
+      const suite = (frequency: number) => ({
+        id: 'suite-uuid',
+        checkType: 'PLAYWRIGHT',
+        name: 'Web',
+        frequency,
+        activated: true,
+        muted: false,
+        locations: ['eu-west-1'],
+        tags: [],
+        testCommand: 'npx playwright test --config playwright.config.ts',
+      })
+      const resource = { type: 'check', logicalId: 'web', payload: suite(10), sourceFile: 'apps/web/playwright.config.ts' }
+      const lines = plain(generateConstructDiff({
+        resource,
+        deployed: suite(5),
+        changes: [{ path: '/frequency', before: 5, after: 10 }],
+        redactions: [],
+      }, { context: Infinity }))
+      const shown = pathLines(currentSide(lines))
+      expect(shown).toEqual(['  playwrightConfigPath: \'../../../apps/web/playwright.config.ts\','])
+      expect(pathLines(fileLines(resource, 'resources/playwright-check-suites/web/web.check.ts'))).toEqual(shown)
+    })
+  })
+
   describe('a Playwright check suite', () => {
     const SUITE_TEST_COMMAND = 'npx playwright test --config playwright.config.ts --project chromium mobile --grep \'@smoke|@critical\''
 

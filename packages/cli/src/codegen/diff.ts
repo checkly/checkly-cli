@@ -1,4 +1,7 @@
+import path from 'node:path'
+
 import type { ResourceType } from '../constructs/construct-codegen.js'
+import type { ConstructDeclaration } from '../constructs/internal/codegen/context.js'
 import type {
   Context,
   PlaywrightConfigRelativeTo,
@@ -16,7 +19,7 @@ import {
   type GenerateFriend,
   type GenerateResource,
   type FriendBinding,
-  importBaseOf,
+  constructDeclarationOf,
   registerFriendVariables,
   type SkippedFriendHandler,
   validFriends,
@@ -73,8 +76,13 @@ export interface GenerateDiffInput {
    * The resource as Checkly has it now, as an import plan carries it:
    * credentials masked, a check's or group's alert channel subscriptions
    * and private location assignments as rows on the payload. Its
-   * `sourceFile` decides, as in `generateConstructFiles`, which friends are
-   * declared in the same file and referred to without an import.
+   * `sourceFile` and `variable` decide, as in `generateConstructFiles`, how
+   * both sides declare the construct (its variable, and the paths of its
+   * scripts, stylesheet and Playwright config relative to the file it is
+   * written to: the same paths `generateConstructFiles` writes for a call
+   * that holds this resource alone among those with such files, since it
+   * picks those paths across the resources of the call), and which friends
+   * are declared in the same file and referred to without an import.
    */
   resource: GenerateResource
   /**
@@ -218,11 +226,20 @@ function changeOf (change: GenerateDiffChange): DiffChange {
 
 /**
  * One directory for a suite's config path on both sides, from the suite as
- * it is now (see `PlaywrightCheckCodegen`). Any other resource has no such path.
+ * it is now: that of the file its construct is written to, its `sourceFile`
+ * when it declares it there (see `constructDeclarationOf`), else the
+ * generated one (see `PlaywrightCheckCodegen`). Any other resource has no
+ * such path.
  */
-function playwrightConfigRelativeTo (resource: GenerateResource | undefined): PlaywrightConfigRelativeTo {
+function playwrightConfigRelativeTo (
+  resource: GenerateResource | undefined,
+  declaration: ConstructDeclaration,
+): PlaywrightConfigRelativeTo {
   if (resource?.type !== 'check' || resource.payload?.checkType !== 'PLAYWRIGHT') {
     return 'generated-file'
+  }
+  if (declaration.file !== undefined) {
+    return { directory: path.posix.dirname(declaration.file) }
   }
   try {
     return { directory: playwrightCheckDirectory(resource.payload) }
@@ -236,20 +253,21 @@ function playwrightConfigRelativeTo (resource: GenerateResource | undefined): Pl
 /**
  * Registers the auxiliary private locations' slugs, the auxiliary status
  * pages' versions and names, and the friends' variables on the context of
- * each side, and the file the resource's code stands in for as the base
- * friends are resolved from. One that `generateConstructFiles` would refuse
- * or skip is skipped, since a diff never throws.
+ * each side, and how the project declares the resource's construct (see
+ * `constructDeclarationOf`): the file friends are resolved from, its
+ * variable and the paths of its files. One that `generateConstructFiles`
+ * would refuse or skip is skipped, since a diff never throws.
  */
 function registerOnSides (
   auxiliary: AuxiliaryResourceSync[] | undefined,
   friends: readonly FriendBinding[],
-  importBase: string | undefined,
+  declaration: ConstructDeclaration,
 ): (context: Context) => void {
   return context => {
     registerValidAuxiliaryPrivateLocationSlugs(context, auxiliary)
     registerValidAuxiliaryStatusPages(context, auxiliary)
     registerFriendVariables(context, friends)
-    context.setImportBase(importBase)
+    context.setDeclaration(declaration)
   }
 }
 
@@ -273,9 +291,13 @@ function redactionOf (rule: GenerateDiffRedaction): GenerateDiffRedaction {
  * `generateConstructFiles` refers to it, and so is a resource `friends`
  * lists: by its variable, given `resource.sourceFile`.
  *
- * A Playwright check suite's `playwrightConfigPath` reads as
- * `generateConstructFiles` writes it for the suite as it is now, on both
- * sides.
+ * The construct is declared, on both sides, as `generateConstructFiles`
+ * declares the resource as it is now: as `resource.variable` (with the
+ * `export default` or `export { … as … }` line that exports it), and with
+ * the `entrypoint` of each script and stylesheet and a Playwright check
+ * suite's `playwrightConfigPath` the paths `generateConstructFiles` writes,
+ * relative to the same file. A change of the variable or of a stored path
+ * since the deploy therefore never shows.
  *
  * The result is empty when nothing changed. Otherwise the construct diff
  * comes first, each region opening with a `hunk` line (a consumer printing
@@ -338,6 +360,7 @@ export function generateConstructDiff (
     redactions: Array.isArray(redactions) ? redactions.filter(isObject).map(redactionOf) : undefined,
   }
   try {
+    const declaration = constructDeclarationOf(resource)
     // The drift diff is given no declared relations to tell kept lines by;
     // should one come through, it is a line both sides share.
     const lines = renderDriftDiff({
@@ -350,19 +373,22 @@ export function generateConstructDiff (
       maxLines,
       // Its caller blanks a set credential to a placeholder, so an empty value is one the resource has.
       keepEmpty: true,
-      // The construct exports the variable `generateConstructFiles` gives the
+      // The construct is declared as `generateConstructFiles` declares the
       // resource as it is now, so the diff reads like the file it stands in
-      // for. One name on both sides: content the name derives from (a
+      // for: as the project's variable, else under the name the codegen
+      // gives it. One name on both sides: content the name derives from (a
       // group's name) that changed since the deploy shows as that property's
       // change, not as a renamed variable as well.
+      // A declared variable replaces this name as the construct is
+      // registered under the declaration (see `Context.setDeclaration`).
       variableNames: importVariableNames({
         type: entry.type as ResourceType,
         logicalId: entry.logicalId,
         payload: resource?.payload,
       }),
-      playwrightConfigRelativeTo: playwrightConfigRelativeTo(resource),
+      playwrightConfigRelativeTo: playwrightConfigRelativeTo(resource, declaration),
       declaredPrivateLocationSlugs,
-      register: registerOnSides(auxiliary, validFriends(friends, onSkippedFriend), importBaseOf(resource)),
+      register: registerOnSides(auxiliary, validFriends(friends, onSkippedFriend), declaration),
     })
     return lines.map((line): GenerateDiffLine => {
       if (line.kind === 'nested') {

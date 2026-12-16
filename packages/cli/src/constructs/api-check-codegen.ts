@@ -1,5 +1,6 @@
 import { Codegen, Context, validateScript } from './internal/codegen/index.js'
-import { expr, ident } from '../sourcegen/index.js'
+import { snippetAliasPath } from './internal/codegen/snippet.js'
+import { expr, GeneratedFile, ident } from '../sourcegen/index.js'
 import { buildRuntimeCheckProps, RuntimeCheckResource } from './check-codegen.js'
 import { Request } from './api-request.js'
 import { valueForRequest } from './api-request-codegen.js'
@@ -31,7 +32,7 @@ export class ApiCheckCodegen extends Codegen<ApiCheckResource> {
       unique: true,
     })
 
-    const file = this.program.generatedConstructFile(filePath.fullPath)
+    const file = this.program.generatedConstructFile(context.constructFilePath(filePath.fullPath))
 
     file.namedImport(construct, 'checkly/constructs')
 
@@ -39,59 +40,31 @@ export class ApiCheckCodegen extends Codegen<ApiCheckResource> {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {
-          if (resource.localSetupScript) {
-            const content = resource.localSetupScript
-            validateScript(content)
-
-            const snippetFiles = context.findScriptSnippetFiles(content)
-            for (const snippetFile of snippetFiles) {
-              const localSnippetFile = this.program.generatedSupportFile(`${file.dirname}/snippets/${snippetFile.basename}`)
-              localSnippetFile.plainImport(localSnippetFile.relativePath(snippetFile))
-            }
-
+          const setupScript = this.#script(file, context, {
+            kind: 'setupScript',
+            content: resource.localSetupScript,
+            snippetId: resource.setupSnippetId,
+            generatedName: 'setup-script',
+            pointer: '/localSetupScript',
+            missing: `Setup script refers to snippet #${resource.setupSnippetId} which is missing`,
+          })
+          if (setupScript !== undefined) {
             builder.object('setupScript', builder => {
-              const scriptFile = this.program.staticSupportFile(`${file.dirname}/setup-script`, content)
-              builder.string('entrypoint', file.relativePath(scriptFile))
-            })
-          } else if (resource.setupSnippetId) {
-            const snippetFile = context.lookupAuxiliarySnippetFile(resource.setupSnippetId)
-            if (!snippetFile) {
-              throw new Error(`Setup script refers to snippet #${resource.setupSnippetId} which is missing`)
-            }
-
-            const scriptFile = this.program.generatedSupportFile(`${file.dirname}/setup-script`)
-            scriptFile.plainImport(scriptFile.relativePath(snippetFile))
-
-            builder.object('setupScript', builder => {
-              builder.string('entrypoint', file.relativePath(scriptFile))
+              builder.string('entrypoint', setupScript)
             })
           }
 
-          if (resource.localTearDownScript) {
-            const content = resource.localTearDownScript
-            validateScript(content)
-
-            const snippetFiles = context.findScriptSnippetFiles(content)
-            for (const snippetFile of snippetFiles) {
-              const aliasFile = this.program.generatedSupportFile(`${file.dirname}/snippets/${snippetFile.basename}`)
-              aliasFile.plainImport(aliasFile.relativePath(snippetFile))
-            }
-
+          const tearDownScript = this.#script(file, context, {
+            kind: 'tearDownScript',
+            content: resource.localTearDownScript,
+            snippetId: resource.tearDownSnippetId,
+            generatedName: 'teardown-script',
+            pointer: '/localTearDownScript',
+            missing: `Teardown script refers to snippet #${resource.tearDownSnippetId} which is missing`,
+          })
+          if (tearDownScript !== undefined) {
             builder.object('tearDownScript', builder => {
-              const scriptFile = this.program.staticSupportFile(`${file.dirname}/teardown-script`, content)
-              builder.string('entrypoint', file.relativePath(scriptFile))
-            })
-          } else if (resource.tearDownSnippetId) {
-            const snippetFile = context.lookupAuxiliarySnippetFile(resource.tearDownSnippetId)
-            if (!snippetFile) {
-              throw new Error(`Teardown script refers to snippet #${resource.tearDownSnippetId} which is missing`)
-            }
-
-            const scriptFile = this.program.generatedSupportFile(`${file.dirname}/teardown-script`)
-            scriptFile.plainImport(scriptFile.relativePath(snippetFile))
-
-            builder.object('tearDownScript', builder => {
-              builder.string('entrypoint', file.relativePath(scriptFile))
+              builder.string('entrypoint', tearDownScript)
             })
           }
 
@@ -109,5 +82,57 @@ export class ApiCheckCodegen extends Codegen<ApiCheckResource> {
         })
       })
     }))
+  }
+
+  /**
+   * Writes a setup or teardown script to a file of its own and returns its
+   * entrypoint relative to `file`, the construct's; undefined for a check
+   * without one. A script of its own goes to its stored path (see
+   * `Context.supportFilePath`), with the `./snippets/` folder it requires
+   * from next to it; a script taken from a snippet is a file importing it.
+   */
+  #script (file: GeneratedFile, context: Context, script: {
+    kind: 'setupScript' | 'tearDownScript'
+    content: string | undefined
+    snippetId: number | null | undefined
+    generatedName: string
+    pointer: string
+    missing: string
+  }): string | undefined {
+    const generated = () => `${file.dirname}/${script.generatedName}`
+
+    if (script.content) {
+      const content = script.content
+      validateScript(content)
+
+      const scriptPath = context.supportFilePath(script.kind, generated, { content })
+
+      const snippetFiles = context.findScriptSnippetFiles(content)
+      for (const snippetFile of snippetFiles) {
+        const aliasPath = snippetAliasPath(scriptPath, snippetFile)
+        if (aliasPath !== undefined) {
+          const aliasFile = this.program.generatedSupportFile(aliasPath)
+          aliasFile.plainImport(aliasFile.relativePath(snippetFile))
+        }
+      }
+
+      const scriptFile = this.program.staticSupportFile(scriptPath, content)
+      context.registerPropertyFile(scriptFile.path, script.pointer)
+      return file.relativePath(scriptFile)
+    }
+
+    if (script.snippetId) {
+      const snippetFile = context.lookupAuxiliarySnippetFile(script.snippetId)
+      if (!snippetFile) {
+        throw new Error(script.missing)
+      }
+
+      const scriptPath = context.supportFilePath(script.kind, generated, { stored: false })
+      const scriptFile = this.program.generatedSupportFile(scriptPath)
+      scriptFile.plainImport(scriptFile.relativePath(snippetFile))
+      return file.relativePath(scriptFile)
+    }
+
+    return undefined
   }
 }

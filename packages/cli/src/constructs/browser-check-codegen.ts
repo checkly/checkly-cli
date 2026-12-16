@@ -1,4 +1,5 @@
 import { Codegen, Context, validateScript } from './internal/codegen/index.js'
+import { snippetAliasPath } from './internal/codegen/snippet.js'
 import { expr, ident } from '../sourcegen/index.js'
 import { buildRuntimeCheckProps, RuntimeCheckResource } from './check-codegen.js'
 import { PlaywrightConfigResource, valueForPlaywrightConfig } from './playwright-config-codegen.js'
@@ -33,7 +34,7 @@ export class BrowserCheckCodegen extends Codegen<BrowserCheckResource> {
       unique: true,
     })
 
-    const file = this.program.generatedConstructFile(filePath.fullPath)
+    const file = this.program.generatedConstructFile(context.constructFilePath(filePath.fullPath))
 
     file.namedImport(construct, 'checkly/constructs')
 
@@ -46,13 +47,20 @@ export class BrowserCheckCodegen extends Codegen<BrowserCheckResource> {
 
             validateScript(script)
 
+            const scriptPath = context.supportFilePath('script', () => filePath.extless, { content: script })
+
+            // The `./snippets/` folder the script requires from is next to it.
             const snippetFiles = context.findScriptSnippetFiles(script)
             for (const snippetFile of snippetFiles) {
-              const localSnippetFile = this.program.generatedSupportFile(`${file.dirname}/snippets/${snippetFile.basename}`)
-              localSnippetFile.plainImport(localSnippetFile.relativePath(snippetFile))
+              const aliasPath = snippetAliasPath(scriptPath, snippetFile)
+              if (aliasPath !== undefined) {
+                const localSnippetFile = this.program.generatedSupportFile(aliasPath)
+                localSnippetFile.plainImport(localSnippetFile.relativePath(snippetFile))
+              }
             }
 
-            const scriptFile = this.program.staticSpecFile(filePath.extless, script)
+            const scriptFile = this.program.staticSpecFile(scriptPath, script)
+            context.registerPropertyFile(scriptFile.path, '/script')
             builder.string('entrypoint', file.relativePath(scriptFile))
           })
 

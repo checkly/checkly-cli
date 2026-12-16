@@ -53,7 +53,7 @@ export class MSTeamsAlertChannelCodegen extends Codegen<MSTeamsAlertChannelResou
     context.registerAlertChannel(
       resource.id,
       `${name} teams`,
-      this.program.generatedConstructFile(filename.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filename.fullPath)),
     )
   }
 
@@ -85,7 +85,7 @@ export class MSTeamsAlertChannelCodegen extends Codegen<MSTeamsAlertChannelResou
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

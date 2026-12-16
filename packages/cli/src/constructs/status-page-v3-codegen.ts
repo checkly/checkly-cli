@@ -190,7 +190,7 @@ export class StatusPageV3Codegen extends Codegen<StatusPageV3Resource> {
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

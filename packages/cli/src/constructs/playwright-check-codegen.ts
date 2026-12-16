@@ -46,9 +46,11 @@ export const PLAYWRIGHT_CHECK_OMITTED_PROPS = ['retryStrategy'] as const satisfi
  * An export (`ContextOptions.playwrightConfigRelativeTo`, set by
  * `generateConstructFiles` and `generateConstructDiff`) rebases it, assuming
  * the root of the generated code is that project root: onto the directory
- * of the file being written (`'generated-file'`), or onto a given directory
- * (`{ directory }`), which a diff takes from the current suite's file
- * (`playwrightCheckDirectory`) so that a file renamed since the deploy never
+ * of the file being written (`'generated-file'`: the project's own file
+ * for a suite the project declares, see `Context.constructFilePath`), or
+ * onto a given directory (`{ directory }`), which a diff takes from the file
+ * the current suite is written to (that same file, else
+ * `playwrightCheckDirectory`) so that a file renamed since the deploy never
  * reads as a changed path. A relative path with `\` separators is read with
  * `/`; an absolute one is kept as it is.
  *
@@ -260,16 +262,17 @@ const PLACEHOLDER_CONFIG_PATH = 'playwright.config.ts'
 const PLACEHOLDER_CONFIG_COMMENT = 'Placeholder: point this at the project\'s Playwright config.'
 
 /**
- * The stored config path, relative to the project root, rebased onto
- * `directory`. An absolute path is kept as it is: it is not relative to the
- * project root, so rebasing it would change what it names.
+ * The stored config path, relative to the project root, which is `prefix`
+ * below the root of the generated code (see `Context.storedPathPrefix`),
+ * rebased onto `directory`. An absolute path is kept as it is: it is not
+ * relative to the project root, so rebasing it would change what it names.
  */
-function rebasedConfigPath (configPath: string, directory: string): string {
+function rebasedConfigPath (configPath: string, directory: string, prefix: string): string {
   const normalized = configPath.replace(/\\/g, '/')
   if (path.posix.isAbsolute(normalized) || /^[A-Za-z]:/.test(normalized)) {
     return configPath
   }
-  return path.posix.relative(directory, normalized)
+  return path.posix.relative(directory, path.posix.join(prefix, normalized))
 }
 
 export class PlaywrightCheckCodegen extends Codegen<PlaywrightCheckResource> {
@@ -278,15 +281,15 @@ export class PlaywrightCheckCodegen extends Codegen<PlaywrightCheckResource> {
   }
 
   gencode (logicalId: string, resource: PlaywrightCheckResource, context: Context): void {
-    const filePath = constructFilePath(context, resource)
+    const filePath = context.constructFilePath(constructFilePath(context, resource).fullPath)
 
     // Where an export rebases the config path to; undefined outside an export.
     const relativeTo = context.playwrightConfigRelativeTo
     const configDirectory = relativeTo === undefined
       ? undefined
-      : relativeTo === 'generated-file' ? posixDirname(filePath.fullPath) : relativeTo.directory
+      : relativeTo === 'generated-file' ? posixDirname(filePath) : relativeTo.directory
 
-    const file = this.program.generatedConstructFile(filePath.fullPath)
+    const file = this.program.generatedConstructFile(filePath)
 
     file.namedImport(construct, 'checkly/constructs')
 
@@ -300,9 +303,9 @@ export class PlaywrightCheckCodegen extends Codegen<PlaywrightCheckResource> {
           if (playwrightConfigPath !== undefined) {
             builder.string('playwrightConfigPath', configDirectory === undefined
               ? playwrightConfigPath
-              : rebasedConfigPath(playwrightConfigPath, configDirectory))
+              : rebasedConfigPath(playwrightConfigPath, configDirectory, context.storedPathPrefix))
           } else if (configDirectory !== undefined) {
-            builder.string('playwrightConfigPath', rebasedConfigPath(PLACEHOLDER_CONFIG_PATH, configDirectory), {
+            builder.string('playwrightConfigPath', rebasedConfigPath(PLACEHOLDER_CONFIG_PATH, configDirectory, context.storedPathPrefix), {
               trailingComment: lineComment(PLACEHOLDER_CONFIG_COMMENT),
             })
           }

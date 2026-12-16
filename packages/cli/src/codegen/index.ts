@@ -15,8 +15,14 @@
  * already declares come with the variable it binds each to
  * (`GenerateChanges.friends`, see `GenerateFriend`), and a reference to one
  * renders as that variable, imported relative to the referring resource's
- * `sourceFile` (friends are used only for a resource with one). A reference to any other resource the generated code does
- * not declare renders as `fromId()`.
+ * `sourceFile` (friends are used only for a resource with one). A reference
+ * to any other resource the generated code does not declare renders as
+ * `fromId()`. A resource with a `sourceFile` is generated as the project
+ * declares it: in that file, as its own `variable`, with its scripts at
+ * their stored paths (see `GenerateResource`). Each generated file says
+ * whether it declares constructs or supports one, and which property of a
+ * resource a support file holds (`GeneratedConstructFile.kind` and
+ * `property`).
  * The exception is a private location the changes list as auxiliary data
  * (type `private-location`, payload `{ id, slugName }`): it renders
  * as its slug name, unless `GenerateOptions.declaredPrivateLocationSlugs`

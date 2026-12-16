@@ -1,12 +1,19 @@
 import path from 'node:path'
 
-import { docComment, Program } from '../sourcegen/index.js'
+import { cased, docComment, Program } from '../sourcegen/index.js'
 import { ProgramFile, StaticAuxiliaryFile } from '../sourcegen/program.js'
 import { ConstructCodegen, sortResources } from '../constructs/construct-codegen.js'
 import { IMPORT_REFUSED_CHECK_TYPES } from '../constructs/check-codegen.js'
 import { Context, type ProjectDefaults, type ReferencedNames } from '../constructs/internal/codegen/index.js'
+import { unfoldTestCommand } from '../constructs/playwright-check-codegen.js'
 import { isSnippet, parseSnippetDependencies } from '../constructs/internal/codegen/snippet.js'
-import type { FriendExport, StatusPageVersion } from '../constructs/internal/codegen/context.js'
+import type {
+  ConstructDeclaration,
+  FriendExport,
+  OwnVariable,
+  StatusPageVersion,
+  SupportFiles,
+} from '../constructs/internal/codegen/context.js'
 import { NUMERIC_ID_TYPES } from '../services/deploy-diff/import-shape.js'
 import { IDENTIFIER } from '../services/write-back/source-file.js'
 import type { ConstructExport } from '../constructs/session.js'
@@ -21,14 +28,33 @@ export interface GenerateResource {
   /**
    * The file the project declares the resource's construct in, relative to
    * the root `GenerateFriend` files are relative to, with `/` separators.
-   * It does not move the generated file: it is the file the generated code
-   * stands in for, which friend imports are resolved from and a friend
-   * declared in the same file is told by. Friends are used only for a
-   * resource with one: the generated file's own path is relative to another
-   * root, so without it every reference renders as it would without friends.
-   * One that is not a root-relative path (see `importBaseOf`) counts as absent.
+   * The construct is generated into this file, as it is, and the files of
+   * its scripts beside it (see `generateConstructFiles`); friend imports are
+   * resolved from it, and a friend declared in it is referred to by its
+   * variable. Friends are used only for a resource with one. One that is
+   * not a root-relative path (see `importBaseOf`) counts as absent: the
+   * resource is generated as `checkly import` would generate it.
+   *
+   * A check whose file is one of its own scripts or its Playwright config
+   * (see `constructDeclarationOf`) keeps the generated construct path, as
+   * that file declares no construct, and its friends are imported relative
+   * to that path.
    */
   sourceFile?: string
+  /**
+   * The variable the project binds the resource's construct to in
+   * `sourceFile`, as a friend's (`GenerateFriendVariable`): the construct is
+   * declared as that variable (`export const <name> = new …`, `const
+   * <local> = new …` and `export { <local> as <name> }`, `const <name> =
+   * new …` and `export default <name>`, or `const <name> = new …` for a
+   * `local` one). Used only for an alert channel, check group, private
+   * location, status page or status page service, with a usable
+   * `sourceFile` that `variable.file` equals, and a variable a friend could
+   * have (see `validFriends`); otherwise ignored, and the construct is
+   * exported under the name the codegen derives. A friend import that would
+   * take the same name is imported under an alias instead.
+   */
+  variable?: GenerateFriendVariable
 }
 
 /**
@@ -137,6 +163,23 @@ export interface GeneratedConstructFile {
   /** Relative to the root of the generated code, with `/` separators. */
   path: string
   content: string
+  /**
+   * `construct` for a file that declares constructs, `support` for any
+   * other: a script, a spec, a stylesheet, a snippet or an alias of one. A
+   * construct file at a resource's `sourceFile` holds only the constructs
+   * generated in the call, not the other constructs the project's file
+   * declares.
+   */
+  kind: 'construct' | 'support'
+  /**
+   * For a support file that holds a property of a resource as it is: the
+   * RFC 6901 pointer of that property in the resource's payload. `/script`
+   * for a browser or multi-step check's spec, `/localSetupScript` and
+   * `/localTearDownScript` for an API check's setup and teardown scripts of
+   * its own, `/customCSS` for a dashboard's stylesheet. Absent for every
+   * other file, such as a setup script that imports a snippet.
+   */
+  property?: string
 }
 
 export interface GenerateResult {
@@ -152,12 +195,17 @@ export interface GenerateIntoProgramOptions extends GenerateOptions {
    */
   friendExport?: (type: FriendResourceSync['type'], logicalId: string) => ConstructExport | undefined
   /**
-   * Resolves each resource's friends from its `sourceFile`, and uses none
-   * for a resource without a usable one (see `importBaseOf`). Without it,
-   * friends are resolved from the generated file, as for `checkly import`,
-   * whose friends' files and generated files share one root.
+   * Generates each resource as its project declares it (see
+   * `constructDeclarationOf`): its construct in its `sourceFile`, declared
+   * as its `variable`, the files of its scripts at their stored paths or
+   * beside it, and its friends resolved from the file its construct is
+   * written to. A resource without a usable `sourceFile` (see
+   * `importBaseOf`) is generated at the codegen's own paths and uses no
+   * friends. Off, every path and name is the codegen's own and friends are
+   * resolved from the generated file, as for `checkly import`, whose
+   * friends' files and generated files share one root.
    */
-  importBases?: boolean
+  asDeclared?: boolean
   /**
    * The context to generate against, for a caller that reads it afterwards.
    * Without it, one is created from `projectDefaults`, `referencedNames` and
@@ -381,6 +429,32 @@ function friendPhysicalId (type: string, physicalId: unknown): string | number |
   return Number.isFinite(id) ? id : undefined
 }
 
+/**
+ * Why `variable` is not one generated code can refer to a construct by, if
+ * it is not: its name and `local` must be identifiers, `local` only on a
+ * `named` variable, its file a root-relative path (`isRootRelativePath`)
+ * and its kind a known one.
+ */
+function variableProblem (variable: unknown): string | undefined {
+  if (typeof variable !== 'object' || variable === null) {
+    return 'no variable'
+  }
+  const { name, file, kind, local } = variable as Partial<GenerateFriendVariable>
+  if (typeof name !== 'string' || !IDENTIFIER.test(name)) {
+    return `variable name ${JSON.stringify(name)} is not an identifier`
+  }
+  if (!isRootRelativePath(file)) {
+    return `variable file ${JSON.stringify(file)} is not a relative path generated code can import`
+  }
+  if (!FRIEND_VARIABLE_KINDS.has(kind)) {
+    return `unknown variable kind ${JSON.stringify(kind)}`
+  }
+  if (local !== undefined && (kind !== 'named' || typeof local !== 'string' || !IDENTIFIER.test(local))) {
+    return `variable local ${JSON.stringify(local)} is not an identifier of a named export`
+  }
+  return undefined
+}
+
 /** The binding of a friend, or why it cannot be registered under its variable. */
 function friendBinding (friend: unknown): FriendBinding | string {
   if (typeof friend !== 'object' || friend === null) {
@@ -397,22 +471,11 @@ function friendBinding (friend: unknown): FriendBinding | string {
   if (id === undefined) {
     return `invalid physical ID ${JSON.stringify(physicalId)}`
   }
-  if (typeof variable !== 'object' || variable === null) {
-    return 'no variable'
+  const problem = variableProblem(variable)
+  if (problem !== undefined) {
+    return problem
   }
-  const { name, file, kind, local } = variable
-  if (typeof name !== 'string' || !IDENTIFIER.test(name)) {
-    return `variable name ${JSON.stringify(name)} is not an identifier`
-  }
-  if (!isRootRelativePath(file)) {
-    return `variable file ${JSON.stringify(file)} is not a relative path generated code can import`
-  }
-  if (!FRIEND_VARIABLE_KINDS.has(kind)) {
-    return `unknown variable kind ${JSON.stringify(kind)}`
-  }
-  if (local !== undefined && (kind !== 'named' || typeof local !== 'string' || !IDENTIFIER.test(local))) {
-    return `variable local ${JSON.stringify(local)} is not an identifier of a named export`
-  }
+  const { name, file, kind, local } = variable as GenerateFriendVariable
   // A default export is bound to the variable's name; so is a variable
   // only its own file can use, which is never imported.
   const friendExport: FriendExport = kind === 'named'
@@ -461,6 +524,127 @@ export function registerFriendVariables (context: Context, friends: readonly Fri
 export function importBaseOf (resource: GenerateResource | undefined): string | undefined {
   const sourceFile = resource?.sourceFile
   return isRootRelativePath(sourceFile) ? sourceFile : undefined
+}
+
+/** The resource types whose construct `GenerateResource.variable` names. */
+const OWN_VARIABLE_TYPES: ReadonlySet<string> = new Set([
+  'alert-channel',
+  'check-group',
+  'private-location',
+  'status-page',
+  'status-page-service',
+])
+
+/** A check's stored script paths (`scriptPath`, `setupScriptPath`, `tearDownScriptPath`), each if a string. */
+function storedScriptPaths (payload: any): { script?: string, setupScript?: string, tearDownScript?: string } {
+  const stored = (value: unknown) => typeof value === 'string' && value !== '' ? value : undefined
+  return {
+    script: stored(payload?.scriptPath),
+    setupScript: stored(payload?.setupScriptPath),
+    tearDownScript: stored(payload?.tearDownScriptPath),
+  }
+}
+
+/** The config path a Playwright check suite's test command names, if it names one (`unfoldTestCommand`). */
+function playwrightConfigPathOf (payload: any): string | undefined {
+  const testCommand = payload?.checkType === 'PLAYWRIGHT' ? payload?.testCommand : undefined
+  return typeof testCommand === 'string' ? unfoldTestCommand(testCommand).playwrightConfigPath : undefined
+}
+
+/**
+ * Whether a check's `sourceFile` is a file of its own rather than one that
+ * declares its construct: a check built from `testMatch` has its spec file
+ * as its source file, a Playwright check suite declared in `checkly.config`
+ * that config. It is when it names one of the check's stored script paths
+ * or its Playwright config path, whole path segments compared from the
+ * end, since the stored paths are relative to the project's base path,
+ * which may be a folder below the root `sourceFile` is relative to; and for
+ * a Playwright check suite, when its name starts with `playwright.config`.
+ *
+ * @returns The part of `sourceFile` before the stored path it names (the
+ * base path's folder with a trailing `/`, or `''`), `''` for a suite named
+ * after its config alone, and undefined when it is not a file of its own.
+ * The base path's folder is inferred only this way, for a check whose
+ * `sourceFile` is one of its own files; every other check's stored paths
+ * are taken as relative to the root. The inference stands in for the base
+ * path the stored paths do not carry (RED-1767) and is to be removed once
+ * they carry it.
+ */
+function checkOwnFilePrefix (payload: any, sourceFile: string): string | undefined {
+  const ownFiles = [...Object.values(storedScriptPaths(payload)), playwrightConfigPathOf(payload)]
+  for (const ownFile of ownFiles) {
+    const normalized = ownFile?.replace(/\\/g, '/')
+    if (normalized !== undefined && (sourceFile === normalized || sourceFile.endsWith(`/${normalized}`))) {
+      return sourceFile.slice(0, sourceFile.length - normalized.length)
+    }
+  }
+  return payload?.checkType === 'PLAYWRIGHT' && path.posix.basename(sourceFile).startsWith('playwright.config')
+    ? ''
+    : undefined
+}
+
+/** The variable `resource` declares its construct as, if `GenerateResource.variable` names a usable one. */
+function ownVariableOf (resource: GenerateResource, sourceFile: string): OwnVariable | undefined {
+  const { variable } = resource
+  if (!OWN_VARIABLE_TYPES.has(resource.type) || variableProblem(variable) !== undefined
+    || variable!.file !== sourceFile) {
+    return undefined
+  }
+  const { name, kind, local } = variable!
+  return local !== undefined && local !== name ? { name, kind, local } : { name, kind }
+}
+
+/**
+ * How the project declares `resource`'s construct, for
+ * `Context.setDeclaration`. Without a usable `sourceFile` (`importBaseOf`),
+ * nothing: the codegen's own paths and names, and no friends. With one:
+ *
+ * - the construct is generated into `sourceFile`, as it is, and friend
+ *   imports are resolved from it, unless the resource is a check and it is
+ *   one of the check's own files (`checkOwnFilePrefix`), when the codegen's own
+ *   path is kept and friend imports are resolved from that path;
+ * - its variable is `GenerateResource.variable`, when usable;
+ * - a check's scripts go to their stored paths, used as relative to the
+ *   root `sourceFile` is relative to, when they are root-relative paths
+ *   (`isRootRelativePath`), and other script and style files next to
+ *   `sourceFile`, named after the resource's logical ID (see
+ *   `Context.supportFilePath`), which another resource's cannot share.
+ *
+ * The stored script paths and a Playwright check suite's config path are
+ * relative to the deploying project's base path (its workspace or
+ * `package.json` folder), which is the root `sourceFile` is relative to
+ * only when the project sits at the repository's root. For a check whose
+ * `sourceFile` is one of its own files that folder is known, as the part of
+ * `sourceFile` before the stored path, and is prepended to those paths;
+ * otherwise they are taken as relative to the root, and below it a path
+ * misses that folder.
+ */
+export function constructDeclarationOf (resource: GenerateResource | undefined): ConstructDeclaration {
+  const sourceFile = importBaseOf(resource)
+  if (resource === undefined || sourceFile === undefined) {
+    return { importBase: undefined }
+  }
+  const isCheck = resource.type === 'check'
+  const support: SupportFiles = {
+    directory: path.posix.dirname(sourceFile),
+    stem: cased(resource.logicalId, 'kebab-case') || cased(resource.type, 'kebab-case'),
+  }
+  const prefix = isCheck ? checkOwnFilePrefix(resource.payload, sourceFile) : undefined
+  if (isCheck) {
+    for (const [kind, storedPath] of Object.entries(storedScriptPaths(resource.payload))) {
+      if (isRootRelativePath(storedPath)) {
+        support[kind as 'script' | 'setupScript' | 'tearDownScript'] = `${prefix ?? ''}${storedPath}`
+      }
+    }
+  }
+  const variable = ownVariableOf(resource, sourceFile)
+  return {
+    importBase: sourceFile,
+    ...(prefix !== undefined ? {} : { file: sourceFile }),
+    ...(variable !== undefined ? { variable } : {}),
+    support,
+    ...(prefix ? { storedPathPrefix: prefix } : {}),
+  }
 }
 
 /**
@@ -601,9 +785,22 @@ export function generateIntoProgram<R extends GenerateResource> (
   // A copy, so the caller's list keeps its order.
   const resources = sortResources([...changes.resources] as any[]) as R[]
 
+  // Set around both phases: `prepare` picks the construct's file and
+  // reserves its variable, `gencode` writes it and resolves its imports.
+  const declare = (resource: R | undefined) => {
+    if (options.asDeclared === true) {
+      context.setDeclaration(resource === undefined ? undefined : constructDeclarationOf(resource))
+    }
+  }
+
   for (const resource of resources) {
     try {
-      codegen.prepare(resource.logicalId, resource as any, context)
+      declare(resource)
+      try {
+        codegen.prepare(resource.logicalId, resource as any, context)
+      } finally {
+        declare(undefined)
+      }
     } catch (cause) {
       if (!(cause instanceof Error)) {
         throw cause
@@ -631,17 +828,11 @@ export function generateIntoProgram<R extends GenerateResource> (
       if (importRefusal !== undefined) {
         throw new Error(importRefusal)
       }
-      if (options.importBases === true) {
-        // Friend imports are resolved from the file the resource's code
-        // stands in for.
-        context.setImportBase(importBaseOf(resource))
-      }
+      declare(resource)
       try {
         codegen.gencode(resource.logicalId, resource as any, context)
       } finally {
-        if (options.importBases === true) {
-          context.setImportBase(undefined)
-        }
+        declare(undefined)
       }
     } catch (cause) {
       if (!(cause instanceof Error)) {
@@ -701,7 +892,29 @@ function unusedSnippetPaths (context: Context): Set<string> {
  * construct files (`*.check.ts`), the spec files of browser and multi-step
  * checks (`*.spec.ts`), and their support files (scripts, snippets). Nothing
  * is read from or written to disk, and the result depends on the arguments
- * alone.
+ * alone. Each file says whether it declares constructs or supports one
+ * (`GeneratedConstructFile.kind`), and a support file that holds a
+ * resource's property as it is says which (`GeneratedConstructFile.property`).
+ *
+ * A resource with a `sourceFile` is generated as its project declares it
+ * (see `GenerateResource`): its construct in `sourceFile`, declared as its
+ * `variable`, a check's scripts at their stored paths, and its other script
+ * and style files next to `sourceFile`. Every relative path its construct
+ * holds (an import, a script's `entrypoint`, a suite's
+ * `playwrightConfigPath`) is relative to the file the construct is written
+ * to. A resource without one is generated as `checkly import` would write
+ * it, under `resources/`.
+ *
+ * A construct file at `sourceFile` holds only the constructs generated in
+ * the call, not the other constructs the project's file declares.
+ *
+ * Support file paths are chosen across the resources of one call: two
+ * checks whose stored script paths are the same share the file when their
+ * scripts are the same, and the later one falls back to a file of its own
+ * otherwise, and fallback names are numbered against those of the other
+ * resources. `generateConstructDiff`, which renders one resource, shows the
+ * same paths as these files when the call holds that resource alone among
+ * the resources with support files (scripts, specs, stylesheets).
  *
  * A resource that cannot be generated is listed in `failures` with the
  * reason, and the files of the other resources are still returned, without
@@ -728,20 +941,23 @@ function unusedSnippetPaths (context: Context): Set<string> {
  * A reference to a resource outside `changes` renders as the variable the
  * project binds it to, when `friends` lists the resource with one (see
  * `GenerateFriend`): an import of a `named` or `default` variable, specified
- * relative to the directory of the referring resource's `sourceFile`, or the variable as it is,
- * without an import, when the friend is declared in that very file. A
- * `local` variable is used only that way. A variable the generated file
- * cannot take as it is (another binding of the file has its name) is not
- * used. Friends are used only for a resource with a `sourceFile`. Any other reference renders as `fromId()`, with its name from
- * `referencedNames` when given; a private location outside `changes` that
- * `auxiliary` lists renders as its slug name instead, unless its slug is in
- * `declaredPrivateLocationSlugs`.
+ * relative to the directory of the referring resource's `sourceFile`, or
+ * the variable as it is, without an import, when the friend is declared in
+ * that very file. A `local` variable is used only that way. A variable the
+ * generated file cannot take as it is (another binding of the file, the
+ * construct's own variable included, has its name) is not used. Friends are
+ * used only for a resource with a `sourceFile`. Any other reference renders
+ * as `fromId()`, with its name from `referencedNames` when given; a private
+ * location outside `changes` that `auxiliary` lists renders as its slug name
+ * instead, unless its slug is in `declaredPrivateLocationSlugs`.
  *
- * One construct file thus mixes two bases by design: the files generated
- * alongside it (scripts, specs, snippets) are imported relative to its
- * generated path, where they are written, while friends are imported
- * relative to `sourceFile`, where the construct's code is meant to live in
- * the project. The returned paths do not depend on `sourceFile`.
+ * A check built from `testMatch` has its spec file as its `sourceFile`, and
+ * a Playwright check suite declared in `checkly.config` that config: such a
+ * file declares no construct, so the check's construct keeps its generated
+ * path, which its friend imports are relative to too, while its scripts
+ * still go to their stored paths. The stored script paths are
+ * taken as relative to the root `sourceFile` is relative to, which holds
+ * only for a project at the repository's root.
  *
  * @experimental See the `checkly/codegen` entry: intended for Checkly's own
  * services, and not covered by semver guarantees until stated otherwise.
@@ -794,15 +1010,24 @@ export function generateConstructFiles (
       { resources, auxiliary: changes.auxiliary },
       program,
       codegen,
-      { context, deferRefusedSnippets: true, generateImportRefusedCheckTypes: true, importBases: true },
+      { context, deferRefusedSnippets: true, generateImportRefusedCheckTypes: true, asDeclared: true },
     )
 
     if (round.length === 0) {
       const unused = unusedSnippetPaths(context)
-      const files = program.render().filter(file => !unused.has(path.normalize(file.path))).map(file => ({
-        path: file.path.replace(/\\/g, '/'),
-        content: file.content.toString(),
-      }))
+      const constructPaths = new Set(program.generatedConstructFiles.map(file => path.normalize(file.path)))
+      const files = program.render().filter(file => !unused.has(path.normalize(file.path))).map(file => {
+        const property = context.propertyOfFile(file.path)
+        const generated: GeneratedConstructFile = {
+          path: file.path.replace(/\\/g, '/'),
+          content: file.content.toString(),
+          kind: constructPaths.has(path.normalize(file.path)) ? 'construct' : 'support',
+        }
+        if (property !== undefined && generated.kind === 'support') {
+          generated.property = property
+        }
+        return generated
+      })
       return { files, failures }
     }
 

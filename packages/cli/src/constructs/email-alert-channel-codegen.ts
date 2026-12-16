@@ -28,7 +28,7 @@ export class EmailAlertChannelCodegen extends Codegen<EmailAlertChannelResource>
     context.registerAlertChannel(
       resource.id,
       `${prefix} email`,
-      this.program.generatedConstructFile(filename.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filename.fullPath)),
     )
   }
 
@@ -49,7 +49,7 @@ export class EmailAlertChannelCodegen extends Codegen<EmailAlertChannelResource>
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

@@ -13,6 +13,7 @@ import {
   type GenerateChanges,
   type GeneratedConstructFile,
   type GenerateFriend,
+  type GenerateResource,
 } from '../index.js'
 import { generateIntoProgram, type ImportChanges } from '../generate.js'
 import type { ProjectDefaults } from '../../constructs/internal/codegen/index.js'
@@ -523,19 +524,18 @@ describe('generateConstructFiles', () => {
       type: 'private-location', logicalId: 'rack', physicalId: OUTSIDE_LOCATION, variable: { name, file, kind },
     })
 
-    it('imports a named friend relative to the source file, without moving the generated file', () => {
+    it('imports a named friend relative to the source file, where the construct is generated', () => {
       const { files, failures } = generateConstructFiles(withFriends(
         [{ type: 'check-group', logicalId: 'backend', physicalId: 42, variable: { name: 'backend', file: 'src/groups/index.ts', kind: 'named' } }],
         { 'api-check': 'src/checks/orders.check.ts' },
       ))
       expect(failures).toEqual([])
-      const source = file(files, API_CHECK)
+      const source = file(files, 'src/checks/orders.check.ts')
       expect(source).toContain('import { backend } from \'../groups/index\'\n')
       expect(source).toContain('  group: backend,\n')
-      // Its own scripts are still imported relative to where they are written.
-      expect(source).toContain('./setup-script')
-      const paths = (generated: GeneratedConstructFile[]) => generated.map(({ path }) => path).sort()
-      expect(paths(files)).toEqual(paths(generateConstructFiles(fixture()).files))
+      // Its own scripts are written beside it, and imported relative to it.
+      expect(source).toContain('    entrypoint: \'./api-check-setup.ts\',\n')
+      expect(files.map(({ path }) => path)).not.toContain(API_CHECK)
     })
 
     it('imports a friend exported by default under its variable', () => {
@@ -543,7 +543,7 @@ describe('generateConstructFiles', () => {
         [{ type: 'alert-channel', logicalId: 'pager', physicalId: 8, variable: { name: 'pager', file: 'src/alerts.ts', kind: 'default' } }],
         { 'url-monitor': MONITOR_SOURCE },
       ))
-      const source = file(files, URL_MONITOR)
+      const source = file(files, MONITOR_SOURCE)
       expect(source).toContain('import pager from \'../alerts\'\n')
       expect(source).toContain('    opsEmailAlert,\n    pager,\n')
     })
@@ -554,7 +554,7 @@ describe('generateConstructFiles', () => {
           [location('rack', MONITOR_SOURCE, kind)],
           { 'url-monitor': MONITOR_SOURCE },
         ))
-        const source = file(files, URL_MONITOR)
+        const source = file(files, MONITOR_SOURCE)
         expect(source).toContain('    officeLocation,\n    rack,\n')
         expect(source).not.toMatch(/import .*rack/)
       }
@@ -565,7 +565,7 @@ describe('generateConstructFiles', () => {
         [location('officeLocation', MONITOR_SOURCE, 'local')],
         { 'url-monitor': MONITOR_SOURCE },
       ))
-      const source = file(files, URL_MONITOR)
+      const source = file(files, MONITOR_SOURCE)
       expect(source).toContain('  officeLocation as officeLocation2,\n')
       expect(source).toContain('    officeLocation2,\n    officeLocation,\n')
     })
@@ -575,7 +575,7 @@ describe('generateConstructFiles', () => {
         withFriends([location('rack', 'src/locations.ts', 'local')], { 'url-monitor': MONITOR_SOURCE }),
         { referencedNames: { 'private-location': { [OUTSIDE_LOCATION]: 'Rack 2' } } },
       )
-      const source = file(files, URL_MONITOR)
+      const source = file(files, MONITOR_SOURCE)
       expect(source).toContain(`    PrivateLocation.fromId('${OUTSIDE_LOCATION}'), // Rack 2\n`)
       expect(source).not.toContain('rack,')
     })
@@ -590,7 +590,7 @@ describe('generateConstructFiles', () => {
       const without = file(generateConstructFiles(withFriends(friends)).files, RULE)
       expect(without).toContain(`StatusPageV3Component.fromId('${OUTSIDE_COMPONENT}')`)
       expect(without).not.toContain('legacyApi')
-      const withSource = file(generateConstructFiles(withFriends(friends, { 'outage-rule': 'src/rules/api.ts' })).files, RULE)
+      const withSource = file(generateConstructFiles(withFriends(friends, { 'outage-rule': 'src/rules/api.ts' })).files, 'src/rules/api.ts')
       expect(withSource).toContain('import { legacyApi } from \'../status\'\n')
       expect(withSource).toContain('      component: legacyApi,\n')
     })
@@ -642,8 +642,8 @@ describe('generateConstructFiles', () => {
         { type: 'check-group', logicalId: 'backend', physicalId: '42' as any, variable: { name: 'backend', file: 'src/groups.ts', kind: 'named' } },
         { type: 'alert-channel', logicalId: 'pager', physicalId: '8' as any, variable: { name: 'pager', file: 'src/alerts.ts', kind: 'named' } },
       ], { 'api-check': 'src/a.check.ts', 'url-monitor': MONITOR_SOURCE }))
-      expect(file(files, API_CHECK)).toContain('  group: backend,\n')
-      expect(file(files, URL_MONITOR)).toContain('    pager,\n')
+      expect(file(files, 'src/a.check.ts')).toContain('  group: backend,\n')
+      expect(file(files, MONITOR_SOURCE)).toContain('    pager,\n')
     })
 
     it('skips a friend whose file is not a root-relative path generated code can import, quotes included', () => {
@@ -679,7 +679,7 @@ describe('generateConstructFiles', () => {
         ], { 'url-monitor': MONITOR_SOURCE }),
         { referencedNames: { 'private-location': { [OUTSIDE_LOCATION]: 'Rack 2' } } },
       )
-      const source = file(files, URL_MONITOR)
+      const source = file(files, MONITOR_SOURCE)
       expect(source).toContain(`    PrivateLocation.fromId('${OUTSIDE_LOCATION}'), // Rack 2\n`)
       expect(source).toContain('    opsEmailAlert,\n    rack,\n')
       expect(source).not.toMatch(/import .*rack/)
@@ -692,10 +692,10 @@ describe('generateConstructFiles', () => {
         physicalId: 42,
         variable: { name: 'backend', file: groupFile, kind: 'named', local: 'backendGroup' },
       })
-      const sameFile = file(generateConstructFiles(withFriends([backend('src/a.check.ts')], { 'api-check': 'src/a.check.ts' })).files, API_CHECK)
+      const sameFile = file(generateConstructFiles(withFriends([backend('src/a.check.ts')], { 'api-check': 'src/a.check.ts' })).files, 'src/a.check.ts')
       expect(sameFile).toContain('  group: backendGroup,\n')
       expect(sameFile).not.toMatch(/import .*backend/)
-      const otherFile = file(generateConstructFiles(withFriends([backend('src/groups.ts')], { 'api-check': 'src/a.check.ts' })).files, API_CHECK)
+      const otherFile = file(generateConstructFiles(withFriends([backend('src/groups.ts')], { 'api-check': 'src/a.check.ts' })).files, 'src/a.check.ts')
       expect(otherFile).toContain('import { backend } from \'./groups\'\n')
       expect(otherFile).toContain('  group: backend,\n')
     })
@@ -722,15 +722,445 @@ describe('generateConstructFiles', () => {
         ],
         { 'url-monitor': MONITOR_SOURCE },
       ))
-      const source = file(files, URL_MONITOR)
+      const source = file(files, MONITOR_SOURCE)
       expect(source).toContain('import { rack as rack2 } from \'../alerts\'\n')
       expect(source).toContain('    rack2,\n')
       expect(source).toContain('    officeLocation,\n    rack,\n')
     })
 
-    it('generates the same files with source files but no friends', () => {
-      const changes = withFriends([], { 'api-check': 'src/a.check.ts', 'url-monitor': MONITOR_SOURCE })
-      expect(generateConstructFiles(changes)).toEqual(generateConstructFiles(fixture()))
+    it('generates the same constructs with source files but no friends, in the source files', () => {
+      const changes = withFriends([], { 'url-monitor': MONITOR_SOURCE })
+      const moved = generateConstructFiles(changes).files
+      const generated = generateConstructFiles(fixture()).files
+      // Its imports of constructs generated alongside it are relative to its own directory.
+      expect(file(moved, MONITOR_SOURCE)).toEqual(file(generated, URL_MONITOR)
+        .replaceAll('from \'../', 'from \'../../resources/'))
+      expect(moved.map(({ path }) => path).sort())
+        .toEqual(generated.map(({ path }) => path === URL_MONITOR ? MONITOR_SOURCE : path).sort())
+    })
+  })
+
+  describe('a resource its project declares', () => {
+    const group = (overrides: Partial<GenerateResource> = {}): GenerateResource => ({
+      type: 'check-group',
+      logicalId: 'backend-group',
+      physicalId: 41,
+      payload: {
+        id: 41,
+        name: 'Backend',
+        activated: true,
+        muted: false,
+        concurrency: 3,
+        locations: ['eu-west-1'],
+        tags: [],
+        doubleCheck: false,
+        retryStrategy: null,
+      },
+      sourceFile: 'src/groups.ts',
+      ...overrides,
+    })
+
+    const check = (logicalId: string, payload: Record<string, unknown>, sourceFile?: string): GenerateResource => ({
+      type: 'check',
+      logicalId,
+      physicalId: logicalId,
+      payload: { id: logicalId, name: logicalId, frequency: 10, ...payload },
+      ...(sourceFile !== undefined ? { sourceFile } : {}),
+    })
+
+    const generate = (resources: GenerateResource[], changes: Partial<GenerateChanges> = {}) => {
+      const result = generateConstructFiles({ ...changes, resources })
+      expect(result.failures).toEqual([])
+      return result.files
+    }
+
+    const paths = (files: GeneratedConstructFile[]) => files.map(({ path }) => path).sort()
+
+    it('declares the construct in its source file as each kind of variable declares it', () => {
+      const cases: [GenerateFriend['variable'], string, string | undefined][] = [
+        [{ name: 'backend', file: 'src/groups.ts', kind: 'named' }, 'export const backend = new CheckGroupV2(', undefined],
+        [{ name: 'backend', file: 'src/groups.ts', kind: 'named', local: 'backendGroup' }, 'const backendGroup = new CheckGroupV2(', 'export { backendGroup as backend }'],
+        [{ name: 'backend', file: 'src/groups.ts', kind: 'default' }, 'const backend = new CheckGroupV2(', 'export default backend'],
+        [{ name: 'backend', file: 'src/groups.ts', kind: 'local' }, 'const backend = new CheckGroupV2(', undefined],
+      ]
+      for (const [variable, opener, tail] of cases) {
+        const files = generate([group({ variable })])
+        expect(paths(files)).toEqual(['src/groups.ts'])
+        const source = file(files, 'src/groups.ts')
+        const lines = source.trimEnd().split('\n')
+        expect(lines).toContain(`${opener}'backend-group', {`)
+        expect(lines.filter(line => line.startsWith('export ')))
+          .toEqual(tail === undefined ? (variable.kind === 'named' ? [`${opener}'backend-group', {`] : []) : [tail])
+        if (tail !== undefined) {
+          // The export follows the declaration after a blank line.
+          expect(source.endsWith(`})\n\n${tail}\n`)).toBe(true)
+        }
+      }
+    })
+
+    it('declares an alert channel, a private location, a status page and a service as their variables', () => {
+      const resources: GenerateResource[] = [
+        {
+          type: 'alert-channel',
+          logicalId: 'ops',
+          physicalId: 7,
+          payload: { id: 7, type: 'EMAIL', config: { address: 'ops@example.com' }, sendRecovery: true, sendFailure: true, sendDegraded: false, sslExpiry: false, sslExpiryThreshold: 30 },
+          sourceFile: 'src/alerts.ts',
+          variable: { name: 'ops', file: 'src/alerts.ts', kind: 'default' },
+        },
+        {
+          type: 'private-location',
+          logicalId: 'rack',
+          physicalId: 'pl-uuid',
+          payload: { id: 'pl-uuid', name: 'Office Rack', slugName: 'office-rack' },
+          sourceFile: 'src/locations.ts',
+          variable: { name: 'rack', file: 'src/locations.ts', kind: 'named' },
+        },
+        {
+          type: 'status-page',
+          logicalId: 'page',
+          physicalId: 'page-uuid',
+          payload: { id: 'page-uuid', name: 'ACME Status', url: 'acme', version: 3 },
+          sourceFile: 'src/status.ts',
+          variable: { name: 'statusPage', file: 'src/status.ts', kind: 'local' },
+        },
+        {
+          type: 'status-page-service',
+          logicalId: 'api-service',
+          physicalId: 'svc-uuid',
+          payload: { id: 'svc-uuid', name: 'API' },
+          sourceFile: 'src/services.ts',
+          variable: { name: 'api', file: 'src/services.ts', kind: 'named', local: 'apiService' },
+        },
+      ]
+      const files = generate(resources)
+      expect(file(files, 'src/alerts.ts')).toContain('const ops = new EmailAlertChannel(\'ops\', {')
+      expect(file(files, 'src/alerts.ts')).toMatch(/\n\nexport default ops\n$/)
+      expect(file(files, 'src/locations.ts')).toContain('export const rack = new PrivateLocation(\'rack\', {')
+      expect(file(files, 'src/status.ts')).toMatch(/\nconst statusPage = new StatusPageV3\('page', \{/)
+      expect(file(files, 'src/status.ts')).not.toMatch(/^export /m)
+      expect(file(files, 'src/services.ts')).toMatch(/\nconst apiService = new StatusPageService\('api-service', \{[^]*\n\nexport \{ apiService as api \}\n$/)
+    })
+
+    it('ignores a variable of another file, of a check, or one a friend could not have', () => {
+      const derived = file(generate([group({ sourceFile: 'src/groups.ts' })]), 'src/groups.ts')
+      expect(derived).toContain('export const backendGroup = new CheckGroupV2(')
+      for (const variable of [
+        { name: 'backend', file: 'src/other.ts', kind: 'named' },
+        { name: 'back end', file: 'src/groups.ts', kind: 'named' },
+        { name: 'backend', file: 'src/groups.ts', kind: 'default', local: 'backendGroup' },
+        { name: 'backend', file: 'src/groups.ts', kind: 'other' },
+      ]) {
+        expect(file(generate([group({ variable: variable as any })]), 'src/groups.ts')).toEqual(derived)
+      }
+      const monitor = fixture().resources.find(resource => resource.logicalId === 'url-monitor')!
+      const files = generate([{
+        ...monitor,
+        sourceFile: 'src/monitor.ts',
+        variable: { name: 'homepage', file: 'src/monitor.ts', kind: 'named' },
+      }])
+      expect(file(files, 'src/monitor.ts')).toContain('\nnew UrlMonitor(\'url-monitor\', {')
+      expect(file(files, 'src/monitor.ts')).not.toContain('homepage')
+    })
+
+    it('renames a friend import that would take the construct\'s own name, never the construct', () => {
+      const withLocation = generateConstructFiles({
+        resources: [
+          group({ variable: { name: 'backend', file: 'src/groups.ts', kind: 'named' } }),
+          { type: 'private-location-group-assignment', logicalId: 'assignment', payload: { privateLocationId: 'pl-uuid', groupId: 41 } },
+        ],
+        friends: [{ type: 'private-location', logicalId: 'rack', physicalId: 'pl-uuid', variable: { name: 'backend', file: 'src/locations.ts', kind: 'named' } }],
+      })
+      expect(withLocation.failures).toEqual([])
+      const source = file(withLocation.files, 'src/groups.ts')
+      expect(source).toContain('import { backend as backend2 } from \'./locations\'\n')
+      expect(source).toContain('export const backend = new CheckGroupV2(')
+      expect(source).toContain('    backend2,\n')
+    })
+
+    it('imports a status page from its children as its variable is exported, or refers to it by ID', () => {
+      const PAGE = 'cccccccc-0000-4000-8000-000000000001'
+      const COMPONENT = 'resources/status-pages/components/platform.check.ts'
+      const cases: [GenerateFriend['variable'], string | undefined, string][] = [
+        [{ name: 'status', file: 'src/status.ts', kind: 'named' }, 'import { status } from \'../../../src/status\'\n', 'status'],
+        [{ name: 'status', file: 'src/status.ts', kind: 'named', local: 'statusPage' }, 'import { status } from \'../../../src/status\'\n', 'status'],
+        [{ name: 'statusPage', file: 'src/status.ts', kind: 'default' }, 'import statusPage from \'../../../src/status\'\n', 'statusPage'],
+        [{ name: 'statusPage', file: 'src/status.ts', kind: 'local' }, undefined, `StatusPageV3.fromId('${PAGE}')`],
+      ]
+      for (const [variable, imported, reference] of cases) {
+        const changes = fixture()
+        const resources = changes.resources.filter(resource => resource.type.startsWith('status-page'))
+        resources.find(resource => resource.type === 'status-page')!.sourceFile = 'src/status.ts'
+        resources.find(resource => resource.type === 'status-page')!.variable = variable
+        const files = generate(resources)
+        for (const child of [COMPONENT, RULE]) {
+          const source = file(files, child)
+          if (imported !== undefined) {
+            expect(source).toContain(imported)
+          } else {
+            expect(source).not.toMatch(/src\/status/)
+          }
+          expect(source).toContain(`  statusPage: ${reference},`)
+        }
+      }
+    })
+
+    it('refers to a group from its checks as its variable is exported, or by ID, and by name in its own file', () => {
+      const cases: [GenerateFriend['variable'], string | undefined, string][] = [
+        [{ name: 'backend', file: 'src/groups.ts', kind: 'named', local: 'backendGroup' }, 'import { backend } from \'../../../src/groups\'\n', 'backend'],
+        [{ name: 'backend', file: 'src/groups.ts', kind: 'default' }, 'import backend from \'../../../src/groups\'\n', 'backend'],
+        [{ name: 'backend', file: 'src/groups.ts', kind: 'local' }, undefined, 'CheckGroupV2.fromId(42)'],
+      ]
+      for (const [variable, imported, reference] of cases) {
+        const changes = fixture()
+        const api = changes.resources.find(resource => resource.logicalId === 'api-check')!
+        const sameFile = { ...structuredClone(api), logicalId: 'same-file-check', sourceFile: 'src/groups.ts' }
+        sameFile.payload.id = 'same-file-check'
+        sameFile.payload.name = 'Same file'
+        const backend = group({ physicalId: 42, payload: { ...group().payload, id: 42 }, variable })
+        const files = generate([backend, api, sameFile], { auxiliary: changes.auxiliary })
+        const check = file(files, API_CHECK)
+        if (imported !== undefined) {
+          expect(check).toContain(imported)
+        } else {
+          expect(check).not.toMatch(/src\/groups/)
+        }
+        expect(check).toContain(`  group: ${reference},\n`)
+        // A check declared in the group's file refers to it by the name that file binds, without an import.
+        const groups = file(files, 'src/groups.ts')
+        expect(groups).toContain(`  group: ${variable.local ?? variable.name},\n`)
+        expect(groups).not.toMatch(/from '\.\/groups'/)
+      }
+    })
+
+    it('shares a stored script two checks hold alike, and writes a differing one beside its construct', () => {
+      const api = (logicalId: string, setup: string) => check(logicalId, {
+        checkType: 'API',
+        localSetupScript: setup,
+        setupScriptPath: 'utils/setup.ts',
+        request: fixture().resources[0].payload.request,
+      }, `src/${logicalId}.check.ts`)
+      const same = generate([api('first', 'setup()'), api('second', 'setup()')])
+      expect(paths(same)).toEqual(['src/first.check.ts', 'src/second.check.ts', 'utils/setup.ts'])
+      expect(file(same, 'src/second.check.ts')).toContain('    entrypoint: \'../utils/setup.ts\',\n')
+
+      const differing = generate([api('first', 'setup()'), api('second', 'edited()')])
+      expect(paths(differing)).toEqual(['src/first.check.ts', 'src/second-setup.ts', 'src/second.check.ts', 'utils/setup.ts'])
+      expect(file(differing, 'utils/setup.ts')).toEqual('setup()')
+      expect(file(differing, 'src/second-setup.ts')).toEqual('edited()')
+      expect(file(differing, 'src/second.check.ts')).toContain('    entrypoint: \'./second-setup.ts\',\n')
+
+      const browser = (logicalId: string, script: string) =>
+        check(logicalId, { checkType: 'BROWSER', script, scriptPath: 'tests/home.spec.ts' }, `src/${logicalId}.check.ts`)
+      const specs = generate([browser('first', 'one()'), browser('second', 'two()')])
+      expect(file(specs, 'tests/home.spec.ts')).toEqual('one()')
+      expect(file(specs, 'src/second.spec.ts')).toEqual('two()')
+    })
+
+    it('marks a file two properties share with neither, and one two checks hold as the same property with it', () => {
+      const request = fixture().resources[0].payload.request
+      const api = (logicalId: string) => check(logicalId, {
+        checkType: 'API', localSetupScript: 'shared()', setupScriptPath: 'utils/shared.ts', request,
+      }, `src/${logicalId}.check.ts`)
+      const property = (files: GeneratedConstructFile[]) => files.find(({ path }) => path === 'utils/shared.ts')?.property
+
+      const sameProperty = generate([api('first'), api('second')])
+      expect(paths(sameProperty)).toEqual(['src/first.check.ts', 'src/second.check.ts', 'utils/shared.ts'])
+      expect(property(sameProperty)).toBe('/localSetupScript')
+
+      const browser = check('home', { checkType: 'BROWSER', script: 'shared()', scriptPath: 'utils/shared.ts' }, 'src/home.check.ts')
+      const twoProperties = generate([browser, api('first')])
+      expect(paths(twoProperties)).toEqual(['src/first.check.ts', 'src/home.check.ts', 'utils/shared.ts'])
+      expect(file(twoProperties, 'utils/shared.ts')).toEqual('shared()')
+      expect(property(twoProperties)).toBeUndefined()
+    })
+
+    it('writes no alias for a script at the root, whose `./snippets/` folder holds the snippets', () => {
+      const changes = fixture()
+      const requiring = 'require(\'./snippets/auth-helper\')'
+      const files = generate([
+        check('home', { checkType: 'BROWSER', script: requiring, scriptPath: 'home.spec.ts' }, 'src/home.check.ts'),
+        check('api', { checkType: 'API', localSetupScript: requiring, request: changes.resources[0].payload.request }, 'api.check.ts'),
+      ], { auxiliary: changes.auxiliary })
+      expect(paths(files)).toEqual(['api-setup.ts', 'api.check.ts', 'home.spec.ts', 'snippets/auth-helper.ts', 'src/home.check.ts'])
+      expect(file(files, 'snippets/auth-helper.ts')).toEqual('module.exports = { cleanup () {} }\n')
+    })
+
+    it('numbers a fallback name only against files of the same name and extension', () => {
+      const files = generate([
+        check('home', { checkType: 'BROWSER', script: 'test()' }, 'src/home.check.ts'),
+        { type: 'dashboard', logicalId: 'home', payload: { id: 'home', header: 'Home', customCSS: 'body {}' }, sourceFile: 'src/board.ts' },
+      ])
+      expect(paths(files)).toEqual(['src/board.ts', 'src/home.check.ts', 'src/home.css', 'src/home.spec.ts'])
+    })
+
+    it('never names a script after another check\'s stored script', () => {
+      const files = generate([
+        check('stored', { checkType: 'BROWSER', script: 'stored()', scriptPath: 'src/home.spec.ts' }, 'src/stored.check.ts'),
+        check('home', { checkType: 'BROWSER', script: 'home()' }, 'src/home.check.ts'),
+      ])
+      expect(file(files, 'src/home.spec.ts')).toEqual('stored()')
+      expect(file(files, 'src/home-2.spec.ts')).toEqual('home()')
+      expect(file(files, 'src/home.check.ts')).toContain('    entrypoint: \'./home-2.spec.ts\',\n')
+    })
+
+    it('marks each file as a construct or a support file, and a support file holding a property with it', () => {
+      const { files } = generateConstructFiles(fixture())
+      for (const generated of files) {
+        expect(generated.kind).toBe(generated.path.endsWith('.check.ts') ? 'construct' : 'support')
+      }
+      const properties = Object.fromEntries(files.filter(({ property }) => property !== undefined)
+        .map(({ path, property }) => [path, property]))
+      // The setup script imports a snippet: it holds no property of its own.
+      expect(properties).toEqual({ 'resources/api-checks/orders-api/teardown-script.ts': '/localTearDownScript' })
+
+      const declared = generate([
+        check('home', { checkType: 'BROWSER', script: 'test()' }, 'src/home.check.ts'),
+        check('flow', { checkType: 'MULTI_STEP', script: 'steps()' }, 'src/flow.check.ts'),
+        check('api', { checkType: 'API', localSetupScript: 'setup()', localTearDownScript: 'teardown()', request: fixture().resources[0].payload.request }, 'src/api.check.ts'),
+        { type: 'dashboard', logicalId: 'board', payload: { id: 'board', header: 'Board', customCSS: 'body {}' }, sourceFile: 'src/board.ts' },
+      ])
+      expect(declared.map(({ path, kind, property }) => [path, kind, property]).sort()).toEqual([
+        ['src/api-setup.ts', 'support', '/localSetupScript'],
+        ['src/api-teardown.ts', 'support', '/localTearDownScript'],
+        ['src/api.check.ts', 'construct', undefined],
+        ['src/board.css', 'support', '/customCSS'],
+        ['src/board.ts', 'construct', undefined],
+        ['src/flow.check.ts', 'construct', undefined],
+        ['src/flow.spec.ts', 'support', '/script'],
+        ['src/home.check.ts', 'construct', undefined],
+        ['src/home.spec.ts', 'support', '/script'],
+      ])
+      expect(file(declared, 'src/board.ts')).toContain('    entrypoint: \'./board.css\',\n')
+    })
+
+    it('writes a check\'s scripts at their stored paths, relative to the construct in its source file', () => {
+      const files = generate([
+        check('home', { checkType: 'BROWSER', script: 'require(\'./snippets/auth-helper\')', scriptPath: 'tests/e2e/home.spec.ts' }, 'src/checks/home.check.ts'),
+        check('flow', { checkType: 'MULTI_STEP', script: 'steps()', scriptPath: 'tests/flow.spec.ts' }, 'src/checks/flow.check.ts'),
+        check('api', {
+          checkType: 'API',
+          localSetupScript: 'setup()',
+          setupScriptPath: 'scripts/setup.ts',
+          localTearDownScript: 'require(\'./snippets/auth-helper\')',
+          tearDownScriptPath: 'scripts/teardown/teardown.ts',
+          request: fixture().resources[0].payload.request,
+        }, 'src/checks/api.check.ts'),
+      ], { auxiliary: fixture().auxiliary })
+      expect(file(files, 'tests/e2e/home.spec.ts')).toEqual('require(\'./snippets/auth-helper\')')
+      expect(file(files, 'src/checks/home.check.ts')).toContain('    entrypoint: \'../../tests/e2e/home.spec.ts\',\n')
+      expect(file(files, 'tests/flow.spec.ts')).toEqual('steps()')
+      expect(file(files, 'src/checks/flow.check.ts')).toContain('    entrypoint: \'../../tests/flow.spec.ts\',\n')
+      expect(file(files, 'scripts/setup.ts')).toEqual('setup()')
+      expect(file(files, 'scripts/teardown/teardown.ts')).toEqual('require(\'./snippets/auth-helper\')')
+      const api = file(files, 'src/checks/api.check.ts')
+      expect(api).toContain('    entrypoint: \'../../scripts/setup.ts\',\n')
+      expect(api).toContain('    entrypoint: \'../../scripts/teardown/teardown.ts\',\n')
+      // The `./snippets/` folder a script requires from is next to that script; global snippets stay where they were.
+      expect(file(files, 'tests/e2e/snippets/auth-helper.ts')).toEqual('import \'../../../snippets/auth-helper\'\n')
+      expect(file(files, 'scripts/teardown/snippets/auth-helper.ts')).toEqual('import \'../../../snippets/auth-helper\'\n')
+      expect(file(files, 'snippets/auth-helper.ts')).toEqual('module.exports = { cleanup () {} }\n')
+    })
+
+    it('writes a check\'s scripts without a usable stored path next to its source file, named after its logical ID', () => {
+      const api = fixture().resources.find(resource => resource.logicalId === 'api-check')!
+      const files = generate([
+        { ...api, sourceFile: 'src/checks/orders.check.ts', payload: { ...api.payload, setupScriptPath: 'scripts/setup.ts' } },
+        check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: '../outside/home.spec.ts' }, 'src/checks/home.check.ts'),
+      ], { auxiliary: fixture().auxiliary })
+      // A setup script taken from a snippet has no stored path of its own, whatever the payload holds.
+      expect(file(files, 'src/checks/api-check-setup.ts')).toEqual('import \'../../snippets/setup-login\'\n')
+      expect(file(files, 'src/checks/api-check-teardown.ts')).toEqual('const helper = require(\'./snippets/auth-helper\')\nhelper.cleanup()')
+      expect(file(files, 'src/checks/snippets/auth-helper.ts')).toEqual('import \'../../../snippets/auth-helper\'\n')
+      const orders = file(files, 'src/checks/orders.check.ts')
+      expect(orders).toContain('    entrypoint: \'./api-check-setup.ts\',\n')
+      expect(orders).toContain('    entrypoint: \'./api-check-teardown.ts\',\n')
+      expect(file(files, 'src/checks/home.spec.ts')).toEqual('test()')
+      expect(file(files, 'src/checks/home.check.ts')).toContain('    entrypoint: \'./home.spec.ts\',\n')
+    })
+
+    it('gives two checks declared in one file scripts of their own', () => {
+      const files = generate([
+        check('home', { checkType: 'BROWSER', name: 'Smoke', script: 'home()' }, 'src/checks.ts'),
+        check('cart', { checkType: 'BROWSER', name: 'Smoke', script: 'cart()' }, 'src/checks.ts'),
+      ])
+      expect(paths(files)).toEqual(['src/cart.spec.ts', 'src/checks.ts', 'src/home.spec.ts'])
+      const source = file(files, 'src/checks.ts')
+      expect(source).toContain('new BrowserCheck(\'home\', {')
+      expect(source).toContain('new BrowserCheck(\'cart\', {')
+      expect(source).toContain('    entrypoint: \'./home.spec.ts\',\n')
+      expect(source).toContain('    entrypoint: \'./cart.spec.ts\',\n')
+      expect(file(files, 'src/home.spec.ts')).toEqual('home()')
+      expect(file(files, 'src/cart.spec.ts')).toEqual('cart()')
+    })
+
+    it('never names a script after the source file itself', () => {
+      const files = generate([check('home', { checkType: 'API', localSetupScript: 'setup()', request: fixture().resources[0].payload.request }, 'src/home-setup.ts')])
+      expect(paths(files)).toEqual(['src/home-setup-2.ts', 'src/home-setup.ts'])
+      expect(file(files, 'src/home-setup.ts')).toContain('    entrypoint: \'./home-setup-2.ts\',\n')
+    })
+
+    it('keeps the generated construct path of a check whose source file is its own spec, its scripts at their stored paths', () => {
+      const generatedPath = 'resources/browser-checks/home/home.check.ts'
+      // The stored path leaves out the folder the deploying project sits in, which the source file names.
+      for (const sourceFile of ['tests/home.spec.ts', 'packages/web/tests/home.spec.ts']) {
+        const files = generate([check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: 'tests/home.spec.ts' }, sourceFile)])
+        expect(paths(files)).toEqual([generatedPath, sourceFile].sort())
+        expect(file(files, generatedPath)).toContain(`    entrypoint: '../../../${sourceFile}',\n`)
+      }
+      // A path that only ends in the same characters is another file.
+      const other = generate([check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: 'home.spec.ts' }, 'tests/my-home.spec.ts')])
+      expect(paths(other)).toEqual(['home.spec.ts', 'tests/my-home.spec.ts'])
+    })
+
+    it('imports the friends of a check declared in its own spec relative to the generated construct path', () => {
+      const generatedPath = 'resources/browser-checks/home/home.check.ts'
+      const files = generate([
+        check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: 'tests/home.spec.ts' }, 'tests/home.spec.ts'),
+        { type: 'alert-channel-subscription', logicalId: 'subscription', payload: { alertChannelId: 8, checkId: 'home' } },
+      ], {
+        friends: [
+          { type: 'alert-channel', logicalId: 'ops', physicalId: 8, variable: { name: 'ops', file: 'src/alerts.ts', kind: 'named' } },
+        ],
+      })
+      expect(paths(files)).toEqual([generatedPath, 'tests/home.spec.ts'])
+      const source = file(files, generatedPath)
+      expect(source).toContain('import { ops } from \'../../../src/alerts\'\n')
+      expect(source).toContain('    ops,\n')
+    })
+
+    it('keeps the generated construct path of a Playwright check suite declared in its config, the config path relative to it', () => {
+      const suite = (testCommand: string, sourceFile: string) => check('smoke', { checkType: 'PLAYWRIGHT', name: 'Smoke', testCommand }, sourceFile)
+      const generatedPath = 'resources/playwright-check-suites/smoke/smoke.check.ts'
+      for (const [testCommand, sourceFile, configPath] of [
+        ['npx playwright test --config e2e/playwright.config.ts', 'e2e/playwright.config.ts', 'e2e/playwright.config.ts'],
+        // The config path leaves out the folder the deploying project sits in, which the source file names.
+        ['npx playwright test --config playwright.config.ts', 'apps/web/playwright.config.ts', 'apps/web/playwright.config.ts'],
+        ['npx playwright test', 'e2e/playwright.config.mts', 'playwright.config.ts'],
+      ]) {
+        const files = generate([suite(testCommand, sourceFile)])
+        expect(paths(files)).toEqual([generatedPath])
+        expect(file(files, generatedPath)).toContain(`  playwrightConfigPath: '../../../${configPath}',`)
+      }
+      const declared = generate([suite('npx playwright test --config e2e/playwright.config.ts', 'src/suites.ts')])
+      expect(paths(declared)).toEqual(['src/suites.ts'])
+      expect(file(declared, 'src/suites.ts')).toContain('  playwrightConfigPath: \'../e2e/playwright.config.ts\',\n')
+    })
+
+    it('generates the same files as `checkly import` would without the export\'s declarations', () => {
+      const changes = fixture()
+      for (const resource of changes.resources) {
+        resource.sourceFile = `src/${resource.logicalId}.ts`
+        resource.variable = { name: 'declared', file: resource.sourceFile, kind: 'default' }
+      }
+      const program = (): Program => new Program({ rootDirectory: '.', constructFileSuffix: '.check', specFileSuffix: '.spec', language: 'typescript' })
+      const render = (changes: ImportChanges) => {
+        const target = program()
+        const options = { generateImportRefusedCheckTypes: true }
+        expect(generateIntoProgram(changes, target, new ConstructCodegen(target), options)).toEqual([])
+        return target.render()
+      }
+      expect(render(changes)).toEqual(render(fixture()))
     })
   })
 

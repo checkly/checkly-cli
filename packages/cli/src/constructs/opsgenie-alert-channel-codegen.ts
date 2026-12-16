@@ -29,7 +29,7 @@ export class OpsgenieAlertChannelCodegen extends Codegen<OpsgenieAlertChannelRes
     context.registerAlertChannel(
       resource.id,
       `${name} opsgenie`,
-      this.program.generatedConstructFile(filename.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filename.fullPath)),
     )
   }
 
@@ -55,7 +55,7 @@ export class OpsgenieAlertChannelCodegen extends Codegen<OpsgenieAlertChannelRes
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

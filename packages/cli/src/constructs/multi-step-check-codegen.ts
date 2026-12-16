@@ -26,7 +26,7 @@ export class MultiStepCheckCodegen extends Codegen<MultiStepCheckResource> {
       unique: true,
     })
 
-    const file = this.program.generatedConstructFile(filePath.fullPath)
+    const file = this.program.generatedConstructFile(context.constructFilePath(filePath.fullPath))
 
     file.namedImport(construct, 'checkly/constructs')
 
@@ -35,7 +35,12 @@ export class MultiStepCheckCodegen extends Codegen<MultiStepCheckResource> {
         builder.string(logicalId)
         builder.object(builder => {
           builder.object('code', builder => {
-            const scriptFile = this.program.staticSpecFile(filePath.extless, resource.script ?? MISSING_SCRIPT)
+            const script = resource.script ?? MISSING_SCRIPT
+            const scriptFile = this.program.staticSpecFile(
+              context.supportFilePath('script', () => filePath.extless, { content: script }),
+              script,
+            )
+            context.registerPropertyFile(scriptFile.path, '/script')
             builder.string('entrypoint', file.relativePath(scriptFile))
           })
 

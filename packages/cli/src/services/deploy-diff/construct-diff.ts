@@ -209,6 +209,11 @@ export interface RenderSettings {
    * opening (`export const <name> = ` for a construct another can refer
    * to, nothing for a check) on both sides, so the construct's first line
    * reads as in the code. Undefined keeps the codegen's opening.
+   *
+   * Deliberately the deploy preview's way, which has the code's own text:
+   * the export entries (`generateConstructDiff`) have no source to read
+   * and declare the construct through the codegen instead
+   * (`Context.exportConstruct`), never through this.
    */
   declaredAs?: string
   /**
