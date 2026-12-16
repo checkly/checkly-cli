@@ -1,4 +1,7 @@
+import path from 'node:path'
+
 import type { ResourceType } from '../constructs/construct-codegen.js'
+import type { ConstructDeclaration } from '../constructs/internal/codegen/context.js'
 import type {
   Context,
   PlaywrightConfigRelativeTo,
@@ -11,9 +14,15 @@ import type { AuxiliaryResourceSync, DiffChange, DiffEntry } from '../rest/proje
 import { importVariableNames, type RenderedLine } from '../services/deploy-diff/construct-diff.js'
 import type { DiffLine } from '../services/deploy-diff/diff-lines.js'
 import { renderDriftDiff } from '../services/deploy-diff/drift.js'
-import { idKey } from '../services/deploy-diff/import-shape.js'
+import { idKey, subscriptionsMoved } from '../services/deploy-diff/import-shape.js'
 import {
+  type GenerateFriend,
   type GenerateResource,
+  type FriendBinding,
+  constructDeclarationOf,
+  registerFriendVariables,
+  type SkippedFriendHandler,
+  validFriends,
   registerValidAuxiliaryPrivateLocationSlugs,
   registerValidAuxiliaryStatusPages,
 } from './generate.js'
@@ -66,7 +75,14 @@ export interface GenerateDiffInput {
   /**
    * The resource as Checkly has it now, as an import plan carries it:
    * credentials masked, a check's or group's alert channel subscriptions
-   * and private location assignments as rows on the payload.
+   * and private location assignments as rows on the payload. Its
+   * `sourceFile` and `variable` decide, as in `generateConstructFiles`, how
+   * both sides declare the construct (its variable, and the paths of its
+   * scripts, stylesheet and Playwright config relative to the file it is
+   * written to: the same paths `generateConstructFiles` writes for a call
+   * that holds this resource alone among those with such files, since it
+   * picks those paths across the resources of the call), and which friends
+   * are declared in the same file and referred to without an import.
    */
   resource: GenerateResource
   /**
@@ -114,6 +130,28 @@ export interface GenerateDiffInput {
    * `StatusPageV3`).
    */
   auxiliary?: AuxiliaryResourceSync[]
+  /**
+   * The resources of the project the code may refer to, with the variable
+   * each is bound to, as `GenerateChanges.friends` takes them: both sides
+   * refer to one by its variable as `generateConstructFiles` would, given
+   * `resource.sourceFile`, so list every resource either side refers to.
+   * Without a usable `resource.sourceFile`, none is used. A friend
+   * `generateConstructFiles` would skip is skipped here too.
+   */
+  friends?: GenerateFriend[]
+  /**
+   * For a check or check group, the alert channels its last deploy left it
+   * subscribed to. Given, the deployed side subscribes to these channels and
+   * the current side to those of the payload's activated
+   * `alertChannelSubscriptions`, each written as `generateConstructFiles`
+   * writes a subscription: by a friend's variable (see `friends`), else as
+   * `AlertChannel.fromId()` named in a comment from `references` or
+   * `referencedNames`. A difference between the two sets is drawn even when
+   * `changes` is empty. Absent, or for any other resource type, both sides
+   * subscribe to the payload's channels, as before. An entry without a
+   * usable id is ignored, and a channel listed twice counts once.
+   */
+  deployedAlertChannelSubscriptions?: { alertChannelId: number | string }[]
 }
 
 export interface GenerateDiffOptions {
@@ -136,6 +174,12 @@ export interface GenerateDiffOptions {
    * of its slug.
    */
   declaredPrivateLocationSlugs?: ReadonlySet<string>
+  /**
+   * As `GenerateOptions.onSkippedFriend`: called for each friend of
+   * `friends` that is skipped as invalid, with the reason, once per call
+   * whatever the number of sides rendered.
+   */
+  onSkippedFriend?: SkippedFriendHandler
   /**
    * Lines of context around each change, in the construct diff and in the
    * text diff of a script. Defaults to 3; `Infinity` shows the whole construct.
@@ -195,11 +239,20 @@ function changeOf (change: GenerateDiffChange): DiffChange {
 
 /**
  * One directory for a suite's config path on both sides, from the suite as
- * it is now (see `PlaywrightCheckCodegen`). Any other resource has no such path.
+ * it is now: that of the file its construct is written to, its `sourceFile`
+ * when it declares it there (see `constructDeclarationOf`), else the
+ * generated one (see `PlaywrightCheckCodegen`). Any other resource has no
+ * such path.
  */
-function playwrightConfigRelativeTo (resource: GenerateResource | undefined): PlaywrightConfigRelativeTo {
+function playwrightConfigRelativeTo (
+  resource: GenerateResource | undefined,
+  declaration: ConstructDeclaration,
+): PlaywrightConfigRelativeTo {
   if (resource?.type !== 'check' || resource.payload?.checkType !== 'PLAYWRIGHT') {
     return 'generated-file'
+  }
+  if (declaration.file !== undefined) {
+    return { directory: path.posix.dirname(declaration.file) }
   }
   try {
     return { directory: playwrightCheckDirectory(resource.payload) }
@@ -211,17 +264,45 @@ function playwrightConfigRelativeTo (resource: GenerateResource | undefined): Pl
 }
 
 /**
- * Registers the auxiliary private locations' slugs, and the auxiliary status
- * pages' versions and names, on the context of each side. One that
- * `generateConstructFiles` would refuse is skipped, since a diff never throws.
+ * Registers the auxiliary private locations' slugs, the auxiliary status
+ * pages' versions and names, and the friends' variables on the context of
+ * each side, and how the project declares the resource's construct (see
+ * `constructDeclarationOf`): the file friends are resolved from, its
+ * variable and the paths of its files. One that `generateConstructFiles`
+ * would refuse or skip is skipped, since a diff never throws.
  */
-function registerAuxiliary (
+function registerOnSides (
   auxiliary: AuxiliaryResourceSync[] | undefined,
+  friends: readonly FriendBinding[],
+  declaration: ConstructDeclaration,
 ): (context: Context) => void {
   return context => {
     registerValidAuxiliaryPrivateLocationSlugs(context, auxiliary)
     registerValidAuxiliaryStatusPages(context, auxiliary)
+    registerFriendVariables(context, friends)
+    context.setDeclaration(declaration)
   }
+}
+
+/**
+ * The ids of the deployed subscriptions' channels, each once, in the order
+ * given; undefined when none are given. An alert channel id is a number:
+ * one given as a string of digits is taken as that number, any other entry
+ * is skipped.
+ */
+function deployedChannelIds (subscriptions: unknown): number[] | undefined {
+  if (!Array.isArray(subscriptions)) {
+    return undefined
+  }
+  const ids = new Set<number>()
+  for (const subscription of subscriptions) {
+    const raw = isObject(subscription) ? subscription.alertChannelId : undefined
+    const id = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : NaN
+    if (Number.isSafeInteger(id)) {
+      ids.add(id)
+    }
+  }
+  return [...ids]
 }
 
 function redactionOf (rule: GenerateDiffRedaction): GenerateDiffRedaction {
@@ -241,11 +322,22 @@ function redactionOf (rule: GenerateDiffRedaction): GenerateDiffRedaction {
  * sides, as `generateConstructFiles` renders it, unless its slug is in
  * `declaredPrivateLocationSlugs`.
  * A status page `auxiliary` lists is referred to on both sides as
- * `generateConstructFiles` refers to it.
+ * `generateConstructFiles` refers to it, and so is a resource `friends`
+ * lists: by its variable, given `resource.sourceFile`.
  *
- * A Playwright check suite's `playwrightConfigPath` reads as
- * `generateConstructFiles` writes it for the suite as it is now, on both
- * sides.
+ * Given `deployedAlertChannelSubscriptions`, a check's or group's alert
+ * channels are drawn as the deploy left them against those it has now;
+ * should the construct diff not be shown, a moved set reads as the note
+ * `/alertChannels: changed`. Its private locations are the current ones on
+ * both sides.
+ *
+ * The construct is declared, on both sides, as `generateConstructFiles`
+ * declares the resource as it is now: as `resource.variable` (with the
+ * `export default` or `export { … as … }` line that exports it), and with
+ * the `entrypoint` of each script and stylesheet and a Playwright check
+ * suite's `playwrightConfigPath` the paths `generateConstructFiles` writes,
+ * relative to the same file. A change of the variable or of a stored path
+ * since the deploy therefore never shows.
  *
  * The result is empty when nothing changed. Otherwise the construct diff
  * comes first, each region opening with a `hunk` line (a consumer printing
@@ -268,10 +360,13 @@ export function generateConstructDiff (
 ): GenerateDiffLine[] {
   // Only the fields the entry documents are passed on, whatever a caller
   // from plain JavaScript hands in.
-  const { resource, deployed, changes, redactions, references = [], auxiliary } = input
-  const { projectDefaults, referencedNames, declaredPrivateLocationSlugs, context, maxLines } = options
+  const { resource, deployed, changes, redactions, references = [], auxiliary, friends } = input
+  const { projectDefaults, referencedNames, declaredPrivateLocationSlugs, context, maxLines, onSkippedFriend } = options
   const valid = Array.isArray(changes) ? changes.filter(change => pathOf(change) !== undefined) : []
-  if (valid.length === 0) {
+  const deployedAlertChannelIds = deployedChannelIds(input.deployedAlertChannelSubscriptions)
+  const moved = deployedAlertChannelIds !== undefined && isObject(resource?.payload)
+    && subscriptionsMoved(String(resource?.type), resource.payload, deployedAlertChannelIds)
+  if (valid.length === 0 && !moved) {
     return []
   }
   const ids = new Map<string, string | number>()
@@ -308,6 +403,7 @@ export function generateConstructDiff (
     redactions: Array.isArray(redactions) ? redactions.filter(isObject).map(redactionOf) : undefined,
   }
   try {
+    const declaration = constructDeclarationOf(resource)
     // The drift diff is given no declared relations to tell kept lines by;
     // should one come through, it is a line both sides share.
     const lines = renderDriftDiff({
@@ -320,19 +416,23 @@ export function generateConstructDiff (
       maxLines,
       // Its caller blanks a set credential to a placeholder, so an empty value is one the resource has.
       keepEmpty: true,
-      // The construct exports the variable `generateConstructFiles` gives the
+      // The construct is declared as `generateConstructFiles` declares the
       // resource as it is now, so the diff reads like the file it stands in
-      // for. One name on both sides: content the name derives from (a
+      // for: as the project's variable, else under the name the codegen
+      // gives it. One name on both sides: content the name derives from (a
       // group's name) that changed since the deploy shows as that property's
       // change, not as a renamed variable as well.
+      // A declared variable replaces this name as the construct is
+      // registered under the declaration (see `Context.setDeclaration`).
       variableNames: importVariableNames({
         type: entry.type as ResourceType,
         logicalId: entry.logicalId,
         payload: resource?.payload,
       }),
-      playwrightConfigRelativeTo: playwrightConfigRelativeTo(resource),
+      playwrightConfigRelativeTo: playwrightConfigRelativeTo(resource, declaration),
       declaredPrivateLocationSlugs,
-      register: registerAuxiliary(auxiliary),
+      register: registerOnSides(auxiliary, validFriends(friends, onSkippedFriend), declaration),
+      deployedAlertChannelIds,
     })
     return lines.map((line): GenerateDiffLine => {
       if (line.kind === 'nested') {
@@ -346,6 +446,7 @@ export function generateConstructDiff (
     return [
       { kind: 'reason', text: `(could not render this resource: ${cause instanceof Error ? cause.message : cause})` },
       ...picked.map((change): GenerateDiffLine => ({ kind: 'note', text: `${change.path}: changed` })),
+      ...(moved ? [{ kind: 'note', text: '/alertChannels: changed' } as const] : []),
     ]
   }
 }

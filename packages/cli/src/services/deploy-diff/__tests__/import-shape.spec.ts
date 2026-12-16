@@ -34,6 +34,7 @@ import {
   registerProject,
   relationResourcesForAfter,
   relationResourcesFromBefore,
+  subscriptionsMoved,
   toImportResource,
   UnshapeableError,
 } from '../import-shape.js'
@@ -345,6 +346,39 @@ describe('relations', () => {
       ['private-location-check-assignment', before.privateLocationAssignments[0]],
     ])
     expect(relationResourcesFromBefore('alert-channel', before)).toEqual([])
+  })
+
+  it('builds the subscriptions from the deployed channel ids, beside the current assignments, in target order', () => {
+    expect(relationResourcesFromBefore('check', before, [55, 7]).map(resource => [resource.type, resource.logicalId, resource.payload])).toEqual([
+      [
+        'alert-channel-subscription',
+        'deployed:alert-channel-subscription:deployed-7',
+        { id: 'deployed-7', alertChannelId: 7, checkId: 'check-uuid', activated: true },
+      ],
+      [
+        'alert-channel-subscription',
+        'deployed:alert-channel-subscription:deployed-55',
+        { id: 'deployed-55', alertChannelId: 55, checkId: 'check-uuid', activated: true },
+      ],
+      ['private-location-check-assignment', 'deployed:private-location-check-assignment:a1', before.privateLocationAssignments[0]],
+    ])
+    expect(relationResourcesFromBefore('check-group', { id: 42 }, [7]).map(resource => resource.payload))
+      .toEqual([{ id: 'deployed-7', alertChannelId: 7, groupId: 42, activated: true }])
+    expect(relationResourcesFromBefore('alert-channel', before, [7])).toEqual([])
+  })
+
+  it('tells whether the active subscriptions differ from the deployed channels, as sets of ids', () => {
+    expect(subscriptionsMoved('check', before, [55, 7, 99])).toBe(false)
+    expect(subscriptionsMoved('check', before, ['7', '99', '55'])).toBe(false)
+    expect(subscriptionsMoved('check', before, [7, 55])).toBe(true)
+    expect(subscriptionsMoved('check', before, [7, 55, 99, 100])).toBe(true)
+    // A subscription switched off is no subscription.
+    const switchedOff = { alertChannelSubscriptions: [{ id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: false }] }
+    expect(subscriptionsMoved('check', switchedOff, [])).toBe(false)
+    expect(subscriptionsMoved('check', switchedOff, [7])).toBe(true)
+    expect(subscriptionsMoved('check', {}, [])).toBe(false)
+    expect(subscriptionsMoved('check', {}, [7])).toBe(true)
+    expect(subscriptionsMoved('alert-channel', before, [])).toBe(false)
   })
 
   it('renders the local side with its own relations plus the deployed ones the deploy keeps', () => {

@@ -349,7 +349,7 @@ export class CheckGroupCodegen extends Codegen<CheckGroupResource> {
     context.registerCheckGroup(
       resource.id,
       resource.name,
-      this.program.generatedConstructFile(filename.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filename.fullPath)),
     )
   }
 
@@ -370,7 +370,7 @@ export class CheckGroupCodegen extends Codegen<CheckGroupResource> {
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

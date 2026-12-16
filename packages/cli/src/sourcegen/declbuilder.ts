@@ -1,5 +1,5 @@
 import { Comment } from './comment.js'
-import { Declaration, IdentifierDeclaration, VariableDeclarationOptions, VariableDeclaration, ExportDeclaration, LeadingCommentDeclaration, TrailingCommentDeclaration, ExportDeclarationOptions } from './decl.js'
+import { Declaration, IdentifierDeclaration, VariableDeclarationOptions, VariableDeclaration, ExportDeclaration, LeadingCommentDeclaration, TrailingCommentDeclaration, ExportDeclarationOptions, FollowingStatementDeclaration } from './decl.js'
 import { IdentifierValue } from './identifier.js'
 import { Value } from './value.js'
 
@@ -25,6 +25,12 @@ export class DeclarationBuilder {
 
   export (options?: ExportDeclarationOptions): this {
     this.#decl = new ExportDeclaration(this.#decl, options)
+    return this
+  }
+
+  /** Follows the declaration with `statement`, after a blank line (see `FollowingStatementDeclaration`). */
+  followedBy (statement: string): this {
+    this.#decl = new FollowingStatementDeclaration(this.#decl, statement)
     return this
   }
 

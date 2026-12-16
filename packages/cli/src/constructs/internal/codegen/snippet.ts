@@ -1,4 +1,7 @@
+import path from 'node:path'
+
 import { Parser } from '../../../services/check-parser/parser.js'
+import type { ProgramFile } from '../../../sourcegen/program.js'
 
 export class UnsupportedScriptError extends Error {}
 
@@ -60,4 +63,17 @@ export function parseSnippetDependencies (content: string, prefix = SNIPPET_PATH
   return dependencies
     .filter(({ importPath }) => importPath.startsWith(prefix))
     .map(({ importPath }) => importPath.slice(prefix.length))
+}
+
+/**
+ * The path of the file a script at `scriptPath` requires `snippetFile`
+ * through, `<directory of the script>/snippets/<file name>`, with `/`
+ * separators and no `./` segment. Undefined for a script at the root, whose
+ * `./snippets/` folder is the one the snippet file itself is in, so it
+ * needs no alias.
+ */
+export function snippetAliasPath (scriptPath: string, snippetFile: ProgramFile): string | undefined {
+  const posix = (filePath: string) => path.posix.normalize(filePath.replace(/\\/g, '/'))
+  const alias = path.posix.join(path.posix.dirname(posix(scriptPath)), 'snippets', snippetFile.basename)
+  return alias === posix(snippetFile.path) ? undefined : alias
 }

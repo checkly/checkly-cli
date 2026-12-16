@@ -85,7 +85,7 @@ export class StatusPageV3ComponentCodegen extends Codegen<StatusPageV3ComponentR
     context.registerStatusPageComponent(
       resource.id,
       resource.name,
-      this.program.generatedConstructFile(filePath.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filePath.fullPath)),
     )
   }
 

@@ -5,6 +5,7 @@ import { Comment } from './comment.js'
 import { Output } from './output.js'
 import { Value } from './value.js'
 import { Declaration } from './decl.js'
+import { quote } from './string.js'
 
 type Content = Comment | Declaration | Value
 
@@ -75,11 +76,13 @@ export class Program {
     return Array.from(this.#generatedConstructFiles)
   }
 
+  /** The path `generatedConstructFile(path)` gives its file, without creating it. */
+  constructFilePath (path: string): string {
+    return this.#shouldModifyPath(path) ? path + this.#options.constructFileSuffix + this.#ext : path
+  }
+
   generatedConstructFile (path: string): GeneratedFile {
-    if (this.#shouldModifyPath(path)) {
-      path += this.#options.constructFileSuffix
-      path += this.#ext
-    }
+    path = this.constructFilePath(path)
 
     let file = this.#generatedFiles.get(path)
     if (file === undefined) {
@@ -299,6 +302,16 @@ export class GeneratedFile extends ProgramFile {
     return imports.default
   }
 
+  /** Whether an import of the file binds `local`: a named import (under its alias, if any) or a default import. */
+  importBinds (local: string): boolean {
+    for (const imports of this.#moduleImports.values()) {
+      if (imports.default === local || imports.named.some(({ identifier, alias }) => (alias ?? identifier) === local)) {
+        return true
+      }
+    }
+    return false
+  }
+
   plainImport (from: string, options?: ImportOptions) {
     from = this.#processImportFrom(from, options)
 
@@ -311,17 +324,20 @@ export class GeneratedFile extends ProgramFile {
       relativeTo = path.dirname(this.path)
     }
     if (relativeTo !== undefined) {
-      from = path.relative(relativeTo, from)
-      if (!from.startsWith('.')) {
+      from = posixPath(path.relative(relativeTo, from))
+      // A path into a dot directory (`.checkly/alerts`) is relative too.
+      if (from !== '.' && from !== '..' && !from.startsWith('./') && !from.startsWith('../')) {
         from = `./${from}`
       }
-
-      from = posixPath(from)
     }
 
-    // Shouldn't have imports with .ts extensions.
-    if (from.endsWith('.ts') || from.endsWith('.js')) {
-      from = from.slice(0, -3)
+    // TypeScript resolves `.mts` and `.cts` files by the extension they
+    // compile to, and any of the others without one.
+    const extension = extname(from)
+    if (extension === '.mts' || extension === '.cts') {
+      from = from.slice(0, -extension.length) + extension.replace('t', 'j')
+    } else if (['.ts', '.js', '.tsx', '.jsx'].includes(extension)) {
+      from = from.slice(0, -extension.length)
     }
 
     return from
@@ -360,7 +376,7 @@ export class GeneratedFile extends ProgramFile {
         const items = sortNamedImports(imports.named).map(({ identifier, alias }) => {
           return alias === undefined ? identifier : `${identifier} as ${alias}`
         })
-        const from = `from '${pkg}'`
+        const from = `from ${quote(pkg)}`
         if (items.length === 0) {
           output.append(`import ${imports.default} ${from}`)
           output.endLine()
@@ -390,7 +406,7 @@ export class GeneratedFile extends ProgramFile {
       for (const pkg of this.#plainImports.values()) {
         output.append('import')
         output.significantWhitespace()
-        output.append(`'${pkg}'`)
+        output.append(quote(pkg))
         output.endLine()
       }
     }

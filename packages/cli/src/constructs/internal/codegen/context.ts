@@ -1,6 +1,6 @@
 import path, { dirname } from 'node:path'
 
-import { CaseFormat, GeneratedFile, IdentifierValue, cased } from '../../../sourcegen/index.js'
+import { CaseFormat, DeclarationBuilder, GeneratedFile, IdentifierValue, Value, cased, decl } from '../../../sourcegen/index.js'
 import { ProgramFile, StaticAuxiliaryFile } from '../../../sourcegen/program.js'
 import { isSafeSnippetFilename, parseSnippetDependencies } from './snippet.js'
 import type { ConstructExport } from '../../session.js'
@@ -21,6 +21,12 @@ export abstract class VariableLocator {
 
 export class GeneratedVariableLocator extends VariableLocator {
   file: GeneratedFile
+  /**
+   * How its file exports the variable, when the project declares it in a
+   * form other code must import accordingly (see `Context.importVariable`);
+   * absent for `export const <id>`.
+   */
+  exported?: OwnVariable
 
   constructor (id: IdentifierValue, file: GeneratedFile) {
     super(id, file.path)
@@ -31,16 +37,38 @@ export class GeneratedVariableLocator extends VariableLocator {
 /**
  * A construct another file of the project exports. `id` is the local name
  * generated code binds it to; `imported` is the name the file exports it by,
- * `'default'` for a default export.
+ * `'default'` for a default export; `own` is the variable its own file
+ * binds it to, which code generated for that file refers to it by. A
+ * construct `sameFileOnly` is a top-level variable its file does not
+ * export: only code generated for that same file can refer to it.
  */
 export class FriendVariableLocator extends VariableLocator {
   imported: string
+  own: IdentifierValue
+  sameFileOnly: boolean
 
-  constructor (id: IdentifierValue, filePath: string, imported: string) {
+  constructor (id: IdentifierValue, filePath: string, imported: string, own = id, sameFileOnly = false) {
     super(id, filePath)
     this.imported = imported
+    this.own = own
+    this.sameFileOnly = sameFileOnly
   }
 }
+
+/**
+ * The construct a project exports for a friend resource, as the codegens
+ * take it. `local` is the variable its own file binds it to, for a named
+ * export too when that differs from the export name. With `sameFileOnly`,
+ * it is a top-level variable its file does not export (see
+ * `FriendVariableLocator.sameFileOnly`), bound to `local`.
+ */
+export type FriendExport = ConstructExport & { sameFileOnly?: boolean }
+
+/**
+ * A path relative to a project's root as paths are compared and imported
+ * from: `/` separators, `.` and `..` segments resolved.
+ */
+const normalizedFilePath = (filePath: string): string => path.posix.normalize(filePath.replace(/\\/g, '/'))
 
 const CHECKLY_IMPORT_FILENAME_TAG_PREFIX = 'checkly-import-filename:'
 
@@ -267,6 +295,88 @@ export interface ContextOptions {
 export type PlaywrightConfigRelativeTo = 'generated-file' | { directory: string }
 
 /**
+ * The variable the project's code binds a construct to in its own file:
+ * `named`, declared as `export const <name>`, or with `local` as
+ * `const <local>` exported by `export { <local> as <name> }`; `default`,
+ * declared as `const <name>` and exported by `export default <name>`;
+ * `local`, declared as `const <name>` and not exported.
+ */
+export interface OwnVariable {
+  name: string
+  kind: 'named' | 'default' | 'local'
+  /** Only where it differs from `name`. */
+  local?: string
+}
+
+/**
+ * The files of the construct being generated that hold one of its scripts
+ * (see `Context.supportFilePath`): each a path relative to the root of the
+ * generated code, with `/` separators.
+ */
+export type SupportFileKind = 'script' | 'setupScript' | 'tearDownScript' | 'customCSS'
+
+/**
+ * Where the files of the construct being generated go when its project
+ * declares it: the scripts' stored paths (`script`, `setupScript`,
+ * `tearDownScript`), used as they are, and otherwise a file named after
+ * `stem` in `directory` (see `Context.supportFilePath`).
+ */
+export interface SupportFiles {
+  directory: string
+  stem: string
+  script?: string
+  setupScript?: string
+  tearDownScript?: string
+}
+
+/** A variable `Context.reserveDeclaredVariable` reserved for a construct no other generated code refers to. */
+class DeclaredVariableLocator extends VariableLocator {}
+
+/**
+ * How the project declares the construct being generated, set per resource
+ * with `Context.setDeclaration`. Paths are relative to the root of the
+ * generated code, with `/` separators.
+ */
+export interface ConstructDeclaration {
+  /**
+   * The file friend imports are resolved from (see
+   * `Context.importFriendVariable`); none uses no friend. With an import
+   * base but no `file`, the project's file declares no construct (a check's
+   * own spec), and friend imports are resolved from the file the construct
+   * is generated into instead, so that every import of that file is
+   * relative to the file itself.
+   */
+  importBase: string | undefined
+  /** The file the construct is generated into, as it is; absent, the codegen's own path. */
+  file?: string
+  /** The variable the construct is declared as (see `Context.exportConstruct`); absent, the codegen's own. */
+  variable?: OwnVariable
+  /** Where its script and style files go (see `Context.supportFilePath`); absent, the codegen's own paths. */
+  support?: SupportFiles
+  /**
+   * The folder a Playwright check suite's stored config path is relative
+   * to, relative to the root of the generated code: the deploying project's
+   * base path joined with the suite's working directory when the base path
+   * is known, else inferred only for a check whose `importBase` is one of
+   * its own files, from the part of that path its stored path leaves out.
+   * Joined with the suite's config path (see `Context.storedPathPrefix`);
+   * absent, the root.
+   */
+  storedPathPrefix?: string
+}
+
+/** The name and extension of a file `Context.supportFilePath` names after a construct's stem. */
+const SUPPORT_FILE_NAMES: Readonly<Record<SupportFileKind, { suffix: string, extension: string }>> = {
+  script: { suffix: '', extension: '.spec.ts' },
+  setupScript: { suffix: '-setup', extension: '.ts' },
+  tearDownScript: { suffix: '-teardown', extension: '.ts' },
+  customCSS: { suffix: '', extension: '.css' },
+}
+
+/** The variable a construct's own file refers to it by. */
+export const ownLocalOf = (variable: OwnVariable): string => variable.local ?? variable.name
+
+/**
  * The project-level check defaults of a `checkly.config`: the shared `checks`
  * section and the sections for browser and multi-step checks.
  */
@@ -442,28 +552,42 @@ export class Context {
 
   #reservedIdentifiersByFilePath = new Map<string, Map<string, VariableLocator>>()
 
+  /** The identifiers reserved in the generated file at `filePath`, by name; created empty on first use. */
+  #reservedIdentifiersOf (filePath: string): Map<string, VariableLocator> {
+    let fileVariables = this.#reservedIdentifiersByFilePath.get(filePath)
+    if (fileVariables === undefined) {
+      fileVariables = new Map<string, VariableLocator>()
+      this.#reservedIdentifiersByFilePath.set(filePath, fileVariables)
+    }
+    return fileVariables
+  }
+
+  /**
+   * Reserves `name`, the locator's own identifier by default, or the next
+   * numbered one free in the file. A name `taken` answers true for counts as
+   * held by something else.
+   */
   #reserveIdentifierForLocator (
     filePath: string,
     locator: VariableLocator,
+    name = locator.id.value,
+    taken: (name: string) => boolean = () => false,
   ): IdentifierValue {
-    const fileVariables = this.#reservedIdentifiersByFilePath.get(filePath)
-      ?? new Map<string, VariableLocator>()
+    const fileVariables = this.#reservedIdentifiersOf(filePath)
 
-    this.#reservedIdentifiersByFilePath.set(filePath, fileVariables)
-
-    const name = locator.id.value
+    const identifier = name === locator.id.value ? locator.id : new IdentifierValue(name)
 
     // First use? Let it through.
     const existingLocator = fileVariables.get(name)
-    if (existingLocator === undefined) {
+    if (existingLocator === undefined && !taken(name)) {
       fileVariables.set(name, locator)
-      return locator.id
+      return identifier
     }
 
     // If we're reserving an identifier for the same locator as earlier, let
     // it through. The same identifier will work for our purposes.
     if (existingLocator === locator) {
-      return locator.id
+      return identifier
     }
 
     // Nth use? Try to find the next available number, keeping in mind the
@@ -476,7 +600,7 @@ export class Context {
       const newName = `${name}${nth}`
 
       const existingLocator = fileVariables.get(newName)
-      if (existingLocator === undefined) {
+      if (existingLocator === undefined && !taken(newName)) {
         fileVariables.set(newName, locator)
         return new IdentifierValue(newName)
       }
@@ -567,28 +691,348 @@ export class Context {
     } while (true)
   }
 
-  importVariable (locator: GeneratedVariableLocator, file: GeneratedFile): IdentifierValue {
-    const reservedVariable = this.#reserveIdentifierForLocator(file.path, locator)
+  /** Unset until `setDeclaration` is called, for a context that resolves friends from the generated file. */
+  #importBase: { file: string | undefined } | undefined
 
-    file.namedImport(locator.id.value, locator.file.path, {
+  #declaration: ConstructDeclaration | undefined
+
+  /**
+   * Sets how the project declares the construct of the resource being
+   * generated, or with `undefined` that it declares none, for a caller that
+   * generates code standing in for the project's own (the export entries,
+   * never `checkly import`). A caller generating several resources sets it
+   * around each one's `prepare` and `gencode` and resets it after.
+   *
+   * `importBase` is the file the code stands for, relative to the root
+   * friends' files are relative to, which friend imports are resolved from
+   * (see `importFriendVariable`); without one, no friend is referred to by
+   * its variable. Never called, as by `checkly import`, whose friends' files
+   * and generated files share one root, friends are resolved from the
+   * generated file itself. `file`, `variable` and `support` place the
+   * construct and its files and name its variable (`constructFilePath`,
+   * `exportConstruct`, `supportFilePath`).
+   *
+   * The declaration belongs to the context, not to a generated file: it
+   * holds because a resource's construct is prepared and rendered
+   * synchronously in its own `prepare` and `gencode`. A codegen that
+   * generated one resource's code while another's runs would place and
+   * resolve it from the wrong declaration.
+   */
+  setDeclaration (declaration: ConstructDeclaration | undefined): void {
+    this.#declaration = declaration
+    const fromConstructFile = declaration?.importBase !== undefined && declaration.file === undefined
+    this.#importBase = fromConstructFile ? undefined : { file: declaration?.importBase }
+  }
+
+  /** The declared `storedPathPrefix` (`setDeclaration`), or `''`. */
+  get storedPathPrefix (): string {
+    return this.#declaration?.storedPathPrefix ?? ''
+  }
+
+  /** The path of the construct file being generated: the declared one (`setDeclaration`), else `generated`. */
+  constructFilePath (generated: string): string {
+    return this.#declaration?.file ?? generated
+  }
+
+  /**
+   * The content each support file path `supportFilePath` handed out holds,
+   * by normalized path; `undefined` for one whose content is not known,
+   * which no other file may share.
+   */
+  #supportFileContents = new Map<string, string | undefined>()
+
+  /**
+   * The path of a file holding one of the construct's scripts or its
+   * stylesheet: with a declaration (`setDeclaration`) that has `support`,
+   * the stored path of the script, unless `options.stored` is false (a
+   * script taken from a snippet has none), else a file named after the
+   * stem in the declared directory (`<stem>.spec.ts`, `<stem>-setup.ts`,
+   * `<stem>-teardown.ts`, `<stem>.css`), with a counter before the
+   * extension (`<stem>-2.spec.ts`) where this method handed that path out
+   * already or it would be the construct file itself. Without one,
+   * `generated()`, the codegen's own path.
+   *
+   * Every path it hands out is recorded with `options.content`, the text
+   * the file will hold: a stored path another check's file already takes
+   * is used again only for the same content (two checks sharing one setup
+   * script), and the check falls back to a file named after its own stem
+   * otherwise, so that neither file overwrites the other.
+   */
+  supportFilePath (
+    kind: SupportFileKind,
+    generated: () => string,
+    options: { stored?: boolean, content?: string } = {},
+  ): string {
+    const declaration = this.#declaration
+    const support = declaration?.support
+    if (support === undefined) {
+      return generated()
+    }
+    const { content } = options
+    const stored = kind === 'customCSS' || options.stored === false ? undefined : support[kind]
+    if (stored !== undefined) {
+      const key = normalizedFilePath(stored)
+      const held = this.#supportFileContents
+      if (!held.has(key) || (content !== undefined && held.get(key) === content)) {
+        held.set(key, content)
+        return stored
+      }
+    }
+    const { suffix, extension } = SUPPORT_FILE_NAMES[kind]
+    for (let nth = 1; ; nth += 1) {
+      const name = `${support.stem}${suffix}${nth === 1 ? '' : `-${nth}`}${extension}`
+      const candidate = normalizedFilePath(path.posix.join(support.directory, name))
+      const isConstructFile = declaration?.file !== undefined && candidate === normalizedFilePath(declaration.file)
+      if (!isConstructFile && !this.#supportFileContents.has(candidate)) {
+        this.#supportFileContents.set(candidate, content)
+        return candidate
+      }
+    }
+  }
+
+  /** The pointer each file holds, by normalized path; `null` for a file recorded with more than one. */
+  #propertiesByFilePath = new Map<string, string | null>()
+
+  /**
+   * Records that the file at `filePath` holds the property of the resource
+   * at `pointer` (an RFC 6901 pointer into its payload, such as `/script`),
+   * for a caller that tells a resource's files apart (see `propertyOfFile`).
+   */
+  registerPropertyFile (filePath: string, pointer: string): void {
+    const key = normalizedFilePath(filePath)
+    const recorded = this.#propertiesByFilePath.get(key)
+    this.#propertiesByFilePath.set(key, recorded === undefined || recorded === pointer ? pointer : null)
+  }
+
+  /**
+   * The pointer of the property the file at `filePath` holds, if registered
+   * (`registerPropertyFile`): none for a file shared by properties under
+   * different pointers (one script serving as a check's setup and
+   * another's teardown), which holds no single property.
+   */
+  propertyOfFile (filePath: string): string | undefined {
+    return this.#propertiesByFilePath.get(normalizedFilePath(filePath)) ?? undefined
+  }
+
+  /**
+   * The name a construct's variable is registered under: the declared
+   * variable's (`setDeclaration`), as its own file refers to it, else
+   * `name`. Called by the `register*` methods of the construct types a
+   * declaration names a variable of.
+   */
+  #ownVariableName (name: VariableName): VariableName {
+    const variable = this.#declaration?.variable
+    return variable === undefined ? name : { identifier: ownLocalOf(variable) }
+  }
+
+  /**
+   * Records how the declared variable (`setDeclaration`) is exported on the
+   * locator registered under its name, for other generated files to import
+   * it accordingly (see `importVariable`). A locator that did not get the
+   * declared name is exported as `export const <id>` (see `exportConstruct`).
+   */
+  #markExported (locator: GeneratedVariableLocator): void {
+    const variable = this.#declaration?.variable
+    if (variable !== undefined && locator.id.value === ownLocalOf(variable)
+      && !(variable.kind === 'named' && variable.local === undefined)) {
+      locator.exported = variable
+    }
+  }
+
+  /**
+   * Makes the declaration of the construct bound to `id` export it as the
+   * project's code does (`setDeclaration`): `export const <name>`, or
+   * `const <name>` followed by `export default <name>` or
+   * `export { <local> as <name> }`, or not at all for a variable its file
+   * does not export. A variable not bound to the declared name, and any
+   * without a declaration, is exported as `export const <id>`.
+   */
+  exportConstruct (builder: DeclarationBuilder, id: IdentifierValue): void {
+    const variable = this.#declaration?.variable
+    if (variable === undefined || id.value !== ownLocalOf(variable)) {
+      builder.export()
+      return
+    }
+    switch (variable.kind) {
+      case 'named':
+        if (variable.local === undefined) {
+          builder.export()
+        } else {
+          builder.followedBy(`export { ${variable.local} as ${variable.name} }`)
+        }
+        return
+      case 'default':
+        builder.followedBy(`export default ${variable.name}`)
+        return
+      case 'local':
+        return
+    }
+  }
+
+  /** The variables `reserveDeclaredVariable` reserved, by the declaration they were reserved for. */
+  #declaredVariables = new WeakMap<ConstructDeclaration, DeclaredVariableLocator>()
+
+  /**
+   * Reserves in the file at `filePath` the variable the current declaration
+   * (`setDeclaration`) names, for `declareConstruct` to declare the
+   * construct under, before any construct is generated: the declaration of
+   * a construct no other generated code refers to then keeps its name
+   * against a reference that another resource generated into the same file
+   * earlier would bind, which is imported under an alias instead. Called
+   * while preparing, as the `register*` methods reserve the variables of
+   * the constructs other code refers to.
+   */
+  reserveDeclaredVariable (filePath: string): void {
+    const declaration = this.#declaration
+    const variable = declaration?.variable
+    if (declaration === undefined || variable === undefined) {
+      return
+    }
+    this.releaseDeclaredVariable(declaration)
+    const locator = new DeclaredVariableLocator(new IdentifierValue(ownLocalOf(variable)), filePath)
+    locator.id = this.#reserveIdentifierForLocator(filePath, locator)
+    this.#declaredVariables.set(declaration, locator)
+  }
+
+  /** Gives up what `reserveDeclaredVariable` reserved for `declaration`, for a resource that failed to generate. */
+  releaseDeclaredVariable (declaration: ConstructDeclaration): void {
+    const locator = this.#declaredVariables.get(declaration)
+    if (locator !== undefined) {
+      this.#releaseIdentifier(locator)
+      this.#declaredVariables.delete(declaration)
+    }
+  }
+
+  /**
+   * Adds to `file` the construct `value` builds, for a construct type no
+   * other generated code refers to (a check, a dashboard, a maintenance
+   * window, a status page automation rule). With a declared variable
+   * (`setDeclaration`), the construct is declared under it and exported as
+   * the project's code does (`exportConstruct`), its identifier reserved by
+   * `reserveDeclaredVariable` or, without that, before `value` is built: a
+   * reference to another construct that would take the same name is
+   * imported under an alias instead. A name the file holds already, or that
+   * one of its imports binds (a class or helper from `checkly/constructs`, a
+   * secret), cannot be aliased: the construct then takes the next numbered
+   * name and is exported under it. Should building `value` fail, the
+   * reservation is given up. Without a declared variable the construct is
+   * added as a bare expression statement, as `checkly import` writes it.
+   *
+   * A known limit: a construct generated into the same file later that
+   * imports a class or helper of `checkly/constructs` by this construct's
+   * name binds it a second time, since those imports take no alias. Code
+   * declaring a construct under such a name would have to import the
+   * package by namespace, which generated code does not.
+   */
+  declareConstruct (file: GeneratedFile, value: () => Value): void {
+    const declaration = this.#declaration
+    const variable = declaration?.variable
+    if (declaration === undefined || variable === undefined) {
+      file.section(value())
+      return
+    }
+    const name = ownLocalOf(variable)
+    const importBinds = (candidate: string) => file.importBinds(candidate)
+    let locator = this.#declaredVariables.get(declaration)
+    if (locator === undefined || locator.filePath !== file.path) {
+      this.releaseDeclaredVariable(declaration)
+      locator = new DeclaredVariableLocator(new IdentifierValue(name), file.path)
+      locator.id = this.#reserveIdentifierForLocator(file.path, locator, name, importBinds)
+      this.#declaredVariables.set(declaration, locator)
+    }
+    let built: Value
+    try {
+      built = value()
+    } catch (err) {
+      this.releaseDeclaredVariable(declaration)
+      throw err
+    }
+    // An import the construct needed may bind the name by now.
+    if (importBinds(locator.id.value)) {
+      this.#releaseIdentifier(locator)
+      locator.id = this.#reserveIdentifierForLocator(file.path, locator, name, importBinds)
+    }
+    const id = locator.id
+    file.section(decl(id, builder => {
+      builder.variable(built)
+      this.exportConstruct(builder, id)
+    }))
+  }
+
+  /**
+   * A reference from `file` to a construct generated in this run: the
+   * variable as it is when `file` declares it, else an import of it from
+   * its file, as that file exports it (`GeneratedVariableLocator.exported`):
+   * its default export, or its export name for one exported under another
+   * name, bound to that name or an alias where `file` holds it already. A
+   * variable its file does not export cannot be imported:
+   * `MissingContextVariableMappingError`, which the callers answer with the
+   * next way to refer to the resource.
+   */
+  importVariable (locator: GeneratedVariableLocator, file: GeneratedFile): IdentifierValue {
+    if (locator.file === file) {
+      return this.#reserveExactIdentifier(file.path, locator.id, locator)
+    }
+    const exported = locator.exported
+    if (exported?.kind === 'local') {
+      throw new MissingContextVariableMappingError()
+    }
+    const importBase = this.#importBase === undefined ? file.path : this.#importBase.file
+    if (importBase !== undefined) {
+      this.#reserveImportBaseFriends(file.path, importBase)
+    }
+    const importedName = exported === undefined ? locator.id.value : exported.name
+    const reservedVariable = this.#reserveIdentifierForLocator(file.path, locator, importedName)
+
+    if (exported?.kind === 'default') {
+      const bound = file.defaultImport(reservedVariable.value, locator.file.path, {
+        relativeTo: dirname(file.path),
+      })
+      return bound === reservedVariable.value ? reservedVariable : new IdentifierValue(bound)
+    }
+
+    file.namedImport(importedName, locator.file.path, {
       relativeTo: dirname(file.path),
-      alias: reservedVariable === locator.id ? undefined : reservedVariable.value,
+      alias: reservedVariable.value === importedName ? undefined : reservedVariable.value,
     })
 
     return reservedVariable
   }
 
+  /**
+   * A reference to a friend construct from `file`, resolved from the import
+   * base (`setDeclaration`, else `file` itself): an import relative to the base's directory, or,
+   * for a friend declared in the base itself, its variable as it is, with no
+   * import. Such a variable cannot be renamed, so when `file` binds its name
+   * to something else already, when the friend is a variable only its own
+   * file can use but the base is another file, and when the base is set to
+   * none, there is no reference: `MissingContextVariableMappingError`, which the
+   * callers answer with the next way to refer to the resource.
+   */
   importFriendVariable (locator: FriendVariableLocator, file: GeneratedFile): IdentifierValue {
+    const importBase = this.#importBase === undefined ? file.path : this.#importBase.file
+    if (importBase === undefined) {
+      throw new MissingContextVariableMappingError()
+    }
+    this.#reserveImportBaseFriends(file.path, importBase)
+
+    if (normalizedFilePath(locator.filePath) === normalizedFilePath(importBase)) {
+      return this.#reserveExactIdentifier(file.path, locator.own, locator)
+    }
+    if (locator.sameFileOnly) {
+      throw new MissingContextVariableMappingError()
+    }
+
     const reservedVariable = this.#reserveIdentifierForLocator(file.path, locator)
 
     if (locator.imported === 'default') {
       const bound = file.defaultImport(reservedVariable.value, locator.filePath, {
-        relativeTo: dirname(file.path),
+        relativeTo: dirname(importBase),
       })
       return bound === reservedVariable.value ? reservedVariable : new IdentifierValue(bound)
     } else {
       file.namedImport(locator.imported, locator.filePath, {
-        relativeTo: dirname(file.path),
+        relativeTo: dirname(importBase),
         alias: reservedVariable === locator.id ? undefined : reservedVariable.value,
       })
     }
@@ -596,16 +1040,69 @@ export class Context {
     return reservedVariable
   }
 
+  /** Reserves `identifier` in the file as it is; `MissingContextVariableMappingError` when something else holds it. */
+  #reserveExactIdentifier (filePath: string, identifier: IdentifierValue, locator: VariableLocator): IdentifierValue {
+    const fileVariables = this.#reservedIdentifiersOf(filePath)
+    const existing = fileVariables.get(identifier.value)
+    if (existing !== undefined && existing !== locator) {
+      throw new MissingContextVariableMappingError()
+    }
+    fileVariables.set(identifier.value, locator)
+    return identifier
+  }
+
+  /** The generated files and import bases `#reserveImportBaseFriends` has reserved for. */
+  #importBaseFriendsReserved = new Set<string>()
+
+  /**
+   * Reserves in the generated file the variables of every friend declared in
+   * the import base, before anything is imported into it: code standing in
+   * for the base refers to those by their names as they are, so an import
+   * that would bind one of them takes an alias instead (`slack as slack2`),
+   * whichever reference renders first. A name the file holds already stays
+   * with its holder.
+   */
+  #reserveImportBaseFriends (filePath: string, importBase: string): void {
+    const base = normalizedFilePath(importBase)
+    const key = `${filePath}\0${base}`
+    if (this.#importBaseFriendsReserved.has(key)) {
+      return
+    }
+    this.#importBaseFriendsReserved.add(key)
+    const fileVariables = this.#reservedIdentifiersOf(filePath)
+    for (const locator of this.#friendLocators()) {
+      if (normalizedFilePath(locator.filePath) === base && !fileVariables.has(locator.own.value)) {
+        fileVariables.set(locator.own.value, locator)
+      }
+    }
+  }
+
+  * #friendLocators (): Iterable<FriendVariableLocator> {
+    yield* this.#alertChannelFriendVariablesByPhysicalId.values()
+    yield* this.#checkGroupFriendVariablesByPhysicalId.values()
+    yield* this.#privateLocationFriendVariablesByPhysicalId.values()
+    yield* this.#statusPageServiceFriendVariablesByPhysicalId.values()
+    yield* this.#statusPageFriendVariablesByPhysicalId.values()
+    yield* this.#statusPageComponentFriendVariablesByPhysicalId.values()
+  }
+
   /**
    * A locator for a friend `type` construct, bound under its export name, or
    * for a default export under `friend.local`, else a name derived from its
-   * logical id.
+   * logical id. Its own file knows it by `friend.local` where given.
    */
-  #friendLocator (type: keyof typeof VARIABLE_BASES, friend: ConstructExport): FriendVariableLocator {
+  #friendLocator (type: keyof typeof VARIABLE_BASES, friend: FriendExport): FriendVariableLocator {
     const local = friend.exportName === 'default'
       ? friend.local ?? constructVariableName(type, undefined, friend.logicalId)
       : friend.exportName
-    return new FriendVariableLocator(new IdentifierValue(local), friend.filePath, friend.exportName)
+    const id = new IdentifierValue(local)
+    return new FriendVariableLocator(
+      id,
+      friend.filePath,
+      friend.exportName,
+      friend.local !== undefined && friend.local !== local ? new IdentifierValue(friend.local) : id,
+      friend.sameFileOnly ?? false,
+    )
   }
 
   /**
@@ -614,16 +1111,22 @@ export class Context {
    * name is then free to be the one the old registration held.
    */
   releaseVariable (locator: GeneratedVariableLocator): void {
-    const reserved = this.#reservedIdentifiersByFilePath.get(locator.file.path)
+    this.#releaseIdentifier(locator)
+  }
+
+  /** Gives up the identifier the locator holds in its file, if it still holds it. */
+  #releaseIdentifier (locator: VariableLocator): void {
+    const reserved = this.#reservedIdentifiersByFilePath.get(locator.filePath)
     if (reserved?.get(locator.id.value) === locator) {
       reserved.delete(locator.id.value)
     }
   }
 
   registerCheckGroup (physicalId: number, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {
-    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['check-group'], name))
+    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['check-group'], this.#ownVariableName(name)))
     const locator = new GeneratedVariableLocator(preferredId, file)
     locator.id = this.#reserveIdentifierForLocator(file.path, locator)
+    this.#markExported(locator)
     this.#checkGroupVariablesByPhysicalId.set(physicalId, locator)
     return locator
   }
@@ -636,7 +1139,7 @@ export class Context {
     return locator
   }
 
-  registerFriendCheckGroup (physicalId: number, friend: ConstructExport): FriendVariableLocator {
+  registerFriendCheckGroup (physicalId: number, friend: FriendExport): FriendVariableLocator {
     const locator = this.#friendLocator('check-group', friend)
     this.#checkGroupFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
@@ -651,9 +1154,10 @@ export class Context {
   }
 
   registerAlertChannel (physicalId: number, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {
-    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['alert-channel'], name))
+    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['alert-channel'], this.#ownVariableName(name)))
     const locator = new GeneratedVariableLocator(preferredId, file)
     locator.id = this.#reserveIdentifierForLocator(file.path, locator)
+    this.#markExported(locator)
     this.#alertChannelVariablesByPhysicalId.set(physicalId, locator)
     return locator
   }
@@ -666,7 +1170,7 @@ export class Context {
     return locator
   }
 
-  registerFriendAlertChannel (physicalId: number, friend: ConstructExport): FriendVariableLocator {
+  registerFriendAlertChannel (physicalId: number, friend: FriendExport): FriendVariableLocator {
     const locator = this.#friendLocator('alert-channel', friend)
     this.#alertChannelFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
@@ -681,9 +1185,10 @@ export class Context {
   }
 
   registerPrivateLocation (physicalId: string, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {
-    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['private-location'], name))
+    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['private-location'], this.#ownVariableName(name)))
     const locator = new GeneratedVariableLocator(preferredId, file)
     locator.id = this.#reserveIdentifierForLocator(file.path, locator)
+    this.#markExported(locator)
     this.#privateLocationVariablesByPhysicalId.set(physicalId, locator)
     return locator
   }
@@ -696,7 +1201,7 @@ export class Context {
     return locator
   }
 
-  registerFriendPrivateLocation (physicalId: string, friend: ConstructExport): FriendVariableLocator {
+  registerFriendPrivateLocation (physicalId: string, friend: FriendExport): FriendVariableLocator {
     const locator = this.#friendLocator('private-location', friend)
     this.#privateLocationFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
@@ -792,9 +1297,10 @@ export class Context {
   }
 
   registerStatusPageService (physicalId: string, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {
-    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['status-page-service'], name))
+    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['status-page-service'], this.#ownVariableName(name)))
     const locator = new GeneratedVariableLocator(preferredId, file)
     locator.id = this.#reserveIdentifierForLocator(file.path, locator)
+    this.#markExported(locator)
     this.#statusPageServiceVariablesByPhysicalId.set(physicalId, locator)
     return locator
   }
@@ -807,7 +1313,7 @@ export class Context {
     return locator
   }
 
-  registerFriendStatusPageService (physicalId: string, friend: ConstructExport): FriendVariableLocator {
+  registerFriendStatusPageService (physicalId: string, friend: FriendExport): FriendVariableLocator {
     const locator = this.#friendLocator('status-page-service', friend)
     this.#statusPageServiceFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
@@ -822,9 +1328,10 @@ export class Context {
   }
 
   registerStatusPage (physicalId: string, name: VariableName, file: GeneratedFile): GeneratedVariableLocator {
-    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['status-page'], name))
+    const preferredId = new IdentifierValue(variableFor(VARIABLE_BASES['status-page'], this.#ownVariableName(name)))
     const locator = new GeneratedVariableLocator(preferredId, file)
     locator.id = this.#reserveIdentifierForLocator(file.path, locator)
+    this.#markExported(locator)
     this.#statusPageVariablesByPhysicalId.set(physicalId, locator)
     return locator
   }
@@ -837,7 +1344,7 @@ export class Context {
     return locator
   }
 
-  registerFriendStatusPage (physicalId: string, friend: ConstructExport): FriendVariableLocator {
+  registerFriendStatusPage (physicalId: string, friend: FriendExport): FriendVariableLocator {
     const locator = this.#friendLocator('status-page', friend)
     this.#statusPageFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator
@@ -885,7 +1392,7 @@ export class Context {
     return locator
   }
 
-  registerFriendStatusPageComponent (physicalId: string, friend: ConstructExport): FriendVariableLocator {
+  registerFriendStatusPageComponent (physicalId: string, friend: FriendExport): FriendVariableLocator {
     const locator = this.#friendLocator('status-page-component', friend)
     this.#statusPageComponentFriendVariablesByPhysicalId.set(physicalId, locator)
     return locator

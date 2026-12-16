@@ -34,7 +34,7 @@ export class PhoneCallAlertChannelCodegen extends Codegen<PhoneCallAlertChannelR
     context.registerAlertChannel(
       resource.id,
       name ? `${name} phone call` : fallbackName,
-      this.program.generatedConstructFile(filename.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filename.fullPath)),
     )
   }
 
@@ -61,7 +61,7 @@ export class PhoneCallAlertChannelCodegen extends Codegen<PhoneCallAlertChannelR
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

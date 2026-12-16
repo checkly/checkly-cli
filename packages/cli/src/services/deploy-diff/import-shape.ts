@@ -415,15 +415,32 @@ export function isDeployedRelation (resource: Resource): boolean {
  * whose `prepare()` registers them on the codegen context. A subscription
  * switched off is left out: the codegen has no spelling for one, and would
  * render it as subscribed.
+ *
+ * Given `alertChannelIds` (the channels the parent's last deploy left it
+ * subscribed to), the subscriptions are built from those ids instead, each
+ * active and on the parent `before.id` names, beside the assignments
+ * `before` carries.
  */
-export function relationResourcesFromBefore (type: string, before: Record<string, unknown>): Resource[] {
+export function relationResourcesFromBefore (
+  type: string,
+  before: Record<string, unknown>,
+  alertChannelIds?: readonly (string | number)[],
+): Resource[] {
   const kinds = RELATIONS[type]
   if (!kinds) {
     return []
   }
   const rows = (key: string): RelationRow[] => (Array.isArray(before[key]) ? (before[key] as RelationRow[]) : [])
+  const subscriptions: RelationRow[] = alertChannelIds === undefined
+    ? rows('alertChannelSubscriptions')
+    : alertChannelIds.map(alertChannelId => ({
+        id: `deployed-${alertChannelId}`,
+        alertChannelId,
+        [kinds.parentKey]: before.id as string | number,
+        activated: true,
+      }))
   return inTargetOrder([
-    ...rows('alertChannelSubscriptions').filter(row => row.activated !== false).map(row => ({
+    ...subscriptions.filter(row => row.activated !== false).map(row => ({
       type: kinds.subscription,
       logicalId: `${DEPLOYED_RELATION}${kinds.subscription}:${row.id}`,
       payload: row,
@@ -434,6 +451,28 @@ export function relationResourcesFromBefore (type: string, before: Record<string
       payload: row,
     })),
   ])
+}
+
+/**
+ * Whether the alert channels a check or check group is subscribed to now
+ * (the active `alertChannelSubscriptions` rows of its import-format
+ * payload) differ, as a set of ids, from `alertChannelIds`. Always false for
+ * any other type.
+ */
+export function subscriptionsMoved (
+  type: string,
+  before: Record<string, unknown>,
+  alertChannelIds: readonly (string | number)[],
+): boolean {
+  if (!RELATIONS[type]) {
+    return false
+  }
+  const now = new Set(relationResourcesFromBefore(type, before)
+    .map(resource => (resource.payload as RelationRow).alertChannelId)
+    .filter(id => id !== undefined)
+    .map(String))
+  const then = new Set(alertChannelIds.map(String))
+  return now.size !== then.size || [...now].some(id => !then.has(id))
 }
 
 export interface AfterRelationsInput {

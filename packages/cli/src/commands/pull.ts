@@ -154,6 +154,7 @@ export default class Pull extends AuthCommand {
     const archive = await bundler.finalize()
     bundler.updateMarker(archive.archiveFile)
 
+    // Without construct variables on purpose: a preview stores nothing, and only a deploy keeps them.
     const payload = { ...projectBundle.synthesize({ repoRoot }), repoInfo }
     if (!payload.resources.length) {
       throw new Error('Failed to pull changes into your project. Unable to find constructs in it.\n'

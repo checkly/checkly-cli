@@ -46,11 +46,11 @@ export class DashboardCodegen extends Codegen<DashboardResource> {
       unique: true,
     })
 
-    const file = this.program.generatedConstructFile(filePath.fullPath)
+    const file = this.program.generatedConstructFile(context.constructFilePath(filePath.fullPath))
 
     file.namedImport(construct, 'checkly/constructs')
 
-    file.section(expr(ident(construct), builder => {
+    context.declareConstruct(file, () => expr(ident(construct), builder => {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {
@@ -136,7 +136,11 @@ export class DashboardCodegen extends Codegen<DashboardResource> {
           if (resource.customCSS) {
             const content = resource.customCSS
             builder.object('customCSS', builder => {
-              const cssFile = this.program.staticStyleFile(`${file.dirname}/style`, content)
+              const cssFile = this.program.staticStyleFile(
+                context.supportFilePath('customCSS', () => `${file.dirname}/style`, { content }),
+                content,
+              )
+              context.registerPropertyFile(cssFile.path, '/customCSS')
               builder.string('entrypoint', file.relativePath(cssFile))
             })
           }

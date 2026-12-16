@@ -26,11 +26,11 @@ export class HeartbeatMonitorCodegen extends Codegen<HeartbeatMonitorResource> {
       unique: true,
     })
 
-    const file = this.program.generatedConstructFile(filePath.fullPath)
+    const file = this.program.generatedConstructFile(context.constructFilePath(filePath.fullPath))
 
     file.namedImport('HeartbeatMonitor', 'checkly/constructs')
 
-    file.section(expr(ident('HeartbeatMonitor'), builder => {
+    context.declareConstruct(file, () => expr(ident('HeartbeatMonitor'), builder => {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {

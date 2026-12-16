@@ -40,7 +40,7 @@ export class PagerdutyAlertChannelCodegen extends Codegen<PagerdutyAlertChannelR
     context.registerAlertChannel(
       resource.id,
       prefix ? `${prefix} pagerduty` : fallbackName,
-      this.program.generatedConstructFile(filename.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filename.fullPath)),
     )
   }
 
@@ -71,7 +71,7 @@ export class PagerdutyAlertChannelCodegen extends Codegen<PagerdutyAlertChannelR
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

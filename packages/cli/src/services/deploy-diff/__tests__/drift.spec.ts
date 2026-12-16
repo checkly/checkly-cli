@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { DiffChange } from '../../../rest/projects.js'
 import { SINGLE_RETRY_ELSEWHERE } from '../../../constructs/internal/default-retry-strategy.js'
-import { deployedSide, spelledOutFromDifference } from '../drift.js'
+import { deployedSide, renderDriftDiff, spelledOutFromDifference } from '../drift.js'
 import { idKey, MASK } from '../import-shape.js'
 
 /**
@@ -678,5 +678,46 @@ describe('spelledOutFromDifference', () => {
     })
     expect(unknown).toEqual([])
     expect([...REVIEWED_CALLS].filter(call => !calls.includes(call))).toEqual([])
+  })
+})
+
+describe('renderDriftDiff with the deployed alert channel subscriptions', () => {
+  const RACK = 'bbbbbbbb-0000-4000-8000-000000000002'
+  const current = check({
+    // A request the codegen can render: the shared fixture holds only what the deployed side needs.
+    request: { ...(check().request as Record<string, unknown>), method: 'GET' },
+    alertChannelSubscriptions: [{ id: 1, alertChannelId: 8, checkId: 'chk-uuid', activated: true }],
+    privateLocationAssignments: [{ id: 5, privateLocationId: RACK, checkId: 'chk-uuid' }],
+  })
+  const render = (deployed: unknown, deployedAlertChannelIds?: readonly number[]) => renderDriftDiff({
+    entry: { type: 'check', logicalId: 'orders-api', action: 'UPDATE', changes: [], before: current, redactions: [] },
+    deployed,
+    ids,
+    projectDefaults: undefined,
+    context: Infinity,
+    deployedAlertChannelIds,
+  })
+  const text = (lines: ReturnType<typeof renderDriftDiff>) =>
+    lines.map(line => `${line.kind} ${'text' in line ? line.text : ''}`)
+
+  it('draws the moved channels and keeps the current private locations on both sides', () => {
+    const lines = text(render(deployedCheck(), [7]))
+    expect(lines.filter(line => /^(add|remove) /.test(line))).toEqual([
+      'remove     AlertChannel.fromId(7),',
+      'add     AlertChannel.fromId(8),',
+    ])
+    expect(lines).toContain(`context     PrivateLocation.fromId('${RACK}'),`)
+  })
+
+  it('draws nothing when the channels did not move or are not given', () => {
+    expect(render(deployedCheck(), [8])).toEqual([])
+    expect(render(deployedCheck())).toEqual([])
+  })
+
+  it('notes the moved channels when the resource cannot be rendered', () => {
+    expect(text(render(null, [7]))).toEqual([
+      'reason (the resource as deployed is not available)',
+      'note /alertChannels: changed',
+    ])
   })
 })

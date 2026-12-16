@@ -344,19 +344,30 @@ export function isChecklyRequire (node: Node | null | undefined): boolean {
 /** A name that can be written as an identifier: a variable, or an object key without quotes. */
 export const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
 
-/** The names `checkly/constructs` exports for a construct's class; empty for a class of the user's own. */
-export function exportedNamesOf (construct: Construct): Set<string> {
-  const names = new Set<string>()
-  for (const [name, value] of Object.entries(constructs)) {
-    if (value === construct.constructor) {
-      names.add(name)
+/**
+ * The names `checkly/constructs` exports for a construct's class; empty for a
+ * class of the user's own. One set per class, shared by every caller.
+ */
+export function exportedNamesOf (construct: Construct): ReadonlySet<string> {
+  let names = exportedNamesByClass.get(construct.constructor)
+  if (names === undefined) {
+    const found = new Set<string>()
+    for (const [name, value] of Object.entries(constructs)) {
+      if (value === construct.constructor) {
+        found.add(name)
+      }
     }
+    names = found
+    exportedNamesByClass.set(construct.constructor, names)
   }
   return names
 }
 
+/** `exportedNamesOf` by class: the names `checkly/constructs` exports never change. */
+const exportedNamesByClass = new WeakMap<object, ReadonlySet<string>>()
+
 /** Whether a node is `new <Class>('<logicalId>', …)` of a class one of `locals` is bound to. */
-function isConstructCall (
+export function isConstructCall (
   node: Node | null | undefined,
   locals: ReadonlySet<string>,
   logicalId: string,
@@ -483,8 +494,10 @@ export function findConstructDeclaration (
   logicalId: string,
   exportedNames: ReadonlySet<string>,
 ): ConstructDeclaration | undefined {
-  const locals = checklyBindings(program, exportedNames)
-  return findTopLevelDeclaration(program, init => isConstructCall(init, locals, logicalId))
+  const index = declarationIndexOf(program)
+  const locals = index.bindings(exportedNames)
+  const found = (index.byLogicalId().get(logicalId) ?? []).filter(({ init }) => locals.has(init.callee.name))
+  return found.length === 1 ? found[0].declaration : undefined
 }
 
 /** A top-level variable declaration of a construct: its name, whether `export const` declares it, and where its declarator ends. */
@@ -494,12 +507,38 @@ export interface ConstructDeclaration {
   end: number
 }
 
-/** The one top-level variable declaration whose initialiser `matches`; none when there is none or several. */
-function findTopLevelDeclaration (
-  program: TSESTree.Program,
-  matches: (init: Node | null) => boolean,
-): ConstructDeclaration | undefined {
-  const found: ConstructDeclaration[] = []
+/** A top-level declarator binding an identifier, with the value it is initialised with. */
+interface TopLevelDeclarator {
+  init: Node | null
+  declaration: ConstructDeclaration
+}
+
+/** A `new <Identifier>('<string>', …)`: the shape `isConstructCall` matches, whatever the class is bound to. */
+type ConstructCallShape = TSESTree.NewExpression & { callee: TSESTree.Identifier }
+
+/**
+ * What the declaration lookups read of a program, gathered once however many
+ * constructs are looked up in it: its top-level declarators, those of them
+ * initialised with a construct call by the call's logical id, and the
+ * checkly bindings per set of exported names. A lookup then makes no pass
+ * over the program, so reading the declarations of every construct of a
+ * file stays linear in its size.
+ */
+interface DeclarationIndex {
+  declarators: readonly TopLevelDeclarator[]
+  byLogicalId: () => ReadonlyMap<string, ReadonlyArray<TopLevelDeclarator & { init: ConstructCallShape }>>
+  bindings: (exportedNames: ReadonlySet<string>) => ReadonlySet<string>
+}
+
+/** Keyed by the program, which is never changed once parsed: an edited file is parsed again. */
+const declarationIndexes = new WeakMap<TSESTree.Program, DeclarationIndex>()
+
+function declarationIndexOf (program: TSESTree.Program): DeclarationIndex {
+  const cached = declarationIndexes.get(program)
+  if (cached !== undefined) {
+    return cached
+  }
+  const declarators: TopLevelDeclarator[] = []
   for (const statement of program.body) {
     const exported = statement.type === 'ExportNamedDeclaration'
     const declaration = exported ? statement.declaration : statement
@@ -507,12 +546,57 @@ function findTopLevelDeclaration (
       continue
     }
     for (const { id, init, range } of declaration.declarations) {
-      if (id.type === 'Identifier' && matches(init)) {
-        found.push({ variable: id.name, exported, end: range[1] })
+      if (id.type === 'Identifier') {
+        declarators.push({ init, declaration: { variable: id.name, exported, end: range[1] } })
       }
     }
   }
-  return found.length === 1 ? found[0] : undefined
+  let byLogicalId: Map<string, Array<TopLevelDeclarator & { init: ConstructCallShape }>> | undefined
+  // Keyed by the set itself: `exportedNamesOf` hands out one set per class.
+  const bindings = new WeakMap<ReadonlySet<string>, ReadonlySet<string>>()
+  const index: DeclarationIndex = {
+    declarators,
+    byLogicalId: () => {
+      if (byLogicalId === undefined) {
+        byLogicalId = new Map()
+        for (const declarator of declarators) {
+          const { init } = declarator
+          const logicalId = init?.type === 'NewExpression' && init.callee.type === 'Identifier'
+            ? stringOf(init.arguments[0])
+            : undefined
+          if (logicalId === undefined) {
+            continue
+          }
+          let entries = byLogicalId.get(logicalId)
+          if (entries === undefined) {
+            entries = []
+            byLogicalId.set(logicalId, entries)
+          }
+          entries.push(declarator as TopLevelDeclarator & { init: ConstructCallShape })
+        }
+      }
+      return byLogicalId
+    },
+    bindings: exportedNames => {
+      let locals = bindings.get(exportedNames)
+      if (locals === undefined) {
+        locals = checklyBindings(program, exportedNames)
+        bindings.set(exportedNames, locals)
+      }
+      return locals
+    },
+  }
+  declarationIndexes.set(program, index)
+  return index
+}
+
+/** The one top-level variable declaration whose initialiser `matches`; none when there is none or several. */
+function findTopLevelDeclaration (
+  program: TSESTree.Program,
+  matches: (init: Node | null) => boolean,
+): ConstructDeclaration | undefined {
+  const found = declarationIndexOf(program).declarators.filter(({ init }) => matches(init))
+  return found.length === 1 ? found[0].declaration : undefined
 }
 
 /**

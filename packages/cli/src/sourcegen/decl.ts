@@ -117,3 +117,26 @@ export class TrailingCommentDeclaration extends Declaration {
     this.comment.render(output)
   }
 }
+
+/**
+ * A declaration followed, after a blank line, by a statement of its own,
+ * such as the `export default <name>` or `export { <local> as <name> }` that
+ * exports a variable declared without `export`.
+ */
+export class FollowingStatementDeclaration extends Declaration {
+  decl: Declaration
+  statement: string
+
+  constructor (decl: Declaration, statement: string) {
+    super()
+    this.decl = decl
+    this.statement = statement
+  }
+
+  render (output: Output): void {
+    this.decl.render(output)
+    output.endLine()
+    output.endLine()
+    output.append(this.statement)
+  }
+}
