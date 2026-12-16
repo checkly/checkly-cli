@@ -71,6 +71,8 @@ describe('debug parse-project config handling', () => {
           constructVariable: { name: 'opsAlerts', file: 'alerts.check.js', kind: 'named' },
         }),
       ]))
+      // The project's package.json folder is the repository root.
+      expect(output.payload?.project.basePath).toBe('')
     })
   })
 

@@ -70,7 +70,7 @@ import { createCommandContext as createSharedCommandContext } from './helpers/co
 
 const repoRoot = path.resolve('/home/user/repo')
 
-function createCommandContext () {
+function createCommandContext (overrides: Record<string, unknown> = {}) {
   return createSharedCommandContext({
     command: Deploy,
     parsed: {
@@ -91,6 +91,7 @@ function createCommandContext () {
         'verify-runtime-dependencies': true,
         'debug-bundle': false,
         'debug-bundle-output-file': './debug-bundle.json',
+        ...overrides,
       },
       metadata: { flags: {} },
     },
@@ -109,6 +110,8 @@ function declareProject () {
   Session.checkFileAbsolutePath = path.resolve('/home/user/elsewhere/alerts.ts')
   new EmailAlertChannel('outside-repo', { address: 'alerts@example.com' })
   Session.checkFileAbsolutePath = undefined
+  // The folder the project's stored script paths are relative to.
+  Session.basePath = path.join(repoRoot, 'packages', 'web')
   // Loading the project saw the in-repo channel exported by its file.
   Session.constructExports.push({
     type: 'alert-channel', logicalId: 'in-repo', filePath: path.join(repoRoot, 'src', 'alerts.ts'), exportName: 'inRepo',
@@ -212,6 +215,68 @@ describe('deploy source files', () => {
       expect(sentTo(api.projects.deploy)).toEqual([expect.any(Object), undefined])
       expect(vi.mocked(api.projects.deploy).mock.calls[1][0].resources)
         .toEqual(expect.arrayContaining([expect.objectContaining({ sourceFile: 'src/alerts.ts' })]))
+    })
+
+    it('sends the project\'s base path relative to the repository root with the preview and the deploy', async () => {
+      await Deploy.prototype.run.call(createCommandContext() as any)
+
+      expect(vi.mocked(api.projects.preview).mock.calls[0][0].project).toHaveProperty('basePath', 'packages/web')
+      expect(vi.mocked(api.projects.deploy).mock.calls[0][0].project).toHaveProperty('basePath', 'packages/web')
+    })
+
+    it('previews again without each of the base path and the variables as the API refuses it', async () => {
+      // An API that knows neither field refuses one unknown key at a time.
+      vi.mocked(api.projects.preview).mockImplementation(payload => {
+        if ('basePath' in payload.project) {
+          return Promise.reject(refusal('"project.basePath" is not allowed'))
+        }
+        if (payload.resources.some(resource => 'constructVariable' in resource)) {
+          return Promise.reject(refusal('"resources[0].constructVariable" is not allowed'))
+        }
+        return Promise.resolve(PLAN)
+      })
+
+      await Deploy.prototype.run.call(createCommandContext() as any)
+
+      // The first resend leaves out only the refused base path; the API then
+      // refuses the variables, and the second resend leaves out both.
+      expect(api.projects.preview).toHaveBeenCalledTimes(3)
+      expect(sentTo(api.projects.preview)).toEqual([expect.any(Object), expect.any(Object), undefined])
+      expect(vi.mocked(api.projects.preview).mock.calls[1][0].project).not.toHaveProperty('basePath')
+      const deployed = vi.mocked(api.projects.deploy).mock.calls[0][0]
+      expect(deployed.project).not.toHaveProperty('basePath')
+      expect(sentTo(api.projects.deploy)).toEqual([undefined])
+    })
+
+    it('deploys an unplanned run in the older form when the API refuses the base path, then a field of the preview era', async () => {
+      // An API older than the preview endpoint, refusing one unknown key at a time.
+      vi.mocked(api.projects.deploy).mockImplementation(payload => {
+        if ('basePath' in payload.project) {
+          return Promise.reject(refusal('"project.basePath" is not allowed'))
+        }
+        if (payload.resources.some(resource => 'sourceFile' in resource)) {
+          return Promise.reject(refusal('"resources[0].sourceFile" is not allowed'))
+        }
+        return Promise.resolve({ data: { diff: [] } as any })
+      })
+      const ctx = createCommandContext({ plan: false })
+
+      await Deploy.prototype.run.call(ctx as any)
+
+      expect(api.projects.preview).not.toHaveBeenCalled()
+      expect(api.projects.deploy).toHaveBeenCalledTimes(3)
+      // A refused base path does not take the variables with it; the older form does.
+      expect(sentTo(api.projects.deploy)).toEqual([expect.any(Object), expect.any(Object), undefined])
+      const [sent] = vi.mocked(api.projects.deploy).mock.calls[2]
+      expect(sent.project).not.toHaveProperty('basePath')
+      for (const resource of sent.resources) {
+        expect(resource).not.toHaveProperty('constructVariable')
+        expect(resource).not.toHaveProperty('sourceFile')
+      }
+      expect(ctx.style.longWarning).toHaveBeenCalledWith(
+        expect.stringContaining('does not know the fields the preview endpoint added'),
+        expect.any(String),
+      )
     })
 
     it('fails on a refusal of another field as before, without asking again', async () => {

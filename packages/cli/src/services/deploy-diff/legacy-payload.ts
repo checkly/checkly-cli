@@ -7,7 +7,7 @@ import { stripContentHashes } from '../snapshot-service.js'
  *
  * `sourceFile`, each snapshot's `sha256` and a Playwright check's
  * `codeBundleSha256` were all added alongside that endpoint, and
- * `constructVariable` after it. Older deploy
+ * `constructVariable` and the project's `basePath` after it. Older deploy
  * schemas reject a key they do not know rather than ignoring it, so a CLI
  * talking to one has to take them back out — otherwise every deploy against
  * such an API fails validation.
@@ -24,12 +24,12 @@ import { stripContentHashes } from '../snapshot-service.js'
  * fields, this function and its call site go away.
  */
 export function stripUnsupportedDeployFields (payload: ProjectSync): ProjectSync {
+  const withoutLater = stripLaterDeployFields(payload)
   return {
-    ...payload,
-    resources: payload.resources.map(resource => {
+    ...withoutLater,
+    resources: withoutLater.resources.map(resource => {
       const stripped: DeployResourceSync = { ...resource }
       delete stripped.sourceFile
-      delete stripped.constructVariable
 
       if (stripped.payload === null || typeof stripped.payload !== 'object') {
         return stripped
@@ -81,12 +81,43 @@ export function rejectsUnknownField (err: any, fields: readonly string[]): boole
   return message !== undefined && message.includes('is not allowed') && fields.some(field => message.includes(field))
 }
 
-/** The payload without any resource's `constructVariable`; a copy, the rest as it is. */
-export function stripConstructVariables (payload: ProjectSync): ProjectSync {
+/** The project without its `basePath`; the project itself when it has none. */
+function withoutBasePath (project: ProjectSync['project']): ProjectSync['project'] {
+  if (!('basePath' in project)) {
+    return project
+  }
+  const rest = { ...project }
+  delete rest.basePath
+  return rest
+}
+
+/**
+ * The deploy-only fields that came after the preview endpoint, as a refusal
+ * names them: each resource's `constructVariable` and the project's
+ * `basePath`.
+ */
+const LATER_DEPLOY_FIELDS = ['constructVariable', 'project.basePath'] as const
+
+type LaterDeployField = typeof LATER_DEPLOY_FIELDS[number]
+
+/**
+ * The payload without the later deploy `fields` (by default all of
+ * `LATER_DEPLOY_FIELDS`): no resource's `constructVariable`, no project
+ * `basePath`; a copy, the rest as it is.
+ */
+export function stripLaterDeployFields (
+  payload: ProjectSync,
+  fields: Iterable<LaterDeployField> = LATER_DEPLOY_FIELDS,
+): ProjectSync {
+  const strip = new Set(fields)
+  if (strip.size === 0) {
+    return payload
+  }
   return {
     ...payload,
+    project: strip.has('project.basePath') ? withoutBasePath(payload.project) : payload.project,
     resources: payload.resources.map(resource => {
-      if (!('constructVariable' in resource)) {
+      if (!strip.has('constructVariable') || !('constructVariable' in resource)) {
         return resource
       }
       const stripped: DeployResourceSync = { ...resource }
@@ -97,42 +128,50 @@ export function stripConstructVariables (payload: ProjectSync): ProjectSync {
 }
 
 /**
- * Sends payloads with each resource's `constructVariable` until an API
- * refuses the field, and without it from then on.
+ * Sends payloads with the deploy-only fields that came after the preview
+ * endpoint (each resource's `constructVariable`, the project's `basePath`),
+ * leaving out each one an API has refused, from then on.
  *
- * An API older than the field rejects it as an unknown key, and one that
- * knows it may still refuse a value the CLI sends (a name or path it does
- * not take). Either way the bindings are a convenience the deploy can do
- * without: a 400 whose message names `constructVariable` at all has the
- * refused request sent once more without it, and every later one, so that
- * a deploy applies the payload its preview planned. Only this field goes:
- * unlike the older form `stripUnsupportedDeployFields` makes, the content
- * hashes stay, and the next deploy does not report every check that has
- * them as changed. A refusal that names another field is the caller's to
- * handle, also when it answers the resent request.
+ * An API older than the fields rejects them as unknown keys, and one that
+ * knows them may still refuse a value the CLI sends (a name or path it does
+ * not take). Either way they are a convenience for code Checkly generates
+ * later, which the deploy can do without: a 400 whose message names one of
+ * them has the refused request sent once more without the field(s) it
+ * names, and every later one, so that a deploy applies the payload its
+ * preview planned. Only the named field goes, since the backend clears a
+ * field a deploy omits (Export to Code then infers the folder or uses no
+ * variable) until a later deploy sends it again: a refused value of one
+ * must not clear the other. An API that knows neither and reports one
+ * unknown key at a time refuses the resent request for the other, which is
+ * then left out too and the request sent a second time. Unlike the older
+ * form `stripUnsupportedDeployFields` makes, the content hashes stay, and
+ * the next deploy does not report every check that has them as changed. A
+ * refusal that names another field, or only fields already left out, is
+ * the caller's to handle.
  */
-export class ConstructVariableFallback {
-  #refused = false
-
-  /** `payload` as it goes out: without `constructVariable` once the field was refused. */
-  #payload (payload: ProjectSync): ProjectSync {
-    return this.#refused ? stripConstructVariables(payload) : payload
-  }
+export class LaterDeployFieldsFallback {
+  readonly #refused = new Set<LaterDeployField>()
 
   /**
-   * `send(payload())`, and when that is refused because of
-   * `constructVariable`, once more without it. `payload` is called for each
-   * attempt, so it can build the payload afresh.
+   * `send(payload())` without the later fields refused so far; when that is
+   * refused because of a later field not yet left out, once more without
+   * it, at most once per field. `payload` is called for each attempt, so it
+   * can build the payload afresh.
    */
   async send<T> (payload: () => ProjectSync, send: (payload: ProjectSync) => Promise<T>): Promise<T> {
-    try {
-      return await send(this.#payload(payload()))
-    } catch (err) {
-      if (this.#refused || !refusalMessage(err)?.includes('constructVariable')) {
-        throw err
+    for (;;) {
+      try {
+        return await send(stripLaterDeployFields(payload(), this.#refused))
+      } catch (err) {
+        const message = refusalMessage(err)
+        const named = LATER_DEPLOY_FIELDS.filter(field => !this.#refused.has(field) && message?.includes(field))
+        if (named.length === 0) {
+          throw err
+        }
+        for (const field of named) {
+          this.#refused.add(field)
+        }
       }
-      this.#refused = true
-      return await send(this.#payload(payload()))
     }
   }
 }

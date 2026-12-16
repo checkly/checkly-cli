@@ -13,6 +13,15 @@ export interface Project {
   name: string
   logicalId: string
   repoUrl?: string
+  /**
+   * Sent by a deploy only: the project's base path (the folder a check's
+   * stored script paths and a Playwright check suite's working directory are
+   * relative to) relative to the git repository root, with posix separators,
+   * `''` for the root. Absent outside a git repository, when the base path
+   * lies outside the repository, or when an API refused the field; omitted,
+   * the backend clears it and Export to Code infers the folder.
+   */
+  basePath?: string
 }
 
 type ProjectResponse = Project & { id: string, created_at: string }

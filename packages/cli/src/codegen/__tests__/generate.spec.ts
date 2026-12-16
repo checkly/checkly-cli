@@ -1259,6 +1259,97 @@ describe('generateConstructFiles', () => {
       expect(file(declared, 'src/suites.ts')).toContain('  playwrightConfigPath: \'../e2e/playwright.config.ts\',\n')
     })
 
+    it('writes a check\'s scripts below the project\'s base path, relative to the construct in its source file', () => {
+      const withBase = (resource: GenerateResource, basePath: string) => ({ ...resource, basePath })
+      const api = check('orders', {
+        checkType: 'API',
+        request: { url: 'https://example.com', method: 'GET' },
+        localSetupScript: 'setup()',
+        setupScriptPath: 'scripts/setup.ts',
+      }, 'packages/web/src/orders.check.ts')
+      const browser = check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: 'tests/home.spec.ts' }, 'packages/web/src/home.check.ts')
+      const files = generate([withBase(api, 'packages/web/'), withBase(browser, 'packages/web')])
+      expect(paths(files)).toEqual([
+        'packages/web/scripts/setup.ts',
+        'packages/web/src/home.check.ts',
+        'packages/web/src/orders.check.ts',
+        'packages/web/tests/home.spec.ts',
+      ])
+      expect(file(files, 'packages/web/src/orders.check.ts')).toContain('    entrypoint: \'../scripts/setup.ts\',\n')
+      expect(file(files, 'packages/web/src/home.check.ts')).toContain('    entrypoint: \'../tests/home.spec.ts\',\n')
+    })
+
+    it('joins a stored script path that climbs out of the base path with it, and places one leaving the root beside the construct', () => {
+      const browser = (scriptPath: string) => ({
+        ...check('home', { checkType: 'BROWSER', script: 'test()', scriptPath }, 'packages/app/src/home.check.ts'),
+        basePath: 'packages/app',
+      })
+      const shared = generate([browser('../shared/home.spec.ts')])
+      expect(paths(shared)).toEqual(['packages/app/src/home.check.ts', 'packages/shared/home.spec.ts'])
+      expect(file(shared, 'packages/app/src/home.check.ts')).toContain('    entrypoint: \'../../shared/home.spec.ts\',\n')
+      // Leaving the root, the script gets the fallback name next to the construct.
+      const outside = generate([browser('../../../home.spec.ts')])
+      expect(paths(outside)).toEqual(['packages/app/src/home.check.ts', 'packages/app/src/home.spec.ts'])
+    })
+
+    it('places an absolute stored script path beside the construct whether or not a base path is given', () => {
+      const browser = (scriptPath: string, basePath?: string) => ({
+        ...check('home', { checkType: 'BROWSER', script: 'test()', scriptPath }, 'packages/app/src/home.check.ts'),
+        ...(basePath === undefined ? {} : { basePath }),
+      })
+      for (const scriptPath of ['D:/tests/home.spec.ts', 'D:\\tests\\home.spec.ts', '/abs/home.spec.ts']) {
+        const files = generate([browser(scriptPath, 'packages/app')])
+        expect(paths(files), scriptPath).toEqual(['packages/app/src/home.check.ts', 'packages/app/src/home.spec.ts'])
+        expect(files, scriptPath).toEqual(generate([browser(scriptPath)]))
+      }
+    })
+
+    it('tells a check declared in its own spec by the path below the base path, not by inference', () => {
+      const generatedPath = 'resources/browser-checks/home/home.check.ts'
+      const home = (basePath: string) => ({
+        ...check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: 'tests/home.spec.ts' }, 'packages/web/tests/home.spec.ts'),
+        basePath,
+        variable: { name: 'home', file: 'packages/web/tests/home.spec.ts', kind: 'named' as const },
+      })
+      const own = generate([home('packages/web')])
+      expect(paths(own)).toEqual(['packages/web/tests/home.spec.ts', generatedPath])
+      expect(file(own, generatedPath)).toContain('    entrypoint: \'../../../packages/web/tests/home.spec.ts\',\n')
+      expect(file(own, generatedPath)).not.toMatch(/^(export )?const /m)
+      // With the root as the base path, the spec is another file: the construct is declared in it.
+      const declared = generate([home('')])
+      expect(paths(declared)).toEqual(['packages/web/tests/home.spec.ts', 'tests/home.spec.ts'])
+      expect(file(declared, 'packages/web/tests/home.spec.ts')).toContain('export const home = new BrowserCheck(\'home\', {')
+    })
+
+    it('places a workspace member\'s Playwright check suite config below the base path joined with its working directory', () => {
+      const suite = (sourceFile: string, basePath: string, workingDir: string | null) => ({
+        ...check('smoke', { checkType: 'PLAYWRIGHT', name: 'Smoke', testCommand: 'npx playwright test --config playwright.config.ts', workingDir }, sourceFile),
+        basePath,
+      })
+      const generatedPath = 'resources/playwright-check-suites/smoke/smoke.check.ts'
+      // Declared in the member's config: the generated construct path is kept.
+      const own = generate([suite('packages/web/playwright.config.ts', '', 'packages/web')])
+      expect(paths(own)).toEqual([generatedPath])
+      expect(file(own, generatedPath)).toContain('  playwrightConfigPath: \'../../../packages/web/playwright.config.ts\',')
+      const declared = generate([suite('src/suites.ts', '', 'packages/web')])
+      expect(file(declared, 'src/suites.ts')).toContain('  playwrightConfigPath: \'../packages/web/playwright.config.ts\',\n')
+      // Without a working directory, with one of '.', or with an absolute one
+      // (as on another drive), the config is at the base path.
+      for (const workingDir of [null, '.', 'D:/web', 'D:\\web', '/web']) {
+        expect(file(generate([suite('src/suites.ts', 'apps', workingDir)]), 'src/suites.ts'))
+          .toContain('  playwrightConfigPath: \'../apps/playwright.config.ts\',\n')
+      }
+    })
+
+    it('ignores a base path that is not a path below the root, as when none is given', () => {
+      const browser = check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: 'tests/home.spec.ts' }, 'packages/web/src/home.check.ts')
+      const without = generate([browser])
+      expect(file(without, 'packages/web/src/home.check.ts')).toContain('    entrypoint: \'../../../tests/home.spec.ts\',\n')
+      for (const basePath of ['../web', '/abs', '/', '//', 'C:/web', './web']) {
+        expect(generate([{ ...browser, basePath }]), basePath).toEqual(without)
+      }
+    })
+
     it('generates the same files as `checkly import` would without the export\'s declarations', () => {
       const changes = fixture()
       for (const resource of changes.resources) {

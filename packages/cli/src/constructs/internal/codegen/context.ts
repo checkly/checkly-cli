@@ -354,14 +354,13 @@ export interface ConstructDeclaration {
   /** Where its script and style files go (see `Context.supportFilePath`); absent, the codegen's own paths. */
   support?: SupportFiles
   /**
-   * The folder, with a trailing `/`, the deploying project's stored paths
-   * are relative to, relative to the root of the generated code: inferred
-   * only for a check whose `importBase` is one of its own files, from the
-   * part of that path its stored path leaves out. Every other check's
-   * stored paths are taken as relative to the root. Prepended to a
-   * Playwright check suite's config path (see `Context.storedPathPrefix`);
-   * absent, none. The inference stands in for the base path the stored
-   * paths do not carry (RED-1767) and goes once they carry it.
+   * The folder a Playwright check suite's stored config path is relative
+   * to, relative to the root of the generated code: the deploying project's
+   * base path joined with the suite's working directory when the base path
+   * is known, else inferred only for a check whose `importBase` is one of
+   * its own files, from the part of that path its stored path leaves out.
+   * Joined with the suite's config path (see `Context.storedPathPrefix`);
+   * absent, the root.
    */
   storedPathPrefix?: string
 }

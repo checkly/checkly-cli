@@ -19,7 +19,13 @@
  * to any other resource the generated code does not declare renders as
  * `fromId()`. A resource with a `sourceFile` is generated as the project
  * declares it: in that file, as its own `variable`, with its scripts at
- * their stored paths (see `GenerateResource`). Each generated file says
+ * their stored paths (see `GenerateResource`). Those paths are relative to
+ * the deploying project's base path: a check given `basePath` (the base
+ * path relative to the same root as `sourceFile`, `''` for the root) has
+ * them placed below it, and a Playwright check suite's config path below
+ * it joined with the suite's `workingDir`; without it the folder is
+ * inferred where it can be. `generateConstructDiff` reads `basePath` from
+ * its resource the same way. Each generated file says
  * whether it declares constructs or supports one, and which property of a
  * resource a support file holds (`GeneratedConstructFile.kind` and
  * `property`).

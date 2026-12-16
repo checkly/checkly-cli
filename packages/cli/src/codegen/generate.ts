@@ -59,6 +59,21 @@ export interface GenerateResource {
    * imported under an alias instead.
    */
   variable?: GenerateFriendVariable
+  /**
+   * For a check: the deploying project's base path (the folder its stored
+   * `scriptPath`, `setupScriptPath` and `tearDownScriptPath` are relative
+   * to) relative to the root `sourceFile` is relative to, with `/`
+   * separators, `''` for the root itself; a trailing `/` is ignored. Its
+   * stored paths are joined with it (`../shared/x.spec.ts` below
+   * `packages/app` is `packages/shared/x.spec.ts`; one that would leave the
+   * root gets a file beside the construct instead), and a Playwright check
+   * suite's config path with it and the suite's `workingDir`. Used only
+   * with a usable `sourceFile`, and only when it is `''` or a root-relative
+   * path; otherwise ignored, and the folder is inferred from a `sourceFile`
+   * that is one of the check's own files, or taken as the root (see
+   * `constructDeclarationOf`).
+   */
+  basePath?: string
 }
 
 /**
@@ -585,9 +600,9 @@ function playwrightConfigPathOf (payload: any): string | undefined {
  * after its config alone, and undefined when it is not a file of its own.
  * The base path's folder is inferred only this way, for a check whose
  * `sourceFile` is one of its own files; every other check's stored paths
- * are taken as relative to the root. The inference stands in for the base
- * path the stored paths do not carry (RED-1767) and is to be removed once
- * they carry it.
+ * are taken as relative to the root. The inference stands in for
+ * `GenerateResource.basePath` when that is not given, as for a project
+ * last deployed by a CLI that did not send its base path.
  */
 function checkOwnFilePrefix (payload: any, sourceFile: string): string | undefined {
   const ownFiles = [...Object.values(storedScriptPaths(payload)), playwrightConfigPathOf(payload)]
@@ -597,9 +612,96 @@ function checkOwnFilePrefix (payload: any, sourceFile: string): string | undefin
       return sourceFile.slice(0, sourceFile.length - normalized.length)
     }
   }
+  return isSuiteConfigFile(payload, sourceFile) ? '' : undefined
+}
+
+/** Whether `sourceFile` is named `playwright.config…` and `payload` is a Playwright check suite's. */
+function isSuiteConfigFile (payload: any, sourceFile: string): boolean {
   return payload?.checkType === 'PLAYWRIGHT' && path.posix.basename(sourceFile).startsWith('playwright.config')
-    ? ''
-    : undefined
+}
+
+/**
+ * `storedPath` (a stored script path, config path or `workingDir`) joined
+ * with `folder`, relative to the root and `''` for the root itself;
+ * undefined when it is absolute (`/x`, `D:/x`, so not relative to `folder`)
+ * or the join does not stay below the root.
+ */
+function joinBelow (folder: string, storedPath: string): string | undefined {
+  const normalized = storedPath.replace(/\\/g, '/')
+  if (/^(\/|[A-Za-z]:)/.test(normalized)) {
+    return undefined
+  }
+  const joined = path.posix.join(folder, normalized)
+  if (joined === '.') {
+    return ''
+  }
+  return isRootRelativePath(joined) ? joined : undefined
+}
+
+/**
+ * `GenerateResource.basePath` as a folder relative to the root, without a
+ * trailing `/`, `''` for the root; undefined when absent, absolute, or not
+ * `''` or a root-relative path.
+ */
+function basePathOf (resource: GenerateResource): string | undefined {
+  const { basePath } = resource
+  // An absolute path (`/`, `//x`) names no folder below the root, even once
+  // its slashes are stripped.
+  if (typeof basePath !== 'string' || basePath.startsWith('/')) {
+    return undefined
+  }
+  const folder = basePath.replace(/\/+$/, '')
+  return folder === '' || isRootRelativePath(folder) ? folder : undefined
+}
+
+/**
+ * The folder a Playwright check suite's config path is relative to: the
+ * project's base path joined with the suite's `workingDir`, `''` for the
+ * root. A `workingDir` that is not a relative path staying below the root
+ * (absolute, as `/x` or `D:/x`, or climbing out with `..`) adds nothing.
+ */
+function playwrightConfigFolderOf (basePath: string, workingDir: unknown): string {
+  if (typeof workingDir !== 'string' || workingDir === '') {
+    return basePath
+  }
+  return joinBelow(basePath, workingDir) ?? basePath
+}
+
+/**
+ * Where a check's stored paths go: `script(storedPath)`, the path relative
+ * to the root of a stored script path, undefined for one that cannot be
+ * placed below the root; `config`, the folder of a Playwright check suite's
+ * config path (see `ConstructDeclaration.storedPathPrefix`); and whether
+ * `sourceFile` is one of its own files. From `GenerateResource.basePath`
+ * when usable, the script path joined with it as own-file detection joins
+ * it (so `../shared/x.spec.ts` below `packages/app` is
+ * `packages/shared/x.spec.ts`); else inferred by `checkOwnFilePrefix`, the
+ * prefix put before a root-relative stored path.
+ */
+function checkStoredPathFolders (
+  resource: GenerateResource,
+  sourceFile: string,
+): { script: (storedPath: string) => string | undefined, config: string, ownFile: boolean } {
+  const basePath = basePathOf(resource)
+  if (basePath === undefined) {
+    const inferred = checkOwnFilePrefix(resource.payload, sourceFile)
+    return {
+      script: storedPath => isRootRelativePath(storedPath) ? `${inferred ?? ''}${storedPath}` : undefined,
+      config: inferred ?? '',
+      ownFile: inferred !== undefined,
+    }
+  }
+  // A file of the check's own: one of its stored script paths below the
+  // base path, its config path below the config folder, or a suite's
+  // `playwright.config…`.
+  const script = (storedPath: string) => joinBelow(basePath, storedPath) || undefined
+  const config = playwrightConfigFolderOf(basePath, resource.payload?.workingDir)
+  const configPath = playwrightConfigPathOf(resource.payload)
+  const ownFile = Object.values(storedScriptPaths(resource.payload))
+    .some(storedPath => storedPath !== undefined && script(storedPath) === sourceFile)
+    || (configPath !== undefined && joinBelow(config, configPath) === sourceFile)
+    || isSuiteConfigFile(resource.payload, sourceFile)
+  return { script, config, ownFile }
 }
 
 /** The variable `resource` declares its construct as, if `GenerateResource.variable` names a usable one. */
@@ -624,20 +726,23 @@ function ownVariableOf (resource: GenerateResource, sourceFile: string): OwnVari
  *   path is kept and friend imports are resolved from that path;
  * - its variable is `GenerateResource.variable`, when usable and the
  *   construct is generated into `sourceFile`;
- * - a check's scripts go to their stored paths, used as relative to the
- *   root `sourceFile` is relative to, when they are root-relative paths
- *   (`isRootRelativePath`), and other script and style files next to
+ * - a check's scripts go to their stored paths, below its base path (see
+ *   below), when the result is a root-relative path (`isRootRelativePath`),
+ *   and other script and style files next to
  *   `sourceFile`, named after the resource's logical ID (see
  *   `Context.supportFilePath`), which another resource's cannot share.
  *
- * The stored script paths and a Playwright check suite's config path are
- * relative to the deploying project's base path (its workspace or
- * `package.json` folder), which is the root `sourceFile` is relative to
- * only when the project sits at the repository's root. For a check whose
- * `sourceFile` is one of its own files that folder is known, as the part of
- * `sourceFile` before the stored path, and is prepended to those paths;
- * otherwise they are taken as relative to the root, and below it a path
- * misses that folder.
+ * The stored script paths are relative to the deploying project's base
+ * path (its workspace or `package.json` folder), and a Playwright check
+ * suite's config path to that folder joined with the suite's `workingDir`;
+ * the base path is the root `sourceFile` is relative to only when the
+ * project sits at the repository's root. Given `GenerateResource.basePath`,
+ * those folders are prepended to the paths, and a `sourceFile` is one of
+ * the check's own files when it names one of the joined paths. Without it,
+ * for a check whose `sourceFile` is one of its own files the folder is
+ * inferred, as the part of `sourceFile` before the stored path, and is
+ * prepended to those paths; otherwise they are taken as relative to the
+ * root, and below it a path misses that folder.
  */
 export function constructDeclarationOf (resource: GenerateResource | undefined): ConstructDeclaration {
   const sourceFile = importBaseOf(resource)
@@ -649,23 +754,25 @@ export function constructDeclarationOf (resource: GenerateResource | undefined):
     directory: path.posix.dirname(sourceFile),
     stem: cased(resource.logicalId, 'kebab-case') || cased(resource.type, 'kebab-case'),
   }
-  const prefix = isCheck ? checkOwnFilePrefix(resource.payload, sourceFile) : undefined
-  if (isCheck) {
+  const folders = isCheck ? checkStoredPathFolders(resource, sourceFile) : undefined
+  if (folders !== undefined) {
     for (const [kind, storedPath] of Object.entries(storedScriptPaths(resource.payload))) {
-      if (isRootRelativePath(storedPath)) {
-        support[kind as 'script' | 'setupScript' | 'tearDownScript'] = `${prefix ?? ''}${storedPath}`
+      const placed = storedPath !== undefined ? folders.script(storedPath) : undefined
+      if (placed !== undefined) {
+        support[kind as 'script' | 'setupScript' | 'tearDownScript'] = placed
       }
     }
   }
+  const ownFile = folders?.ownFile === true
   // A check's own file (a spec, a Playwright config) declares no construct,
   // so it has no variable to declare one under.
-  const variable = prefix === undefined ? ownVariableOf(resource, sourceFile) : undefined
+  const variable = ownFile ? undefined : ownVariableOf(resource, sourceFile)
   return {
     importBase: sourceFile,
-    ...(prefix !== undefined ? {} : { file: sourceFile }),
+    ...(ownFile ? {} : { file: sourceFile }),
     ...(variable !== undefined ? { variable } : {}),
     support,
-    ...(prefix ? { storedPathPrefix: prefix } : {}),
+    ...(folders?.config ? { storedPathPrefix: folders.config } : {}),
   }
 }
 

@@ -1595,6 +1595,54 @@ describe('generateConstructDiff', () => {
       expect(pathLines(fileLines(resource, 'resources/browser-checks/home/home.check.ts'))).toEqual(shown)
     })
 
+    it('shows the paths below the project\'s base path when it is given, as the files are written', () => {
+      const api = (frequency: number) => apiCheck({ frequency, localSetupScript: 'setup()', setupScriptPath: 'scripts/setup.ts' })
+      const suite = (frequency: number) => ({
+        id: 'suite-uuid',
+        checkType: 'PLAYWRIGHT',
+        name: 'Web',
+        frequency,
+        activated: true,
+        muted: false,
+        locations: ['eu-west-1'],
+        tags: [],
+        testCommand: 'npx playwright test --config playwright.config.ts',
+        workingDir: 'packages/web',
+      })
+      const cases: [GenerateDiffInput['resource'], Record<string, unknown>, string, string[]][] = [
+        [
+          { type: 'check', logicalId: 'home', payload: browserCheck(10), sourceFile: 'packages/web/src/home.check.ts', basePath: 'packages/web' },
+          browserCheck(5), 'packages/web/src/home.check.ts',
+          ['    entrypoint: \'../tests/home.spec.ts\','],
+        ],
+        [
+          { type: 'check', logicalId: 'orders-api', payload: api(10), sourceFile: 'packages/web/src/orders.check.ts', basePath: 'packages/web' },
+          api(5), 'packages/web/src/orders.check.ts',
+          ['    entrypoint: \'../scripts/setup.ts\','],
+        ],
+        [
+          // Declared in its own spec below the base path: the generated construct path is kept.
+          { type: 'check', logicalId: 'home', payload: browserCheck(10), sourceFile: 'packages/web/tests/home.spec.ts', basePath: 'packages/web' },
+          browserCheck(5), 'resources/browser-checks/home/home.check.ts',
+          ['    entrypoint: \'../../../packages/web/tests/home.spec.ts\','],
+        ],
+        [
+          // A workspace member's suite: the base path is the root, its working directory the member.
+          { type: 'check', logicalId: 'web', payload: suite(10), sourceFile: 'src/suites.ts', basePath: '' },
+          suite(5), 'src/suites.ts',
+          ['  playwrightConfigPath: \'../packages/web/playwright.config.ts\','],
+        ],
+      ]
+      for (const [resource, deployed, filePath, expected] of cases) {
+        const input = { resource, deployed, changes: [{ path: '/frequency', before: 5, after: 10 }], redactions: [] }
+        const lines = plain(generateConstructDiff(input, { context: Infinity }))
+        expect(changedLines(lines), resource.sourceFile).toHaveLength(2)
+        const shown = pathLines(currentSide(lines))
+        expect(shown, resource.sourceFile).toEqual(expected)
+        expect(pathLines(fileLines(resource, filePath)), resource.sourceFile).toEqual(shown)
+      }
+    })
+
     it('lists the changes rather than throwing for a resource whose logical ID is not a string', () => {
       const resource = { type: 'check', logicalId: 42, payload: browserCheck(10), sourceFile: 'src/home.check.ts' }
       const lines = plain(generateConstructDiff({

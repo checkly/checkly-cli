@@ -32,6 +32,9 @@ export type ParseProjectOutput = {
     project: {
       logicalId: string
       name: string
+      // Present when the project lives in a git repository: the base path
+      // relative to the repository root, '' for the root, as a deploy sends it.
+      basePath?: string
     }
     sharedFiles: {
       path: string
@@ -246,10 +249,11 @@ export default class ParseProjectCommand extends Command {
 
         const synthesizeStartedAt = performance.now()
         // Same envelope as `checkly deploy` sends, including the per-resource
-        // `sourceFile` and `constructVariable` relative to the git repository root.
+        // `sourceFile` and `constructVariable` and the project's `basePath`
+        // relative to the git repository root.
         const repoRoot = getGitRepoRoot()
         const constructVariables = deployConstructVariables(project, new SourceIndex(), repoRoot)
-        const synthesized = bundle.synthesize({ repoRoot, constructVariables })
+        const synthesized = bundle.synthesize({ repoRoot, constructVariables, absoluteBasePath: Session.basePath })
         synthesizeMs = performance.now() - synthesizeStartedAt
         return synthesized
       })()

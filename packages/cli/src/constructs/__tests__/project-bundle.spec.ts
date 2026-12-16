@@ -7,7 +7,7 @@ import { Dashboard } from '../dashboard.js'
 import { EmailAlertChannel } from '../email-alert-channel.js'
 import { MaintenanceWindow } from '../maintenance-window.js'
 import { Project } from '../project.js'
-import { resolveSourceFile } from '../project-bundle.js'
+import { pathInRepository, resolveSourceFile } from '../project-bundle.js'
 import { Session } from '../session.js'
 import { StatusPageV3 } from '../status-page-v3.js'
 import { StatusPageV3AutomationRule } from '../status-page-v3-automation-rule.js'
@@ -53,6 +53,34 @@ describe('resolveSourceFile()', () => {
 
   it('is undefined for a file on another Windows drive', () => {
     expect(resolveSourceFile('C:\\repo', 'D:\\other\\api.check.ts', path.win32)).toBeUndefined()
+  })
+})
+
+describe('pathInRepository()', () => {
+  it('is the base path relative to the repository root, \'\' for the root itself', () => {
+    expect(pathInRepository(repoRoot, repoRoot)).toBe('')
+    expect(pathInRepository(repoRoot, path.join(repoRoot, 'packages', 'web'))).toBe('packages/web')
+  })
+
+  it('is undefined without a repository root or a base path', () => {
+    expect(pathInRepository(undefined, repoRoot)).toBeUndefined()
+    expect(pathInRepository(repoRoot, undefined)).toBeUndefined()
+  })
+
+  it('is undefined for a base path outside the repository, as a source file there is', () => {
+    expect(pathInRepository(repoRoot, path.resolve('/home/user'))).toBeUndefined()
+    expect(pathInRepository(repoRoot, path.resolve('/home/user/elsewhere'))).toBeUndefined()
+    // A checkout reached through a link the repository root resolves through
+    // names another path: the base path and its source files are left out alike.
+    const linked = path.resolve('/home/user/link-to-repo')
+    expect(pathInRepository(repoRoot, linked)).toBeUndefined()
+    expect(resolveSourceFile(repoRoot, path.join(linked, 'api.check.ts'))).toBeUndefined()
+  })
+
+  it('uses posix separators for Windows paths, and leaves out another drive', () => {
+    expect(pathInRepository('C:\\repo', 'C:\\repo\\packages\\web', path.win32)).toBe('packages/web')
+    expect(pathInRepository('C:\\repo', 'C:\\repo', path.win32)).toBe('')
+    expect(pathInRepository('C:\\repo', 'D:\\repo', path.win32)).toBeUndefined()
   })
 })
 
@@ -121,6 +149,33 @@ describe('ProjectBundle.synthesize()', () => {
     const { resources } = (await bundleProject()).synthesize({ repoRoot })
 
     expect(resources[0].payload).not.toHaveProperty('sourceFile')
+  })
+
+  describe('basePath', () => {
+    it('reports the project\'s base path relative to the repository root, \'\' for the root', async () => {
+      declareAlertChannel('email', path.join(repoRoot, 'src', 'email.ts'))
+      const bundle = await bundleProject()
+
+      expect(bundle.synthesize({ repoRoot, absoluteBasePath: repoRoot }).project).toEqual({
+        logicalId: 'project-id',
+        name: 'Test Project',
+        repoUrl: 'https://github.com/checkly/checkly-cli',
+        basePath: '',
+      })
+      expect(bundle.synthesize({ repoRoot, absoluteBasePath: path.join(repoRoot, 'packages', 'web') }).project)
+        .toHaveProperty('basePath', 'packages/web')
+    })
+
+    it('omits it without a repository root or a base path, and for a base path outside the repository', async () => {
+      declareAlertChannel('email', path.join(repoRoot, 'src', 'email.ts'))
+      const bundle = await bundleProject()
+
+      expect(bundle.synthesize({ absoluteBasePath: repoRoot }).project).not.toHaveProperty('basePath')
+      // `checkly pull` gives the repository root but no base path.
+      expect(bundle.synthesize({ repoRoot }).project).not.toHaveProperty('basePath')
+      expect(bundle.synthesize({ repoRoot, absoluteBasePath: path.resolve('/home/user/elsewhere') }).project)
+        .not.toHaveProperty('basePath')
+    })
   })
 
   describe('constructVariable', () => {

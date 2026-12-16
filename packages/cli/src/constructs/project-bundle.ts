@@ -28,6 +28,43 @@ export interface ProjectSynthesizeOptions {
    * construct by that variable, or declare it under that variable.
    */
   constructVariables?: ConstructVariables
+  /**
+   * The project's base path (`Session.basePath`) as an absolute path: the
+   * folder a check's stored script paths and a Playwright check suite's
+   * working directory are relative to. With `repoRoot`, the project reports
+   * it as its `basePath` relative to the repository root (see
+   * `pathInRepository`), so code Checkly generates can place those files in
+   * the repository. A deploy sets it; nothing else sends it.
+   */
+  absoluteBasePath?: string
+}
+
+/**
+ * `target` relative to the repository root, with posix separators, `''` for
+ * the root itself; `undefined` when either path is unknown or `target` lies
+ * outside the repository: a leading `..` segment, or an absolute result (a
+ * different Windows drive). A checkout reached through a symbolic link that
+ * the repository root resolves through is outside by this rule. A deploy
+ * sends the project's base path this way, so that it and the resources'
+ * `sourceFile` (`resolveSourceFile`) are sent or left out together.
+ *
+ * @param platformPath this is for testing purposes only so we can exercise
+ * Windows path handling on Linux / Darwin
+ */
+export function pathInRepository (
+  repoRoot: string | undefined,
+  target: string | undefined,
+  platformPath: path.PlatformPath = path,
+): string | undefined {
+  if (!repoRoot || !target) {
+    return undefined
+  }
+  const relativePath = platformPath.relative(repoRoot, target)
+  const escapesRoot = relativePath === '..' || relativePath.startsWith(`..${platformPath.sep}`)
+  if (escapesRoot || platformPath.isAbsolute(relativePath)) {
+    return undefined
+  }
+  return relativePath.split(platformPath.sep).join(path.posix.sep)
 }
 
 /**
@@ -43,18 +80,9 @@ export function resolveSourceFile (
   checkFileAbsolutePath: string | undefined,
   platformPath: path.PlatformPath = path,
 ): string | undefined {
-  if (!repoRoot || !checkFileAbsolutePath) {
-    return undefined
-  }
-  const relativePath = platformPath.relative(repoRoot, checkFileAbsolutePath)
-  // An empty result means the file is the root itself; a leading `..`
-  // segment or an absolute result (a different Windows drive) means it lives
-  // outside the repository. Neither can be opened as a file in the repository.
-  const escapesRoot = relativePath === '..' || relativePath.startsWith(`..${platformPath.sep}`)
-  if (!relativePath || escapesRoot || platformPath.isAbsolute(relativePath)) {
-    return undefined
-  }
-  return relativePath.split(platformPath.sep).join(path.posix.sep)
+  // An empty result means the file is the root itself, which cannot be opened
+  // as a file in the repository.
+  return pathInRepository(repoRoot, checkFileAbsolutePath, platformPath) || undefined
 }
 
 /** The longest `constructVariable.file` Checkly accepts. */
@@ -130,8 +158,12 @@ export class ProjectBundle implements Bundle {
   }
 
   synthesize (options: ProjectSynthesizeOptions = {}) {
+    const synthesized = this.project.synthesize()
+    const basePath = pathInRepository(options.repoRoot, options.absoluteBasePath)
     return {
-      ...this.project.synthesize(),
+      ...synthesized,
+      // Only present when known, so older backends see an unchanged envelope.
+      project: basePath !== undefined ? { ...synthesized.project, basePath } : synthesized.project,
       resources: [
         // The order in which resources are defined here is important. If
         // resource A may include references to resource B, it should occur

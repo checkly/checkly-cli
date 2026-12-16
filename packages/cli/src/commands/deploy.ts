@@ -36,7 +36,7 @@ import {
 } from '../rest/projects.js'
 import { ConflictError, ValidationError } from '../rest/errors.js'
 import {
-  ConstructVariableFallback,
+  LaterDeployFieldsFallback,
   rejectsUnknownField,
   stripUnsupportedDeployFields,
 } from '../services/deploy-diff/legacy-payload.js'
@@ -69,9 +69,9 @@ import { Bundler } from '../services/check-parser/bundler.js'
  * deploy schema older than it rejects by name (`"sourceFile" is not allowed`).
  * A refusal of one of them has the run send the older form of the payload
  * (`stripUnsupportedDeployFields`, kept in step with this list).
- * `constructVariable` came later and is not one of them: its refusal is
- * settled by `ConstructVariableFallback` alone, which leaves the content
- * hashes in place, so it must not be added here.
+ * `constructVariable` and the project's `basePath` came later and are not
+ * among them: their refusal is settled by `LaterDeployFieldsFallback` alone,
+ * which leaves the content hashes in place, so they must not be added here.
  */
 const PREVIEW_ERA_FIELDS = ['sourceFile', 'codeBundleSha256', 'sha256']
 
@@ -526,11 +526,11 @@ export default class Deploy extends AuthCommand {
     const sources = new SourceIndex()
     const constructVariables = deployConstructVariables(project, sources, repoRoot)
     const synthesize = (): ProjectSync =>
-      ({ ...projectBundle.synthesize({ repoRoot, constructVariables }), repoInfo })
+      ({ ...projectBundle.synthesize({ repoRoot, constructVariables, absoluteBasePath: Session.basePath }), repoInfo })
     // Every request carrying the payload goes through it, so that once an API
-    // refuses `constructVariable` the rest of the run, the deploy of a plan
-    // previewed without it included, leaves it out.
-    const constructVariableFallback = new ConstructVariableFallback()
+    // refuses `constructVariable` or the project's `basePath` the rest of the
+    // run, the deploy of a plan previewed without it included, leaves it out.
+    const laterFieldsFallback = new LaterDeployFieldsFallback()
 
     const projectPayload = synthesize()
     if (!projectPayload.resources.length) {
@@ -592,7 +592,7 @@ export default class Deploy extends AuthCommand {
     if (planRequested) {
       this.style.actionStart('Checking what would change')
       try {
-        plan = await constructVariableFallback.send(() => projectPayload, payload => api.projects.preview(payload, {
+        plan = await laterFieldsFallback.send(() => projectPayload, payload => api.projects.preview(payload, {
           detail,
           preserveResources,
           pruneRelations,
@@ -721,10 +721,11 @@ export default class Deploy extends AuthCommand {
     const deployOrRetryLegacy = async (
       options: Parameters<typeof api.projects.deploy>[1],
     ): Promise<{ data: ProjectDeployResponse }> => {
-      // A refusal of `constructVariable` alone is settled inside `send`, which
-      // resends without it; an API that predates the preview endpoint then
-      // refuses one of its fields, and the older form follows below.
-      const send = () => constructVariableFallback.send(deployPayload, payload => api.projects.deploy(payload, options))
+      // A refusal of `constructVariable` or `basePath` alone is settled
+      // inside `send`, which resends without the refused field; an API that predates the
+      // preview endpoint then refuses one of its fields, and the older form
+      // follows below.
+      const send = () => laterFieldsFallback.send(deployPayload, payload => api.projects.deploy(payload, options))
       try {
         return await send()
       } catch (err: any) {
@@ -1022,7 +1023,7 @@ export default class Deploy extends AuthCommand {
           throw err
         }
         this.style.actionStatus('Your Checkly account changed; checking again and deploying the current plan')
-        plan = await constructVariableFallback.send(
+        plan = await laterFieldsFallback.send(
           deployPayload,
           payload => api.projects.preview(payload, { detail, preserveResources, pruneRelations }),
         )
