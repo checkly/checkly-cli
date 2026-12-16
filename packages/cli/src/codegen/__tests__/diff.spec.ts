@@ -370,6 +370,163 @@ describe('generateConstructDiff', () => {
     expect(changedLines(lines)).toEqual(['-  name: \'Old\',', '+  name: \'New\','])
   })
 
+  describe('alert channel subscriptions changed since the deploy', () => {
+    const SOURCE = 'src/checks/orders.check.ts'
+    const subscribed = (...channels: number[]) => channels.map((alertChannelId, index) =>
+      ({ id: index + 1, alertChannelId, checkId: 'chk-uuid', activated: true }))
+    const names = { 'alert-channel': { 7: 'Ops email', 8: 'On-call SMS' } }
+
+    it('draws a channel subscribed since the deploy without any other change', () => {
+      const lines = plain(drift(apiCheck({ alertChannelSubscriptions: subscribed(7, 8) }), [], {
+        deployedAlertChannelSubscriptions: [{ alertChannelId: 7 }],
+      }, { referencedNames: names }))
+      expect(changedLines(lines)).toEqual(['+    AlertChannel.fromId(8), // On-call SMS'])
+      expect(lines.filter(line => line.startsWith('note:'))).toEqual([])
+    })
+
+    it('draws a channel unsubscribed since the deploy by its friend\'s variable', () => {
+      const payload = apiCheck({ alertChannelSubscriptions: subscribed(7) })
+      const lines = plain(drift(payload, [], {
+        resource: { type: 'check', logicalId: 'orders-api', payload, sourceFile: SOURCE },
+        friends: [
+          { type: 'alert-channel', logicalId: 'ops', physicalId: 7, variable: { name: 'ops', file: 'src/alerts.ts', kind: 'named' } },
+          { type: 'alert-channel', logicalId: 'sms', physicalId: 8, variable: { name: 'sms', file: 'src/alerts.ts', kind: 'named' } },
+        ],
+        deployedAlertChannelSubscriptions: [{ alertChannelId: 7 }, { alertChannelId: 8 }],
+      }))
+      expect(changedLines(lines)).toEqual(['-    sms,'])
+    })
+
+    it('draws a channel unsubscribed since the deploy as fromId(), named from the references', () => {
+      const lines = plain(drift(apiCheck({ alertChannelSubscriptions: subscribed(7) }), [], {
+        references: [{ type: 'alert-channel', logicalId: 'sms', physicalId: 8, name: 'On-call SMS' }],
+        deployedAlertChannelSubscriptions: [{ alertChannelId: '8' }, { alertChannelId: 7 }],
+      }))
+      expect(changedLines(lines)).toEqual(['-    AlertChannel.fromId(8), // On-call SMS'])
+    })
+
+    it('draws a check group\'s channels as the deploy left them against those it has now', () => {
+      const group = {
+        id: 41,
+        name: 'Backend',
+        activated: true,
+        muted: false,
+        concurrency: 3,
+        locations: ['eu-west-1'],
+        tags: [],
+        doubleCheck: false,
+        retryStrategy: null,
+        alertChannelSubscriptions: [{ id: 1, alertChannelId: 8, groupId: 41, activated: true }],
+      }
+      const lines = plain(generateConstructDiff({
+        resource: { type: 'check-group', logicalId: 'grp-1', payload: group },
+        deployed: structuredClone(group),
+        changes: [],
+        redactions: [],
+        deployedAlertChannelSubscriptions: [{ alertChannelId: 7 }],
+      }, { referencedNames: names }))
+      expect(changedLines(lines)).toEqual([
+        '-    AlertChannel.fromId(7), // Ops email',
+        '+    AlertChannel.fromId(8), // On-call SMS',
+      ])
+    })
+
+    it('draws the subscriptions beside a changed property', () => {
+      const lines = plain(drift(apiCheck({ name: 'New', alertChannelSubscriptions: subscribed(8) }), [
+        { path: '/name', before: 'Old', after: 'New' },
+      ], {
+        deployedAlertChannelSubscriptions: [{ alertChannelId: 7 }],
+      }, { referencedNames: names }))
+      expect(changedLines(lines)).toEqual([
+        '-  name: \'Old\',',
+        '+  name: \'New\',',
+        '-    AlertChannel.fromId(7), // Ops email',
+        '+    AlertChannel.fromId(8), // On-call SMS',
+      ])
+    })
+
+    it('draws the subscriptions beside a change named only by its cause, which follows as a note', () => {
+      const lines = plain(drift(apiCheck({ alertChannelSubscriptions: subscribed(8) }), [
+        { path: '/codeBundle', cause: 'code bundle' },
+      ], {
+        deployedAlertChannelSubscriptions: [{ alertChannelId: 7 }],
+      }, { referencedNames: names }))
+      expect(changedLines(lines)).toEqual([
+        '-    AlertChannel.fromId(7), // Ops email',
+        '+    AlertChannel.fromId(8), // On-call SMS',
+      ])
+      expect(lines.at(-1)).toBe('note: /codeBundle: changed (code bundle)')
+    })
+
+    it('returns nothing when the channels are the same, in any order and spelling', () => {
+      expect(drift(apiCheck({ alertChannelSubscriptions: subscribed(7, 8) }), [], {
+        deployedAlertChannelSubscriptions: [{ alertChannelId: '8' }, { alertChannelId: 7 }],
+      })).toEqual([])
+    })
+
+    it('counts a subscription switched off as none', () => {
+      const lines = plain(drift(apiCheck({
+        alertChannelSubscriptions: [{ id: 1, alertChannelId: 7, checkId: 'chk-uuid', activated: false }],
+      }), [], {
+        deployedAlertChannelSubscriptions: [{ alertChannelId: 7 }],
+      }, { referencedNames: names }))
+      expect(changedLines(lines)).toContain('-    AlertChannel.fromId(7), // Ops email')
+    })
+
+    it('renders the current channels on both sides without the deployed ones, as before', () => {
+      const payload = apiCheck({ name: 'New', alertChannelSubscriptions: subscribed(8) })
+      const changes = [{ path: '/name', before: 'Old', after: 'New' }]
+      expect(drift(payload, [])).toEqual([])
+      expect(changedLines(plain(drift(payload, changes)))).toEqual(['-  name: \'Old\',', '+  name: \'New\','])
+    })
+
+    it('ignores the deployed channels for a resource that has no subscriptions', () => {
+      const channel = generateConstructDiff({
+        resource: { type: 'alert-channel', logicalId: 'ops', payload: { id: 7, type: 'EMAIL', config: { address: 'ops@example.com' } } },
+        deployed: { type: 'EMAIL', config: { address: 'ops@example.com' } },
+        changes: [],
+        redactions: [],
+        deployedAlertChannelSubscriptions: [{ alertChannelId: 7 }],
+      })
+      expect(channel).toEqual([])
+    })
+
+    it('ignores an entry without a usable id, and a channel listed twice counts once', () => {
+      const lines = plain(drift(apiCheck({ alertChannelSubscriptions: subscribed(7) }), [], {
+        deployedAlertChannelSubscriptions: [
+          { alertChannelId: 7 },
+          { alertChannelId: '7' },
+          { alertChannelId: 'ops' },
+          { alertChannelId: Number.NaN },
+          null as any,
+          {} as any,
+        ],
+      }))
+      expect(lines).toEqual([])
+      expect(plain(drift(apiCheck({ alertChannelSubscriptions: subscribed(7) }), [], {
+        deployedAlertChannelSubscriptions: 'nope' as any,
+      }))).toEqual([])
+    })
+
+    it('notes the moved subscriptions when the resource cannot be rendered', () => {
+      const lines = plain(drift(apiCheck({ alertChannelSubscriptions: subscribed(8) }), [], {
+        deployed: null as any,
+        deployedAlertChannelSubscriptions: [{ alertChannelId: 7 }],
+      }))
+      expect(lines).toEqual([
+        'reason: (the resource as deployed is not available)',
+        'note: /alertChannels: changed',
+      ])
+    })
+
+    it('notes the moved subscriptions when the construct diff is too large', () => {
+      const lines = plain(drift(apiCheck({ alertChannelSubscriptions: subscribed(8) }), [], {
+        deployedAlertChannelSubscriptions: [{ alertChannelId: 7 }],
+      }, { maxLines: 3 }))
+      expect(lines).toEqual(['note: /alertChannels: changed'])
+    })
+  })
+
   it('notes a script whose deployed text is reported only by its hash, with no text diff', () => {
     const lines = plain(drift(apiCheck({ localSetupScript: 'console.log("now")' }), [
       { path: '/localSetupScript', before: { $hash: 'aaa' }, after: { $hash: 'bbb' } },

@@ -31,6 +31,7 @@ import {
   REFERENCE_KEYS,
   relationResourcesFromBefore,
   substitute,
+  subscriptionsMoved,
   UNRENDERED_KEYS,
   UnshapeableError,
 } from './import-shape.js'
@@ -785,6 +786,26 @@ export interface DriftDiffInput {
   declaredPrivateLocationSlugs?: ReadonlySet<string>
   /** See `RenderSettings.register`: called on each side's context before it is rendered. */
   register?: RenderSettings['register']
+  /**
+   * For a check or check group, the ids of the alert channels its last
+   * deploy left it subscribed to, each once. Given, the deployed side
+   * renders these subscriptions and the current side the active rows of
+   * `entry.before`, and a difference between the two sets is drawn even
+   * without a reported change. Absent, both sides render the current rows.
+   * Private location assignments are the current rows on both sides either
+   * way.
+   */
+  deployedAlertChannelIds?: readonly (string | number)[]
+}
+
+/** The line standing for moved alert channel subscriptions the construct diff does not show. */
+const SUBSCRIPTIONS_CHANGED = '/alertChannels: changed'
+
+/** Whether the subscriptions `input.deployedAlertChannelIds` names differ from the current rows. */
+function movedSubscriptions (input: DriftDiffInput): boolean {
+  const { entry, deployedAlertChannelIds } = input
+  return deployedAlertChannelIds !== undefined && isPlainObject(entry.before)
+    && subscriptionsMoved(entry.type, entry.before, deployedAlertChannelIds)
 }
 
 /**
@@ -793,22 +814,30 @@ export interface DriftDiffInput {
  * construct cannot show, notes for changes the deployed side cannot show, and
  * a note for each secret change whose mark could not be placed. Never
  * throws: a resource that cannot be rendered is listed change by change,
- * after the reason.
+ * after the reason. Alert channel subscriptions that moved since the deploy
+ * (see `DriftDiffInput.deployedAlertChannelIds`) but are not drawn, since
+ * the construct diff is not shown, read as one note.
  */
 export function renderDriftDiff (input: DriftDiffInput): RenderedLine[] {
   const changes = input.entry.changes ?? []
   const shown = changes.filter(change => change.secret !== true)
   const marked = new Set<DiffChange>()
   const lines: RenderedLine[] = []
+  const moved = movedSubscriptions(input)
   try {
-    lines.push(...renderShown(input, shown, marked))
+    lines.push(...renderShown(input, shown, marked, moved))
   } catch (cause) {
     const reason = cause instanceof UnshapeableError
       ? cause.message
       : `could not render this resource: ${cause instanceof Error ? cause.message : cause}`
     if (shown.length > 0) {
       lines.push(...listing(shown, NO_ORIGIN, reason))
+    } else if (moved) {
+      lines.push({ kind: 'reason', text: `(${reason})` })
     }
+  }
+  if (moved && !lines.some(line => line.kind === 'add' || line.kind === 'remove')) {
+    lines.push(note(SUBSCRIPTIONS_CHANGED))
   }
   for (const change of changes) {
     if (change.secret === true && !marked.has(change)) {
@@ -818,15 +847,23 @@ export function renderDriftDiff (input: DriftDiffInput): RenderedLine[] {
   return lines
 }
 
-function renderShown (input: DriftDiffInput, shown: readonly DiffChange[], marked: Set<DiffChange>): RenderedLine[] {
+function renderShown (
+  input: DriftDiffInput,
+  shown: readonly DiffChange[],
+  marked: Set<DiffChange>,
+  moved: boolean,
+): RenderedLine[] {
   const { entry, deployed: then, ids, projectDefaults, referencedNames, context, maxLines, keepEmpty = false } = input
   const { variableNames, playwrightConfigRelativeTo, declaredPrivateLocationSlugs, register } = input
+  const { deployedAlertChannelIds } = input
   const changes = entry.changes ?? []
   const secrets = changes.filter(change => change.secret === true)
-  if (shown.length === 0 && secrets.length === 0) {
+  if (shown.length === 0 && secrets.length === 0 && !moved) {
     return []
   }
-  if (changedByCauseAlone(entry)) {
+  // Moved subscriptions are drawn in the construct, so the causes are not
+  // all there is to say.
+  if (changedByCauseAlone(entry) && !moved) {
     return [note(`changed: ${[...new Set(shown.map(change => change.cause))].join(', ')}`)]
   }
   // As in the deploy preview: a change that is secret or carries a marker is
@@ -864,8 +901,13 @@ function renderShown (input: DriftDiffInput, shown: readonly DiffChange[], marke
   // file of its own gets the same words from the text diff it would have had.
   const hashedInside = rebuilt.hashed.filter(change => !isOutsideConstruct(type, change.path))
   const set = new Set([...rebuilt.unapplied, ...hashedInside])
-  // The current relation rows, on both sides: no change to them is reported.
+  // The current relation rows, on both sides: no change to them is
+  // reported. Given the deployed subscriptions, the deployed side has those
+  // instead of the current ones, beside the current assignments.
   const relations = relationResourcesFromBefore(type, current)
+  const deployedRelations = deployedAlertChannelIds === undefined
+    ? relations
+    : relationResourcesFromBefore(type, current, deployedAlertChannelIds)
   const lines = diffSides({
     type,
     shown: shown.filter(change => !set.has(change)),
@@ -873,7 +915,7 @@ function renderShown (input: DriftDiffInput, shown: readonly DiffChange[], marke
     marked,
     before: {
       resource: deployed,
-      relations,
+      relations: deployedRelations,
       markFrom: change => change.before,
       label: '',
       textAt: change => (hashed.has(change) ? undefined : valueAt(rebuilt.payload, change.path)),

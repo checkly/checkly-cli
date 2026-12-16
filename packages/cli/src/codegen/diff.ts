@@ -14,7 +14,7 @@ import type { AuxiliaryResourceSync, DiffChange, DiffEntry } from '../rest/proje
 import { importVariableNames, type RenderedLine } from '../services/deploy-diff/construct-diff.js'
 import type { DiffLine } from '../services/deploy-diff/diff-lines.js'
 import { renderDriftDiff } from '../services/deploy-diff/drift.js'
-import { idKey } from '../services/deploy-diff/import-shape.js'
+import { idKey, subscriptionsMoved } from '../services/deploy-diff/import-shape.js'
 import {
   type GenerateFriend,
   type GenerateResource,
@@ -139,6 +139,19 @@ export interface GenerateDiffInput {
    * `generateConstructFiles` would skip is skipped here too.
    */
   friends?: GenerateFriend[]
+  /**
+   * For a check or check group, the alert channels its last deploy left it
+   * subscribed to. Given, the deployed side subscribes to these channels and
+   * the current side to those of the payload's activated
+   * `alertChannelSubscriptions`, each written as `generateConstructFiles`
+   * writes a subscription: by a friend's variable (see `friends`), else as
+   * `AlertChannel.fromId()` named in a comment from `references` or
+   * `referencedNames`. A difference between the two sets is drawn even when
+   * `changes` is empty. Absent, or for any other resource type, both sides
+   * subscribe to the payload's channels, as before. An entry without a
+   * usable id is ignored, and a channel listed twice counts once.
+   */
+  deployedAlertChannelSubscriptions?: { alertChannelId: number | string }[]
 }
 
 export interface GenerateDiffOptions {
@@ -271,6 +284,27 @@ function registerOnSides (
   }
 }
 
+/**
+ * The ids of the deployed subscriptions' channels, each once, in the order
+ * given; undefined when none are given. An alert channel id is a number:
+ * one given as a string of digits is taken as that number, any other entry
+ * is skipped.
+ */
+function deployedChannelIds (subscriptions: unknown): number[] | undefined {
+  if (!Array.isArray(subscriptions)) {
+    return undefined
+  }
+  const ids = new Set<number>()
+  for (const subscription of subscriptions) {
+    const raw = isObject(subscription) ? subscription.alertChannelId : undefined
+    const id = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : NaN
+    if (Number.isSafeInteger(id)) {
+      ids.add(id)
+    }
+  }
+  return [...ids]
+}
+
 function redactionOf (rule: GenerateDiffRedaction): GenerateDiffRedaction {
   const { path, kind, when } = rule
   return when === undefined ? { path, kind } : { path, kind, when }
@@ -290,6 +324,12 @@ function redactionOf (rule: GenerateDiffRedaction): GenerateDiffRedaction {
  * A status page `auxiliary` lists is referred to on both sides as
  * `generateConstructFiles` refers to it, and so is a resource `friends`
  * lists: by its variable, given `resource.sourceFile`.
+ *
+ * Given `deployedAlertChannelSubscriptions`, a check's or group's alert
+ * channels are drawn as the deploy left them against those it has now;
+ * should the construct diff not be shown, a moved set reads as the note
+ * `/alertChannels: changed`. Its private locations are the current ones on
+ * both sides.
  *
  * The construct is declared, on both sides, as `generateConstructFiles`
  * declares the resource as it is now: as `resource.variable` (with the
@@ -323,7 +363,10 @@ export function generateConstructDiff (
   const { resource, deployed, changes, redactions, references = [], auxiliary, friends } = input
   const { projectDefaults, referencedNames, declaredPrivateLocationSlugs, context, maxLines, onSkippedFriend } = options
   const valid = Array.isArray(changes) ? changes.filter(change => pathOf(change) !== undefined) : []
-  if (valid.length === 0) {
+  const deployedAlertChannelIds = deployedChannelIds(input.deployedAlertChannelSubscriptions)
+  const moved = deployedAlertChannelIds !== undefined && isObject(resource?.payload)
+    && subscriptionsMoved(String(resource?.type), resource.payload, deployedAlertChannelIds)
+  if (valid.length === 0 && !moved) {
     return []
   }
   const ids = new Map<string, string | number>()
@@ -389,6 +432,7 @@ export function generateConstructDiff (
       playwrightConfigRelativeTo: playwrightConfigRelativeTo(resource, declaration),
       declaredPrivateLocationSlugs,
       register: registerOnSides(auxiliary, validFriends(friends, onSkippedFriend), declaration),
+      deployedAlertChannelIds,
     })
     return lines.map((line): GenerateDiffLine => {
       if (line.kind === 'nested') {
@@ -402,6 +446,7 @@ export function generateConstructDiff (
     return [
       { kind: 'reason', text: `(could not render this resource: ${cause instanceof Error ? cause.message : cause})` },
       ...picked.map((change): GenerateDiffLine => ({ kind: 'note', text: `${change.path}: changed` })),
+      ...(moved ? [{ kind: 'note', text: '/alertChannels: changed' } as const] : []),
     ]
   }
 }
