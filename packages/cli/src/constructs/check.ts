@@ -21,12 +21,13 @@ import { AlertEscalation } from './alert-escalation-policy.js'
 import { IncidentTrigger } from './incident.js'
 import { ConfigDefaultsGetter, makeConfigDefaultsGetter } from './check-config.js'
 import { Diagnostics } from './diagnostics.js'
+import { validateRemovedDoubleCheck, validateRetiredLocations } from './internal/common-diagnostics.js'
 import {
-  constructReferences,
-  validateConstructList,
-  validateRemovedDoubleCheck,
-  validateRetiredLocations,
-} from './internal/common-diagnostics.js'
+  alertChannelsOf,
+  privateLocationsOf,
+  validateAlertChannels,
+  validatePrivateLocations,
+} from './internal/construct-lists.js'
 import { SINGLE_RETRY_ELSEWHERE } from './internal/default-retry-strategy.js'
 import {
   InvalidPropertyValueDiagnostic,
@@ -725,10 +726,10 @@ export abstract class Check extends Construct {
     this.validateShouldFail(diagnostics)
     this.validateRemovedGroupId(diagnostics)
     this.validateRunLocations(diagnostics)
-    validateConstructList(diagnostics, 'privateLocations', this.privateLocations, { acceptsSlugs: true })
+    validatePrivateLocations(diagnostics, this.privateLocations)
     // A test-only check is never subscribed to its alert channels.
     if (!this.testOnly) {
-      validateConstructList(diagnostics, 'alertChannels', this.alertChannels)
+      validateAlertChannels(diagnostics, this.alertChannels)
     }
     this.validateIntent(diagnostics)
     this.validateTriggerIncident(diagnostics)
@@ -773,7 +774,7 @@ export abstract class Check extends Construct {
     if (this.testOnly) {
       return
     }
-    for (const alertChannel of constructReferences(this.alertChannels)) {
+    for (const alertChannel of alertChannelsOf(this.alertChannels)) {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const subscription = new AlertChannelSubscription(`check-alert-channel-subscription#${this.logicalId}#${alertChannel.logicalId}`, {
         alertChannelId: Ref.from(alertChannel.logicalId),
@@ -789,7 +790,7 @@ export abstract class Check extends Construct {
    * Only processes PrivateLocation instances, not string slugs.
    */
   addPrivateLocationCheckAssignments () {
-    for (const privateLocation of constructReferences(this.privateLocations)) {
+    for (const privateLocation of privateLocationsOf(this.privateLocations)) {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const assignment = new PrivateLocationCheckAssignment(`private-location-check-assignment#${this.logicalId}#${privateLocation.logicalId}`, {
         privateLocationId: Ref.from(privateLocation.logicalId),

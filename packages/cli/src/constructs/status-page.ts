@@ -4,7 +4,8 @@ import { StatusPageService, StatusPageServiceRef } from './status-page-service.j
 import { Ref } from './ref.js'
 import { Diagnostics } from './diagnostics.js'
 import { DeprecatedConstructDiagnostic, InvalidPropertyValueDiagnostic } from './construct-diagnostics.js'
-import { validateConstructList, validatePhysicalIdIsUuid } from './internal/common-diagnostics.js'
+import { validatePhysicalIdIsUuid } from './internal/common-diagnostics.js'
+import { validateStatusPageServices } from './internal/construct-lists.js'
 import {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   type StatusPageV3, // Used for @links in comments.
@@ -166,7 +167,7 @@ export class StatusPage extends Construct {
         ))
         continue
       }
-      validateConstructList(diagnostics, `cards[${index}].services`, card.services)
+      validateStatusPageServices(diagnostics, `cards[${index}].services`, card.services)
     }
   }
 

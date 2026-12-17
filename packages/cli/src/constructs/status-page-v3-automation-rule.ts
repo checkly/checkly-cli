@@ -1,7 +1,6 @@
 import { Construct } from './construct.js'
 import { InvalidPropertyValueDiagnostic } from './construct-diagnostics.js'
 import { Diagnostics } from './diagnostics.js'
-import { isConstructReference } from './internal/common-diagnostics.js'
 import { Ref } from './ref.js'
 import { Session } from './session.js'
 import { StatusPageV3, StatusPageV3Ref } from './status-page-v3.js'
@@ -146,10 +145,11 @@ export class StatusPageV3AutomationRule extends Construct {
     }
     for (const [index, entry] of this.components.entries()) {
       const component = entry?.component
-      if (!isConstructReference(component)) {
+      if (!(component instanceof StatusPageV3Component) && !(component instanceof StatusPageV3ComponentRef)) {
         diagnostics.add(new InvalidPropertyValueDiagnostic(
           `components[${index}]`,
-          new Error('"component" must be a StatusPageV3Component construct or StatusPageV3Component.fromId().'),
+          new Error('"component" must be a StatusPageV3Component instance '
+            + 'or a reference from StatusPageV3Component.fromId().'),
         ))
         continue
       }
