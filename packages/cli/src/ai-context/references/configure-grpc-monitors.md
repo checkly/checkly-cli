@@ -61,4 +61,5 @@ request: {
 - `durationSeconds` is at most 180 and must be below `request.timeout`. `maxMessages` is at most 10000.
 - The time spent reading a stream counts as response time. Set `degradedResponseTime` and `maxResponseTime` above `durationSeconds`, or every check that runs that long is degraded or fails.
 - The response of a server or bidirectional stream is an array, so assert on it with paths such as `$[0].status`. A client-streaming response is a single value.
+- A stream that sends no messages does not fail the check unless an assertion checks the messages. To require them, assert on their number: `GrpcAssertionBuilder.responseMessage('$.length').greaterThan(0)`.
 - Stopping at a limit is not a failure, and reports gRPC status `1` (`CANCELLED`). Do not assert status `0` on it.
