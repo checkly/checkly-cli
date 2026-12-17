@@ -129,7 +129,20 @@ describe('versionWarning', () => {
   it('accepts a version step that covers the titles', () => {
     assert.equal(versionWarning('10.1.0', '10.1.1', ['fix(cli): a', 'chore: b']), undefined)
     assert.equal(versionWarning('10.1.0', '10.2.0', ['feat(cli): a']), undefined)
-    assert.equal(versionWarning('10.1.0', '11.0.0-rc.1', ['feat(cli)!: a']), undefined)
+    assert.equal(versionWarning('10.1.0', '10.2.0', ['fix(cli): a']), undefined)
+  })
+
+  it('keeps patch versions for bug fixes and unnoticeable changes', () => {
+    for (const title of ['feat: a', 'perf(cli): a', 'revert: a', 'Add a thing']) {
+      assert.match(versionWarning('10.1.0', '10.1.1', ['fix: b', title]), /minor version: at least 10\.2\.0/)
+    }
+  })
+
+  it('asks for approval of every major version', () => {
+    for (const version of ['11.0.0', '11.0.0-rc.1']) {
+      assert.match(versionWarning('10.1.0', version, ['feat(cli)!: a']), /MAJOR.*explicit approval/)
+    }
+    assert.match(versionWarning('10.1.0', '10.2.0', ['feat(cli)!: a']), /at least 11\.0\.0.*explicit approval/)
   })
 
   it('reports a version step that is too small', () => {

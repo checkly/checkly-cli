@@ -13,7 +13,17 @@ node scripts/release.mjs draft <version> --out <notes-file>
 Put the notes file outside the repository. The script reports the pull requests since the last stable release, the target commit, possible release gates, breaking changes and people to credit, and writes a notes skeleton that already has the full pull request list.
 
 - [ ] Read every pull request description, not only the lines the script picked out.
-- [ ] Check the version step. New features need a minor version. Breaking changes need a major one: confirm with the user.
+- [ ] Check the version step against the rules below. The script warns when the pull request titles contradict it, but titles can understate a change: judge by what the pull requests do.
+
+| Version | When |
+|---|---|
+| Patch | Only bug fixes, and changes users cannot notice. |
+| Minor | Anything that adds or changes functionality beyond fixing a bug, however small, also when its title says `fix`. |
+| Major | Breaking changes. Majors are rare: never release one, or a release candidate for one, unless the user explicitly approved a major version. |
+
+If the version the user asked for is too low for the changes, say so and propose the right one. If a release contains a breaking change and the user has not approved a major version, stop and ask. Do not move to a major version, or release the change in a minor one, on your own.
+
+Confirm a major version separately even when the user asked for one, since a typo is enough to ask for it. One approval covers the release candidates and the stable release of that major version.
 
 If the user asked to see the changes first, show them and wait for their go-ahead.
 
@@ -53,7 +63,7 @@ The target commit is the one `draft` printed, also when `main` has moved on sinc
 
 ## 4. Publish the GitHub release
 
-Only with the user's go-ahead to release; their request to release this version counts.
+Only with the user's go-ahead to release; their request to release this version counts, except for a major version (see step 1).
 
 ```bash
 gh release create <version> -R checkly/checkly-cli --target <target-commit> \

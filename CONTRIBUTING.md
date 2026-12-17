@@ -154,6 +154,8 @@ Both packages [checkly](https://www.npmjs.com/package/checkly) and [create-cli](
 
 With Claude Code, `/checkly-cli-release <version>` runs this process. The command file, [`.claude/commands/checkly-cli-release.md`](.claude/commands/checkly-cli-release.md), also describes the release notes format and how to check release gates; read it when releasing by hand too.
 
+Patch versions are for pure bug fixes only. Anything that adds or changes functionality beyond that needs a minor version. Major versions are rare and need explicit approval from a maintainer.
+
 To release packages to NPM:
 
 1. Run `node scripts/release.mjs draft <version> --out <file>` to list what the release contains, anything that must be live before it, and to get a notes skeleton with the full pull request list. Finish the notes and verify them with `node scripts/release.mjs check <version> <file> --target <commit>`, with the target commit that `draft` printed.
