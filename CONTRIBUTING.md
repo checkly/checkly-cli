@@ -152,14 +152,17 @@ Both `checkly` and `create-checkly` packages have trusted publishing configured 
 
 Both packages [checkly](https://www.npmjs.com/package/checkly) and [create-cli](https://www.npmjs.com/package/create-checkly) are built and published by the corresponding GitHub action [here](https://github.com/checkly/checkly-cli/actions/workflows/release.yml).
 
+With Claude Code, `/checkly-cli-release <version>` runs this process. The command file, [`.claude/commands/checkly-cli-release.md`](.claude/commands/checkly-cli-release.md), also describes the release notes format and how to check release gates; read it when releasing by hand too.
+
 To release packages to NPM:
 
-1. Publish a GitHub Release with a valid tag `#.#.#` (do **not** include a `v` prefix) and click the `Generate release notes` button to auto-generate notes following format defined [here](https://github.com/checkly/checkly-cli/blob/main/.github/release.yml). Under **Release label**, select **None** (not "Latest") — the workflow will mark it as latest automatically.
-2. When release is published the GitHub action is triggered. It builds and publishes `#.#.#-prerelease` prereleases (for both packages).
-3. Test the prerelease version to make sure that it's working.
+1. Run `node scripts/release.mjs draft <version> --out <file>` to list what the release contains, anything that must be live before it, and to get a notes skeleton with the full pull request list. Finish the notes and verify them with `node scripts/release.mjs check <version> <file> --target <commit>`, with the target commit that `draft` printed.
+2. Publish a GitHub Release with a valid tag `#.#.#` (do **not** include a `v` prefix) and the finished notes, with the commit that `draft` printed as the target. Under **Release label**, select **None** (not "Latest") — the workflow will mark it as latest automatically.
+3. When release is published the GitHub action is triggered. It builds and publishes `#.#.#-prerelease` prereleases (for both packages).
+4. Test the prerelease version to make sure that it's working.
     * To test `npm create checkly`, run `CHECKLY_E2E_CLI_VERSION=4.6.2 npm create checkly@4.6.2-prerelease-c6e8165` (substituting `4.6.2` and `4.6.2-prerelease` for your versions, which you can find at https://www.npmjs.com/package/checkly?activeTab=versions). `CHECKLY_E2E_CLI_VERSION` is needed since the `create-checkly` package looks up the corresponding tag on GitHub to pull project templates. Published `create-checkly` versions older than the one that introduced `CHECKLY_E2E_CLI_VERSION` (9.0.0 and earlier) read the former name `CHECKLY_CLI_VERSION` instead.
     * Ensure your project `package.json` has `"checkly": "4.6.2-prerelease-c6e8165"`
-4. A `production` deployment will be waiting for approval. After it's approved, the `#.#.#` version will be published. The workflow will then automatically mark the GitHub Release as latest (if the version is higher than the current latest).
+5. A `production` deployment will be waiting for approval. After it's approved, the `#.#.#` version will be published. The workflow will then automatically mark the GitHub Release as latest (if the version is higher than the current latest).
 
 ### Catching issues in prerelease
 
@@ -173,7 +176,7 @@ To publish a release candidate, follow the same steps with a tag of the form `#.
 
 Release candidates are published under the `next` dist-tag (`npm install checkly@next`), so `latest` keeps pointing at the newest stable release, and the GitHub Release is never marked as latest. A scaffolded project still pins `checkly@latest`; to test the RC inside it, set `"checkly": "10.0.0-rc.1"` in its `package.json`.
 
-When generating release notes for an RC, or for the stable release that follows it, set **Previous tag** to the last stable release. Shipping the stable release does not move `next`; it keeps pointing at the last RC until the next one is published.
+The notes of an RC, and of the stable release that follows it, cover everything since the last stable release; `scripts/release.mjs` compares with that one by default. Shipping the stable release does not move `next`; it keeps pointing at the last RC until the next one is published.
 
 ## Style Guide
 
