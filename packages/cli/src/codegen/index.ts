@@ -22,7 +22,9 @@
  * their stored paths (see `GenerateResource`). A check whose `sourceFile`
  * is its own spec or Playwright config, which declares no construct, has
  * its construct in a file beside that one instead, at a path the project
- * may have a file at too. The stored paths are relative to
+ * may have a file at too, and that its `checkMatch` may not match (the name
+ * ends in `.check.ts` unless the check's `checkly-import-filename:` tag
+ * gives another script extension, other than a spec's). The stored paths are relative to
  * the deploying project's base path: a check given `basePath` (the base
  * path relative to the same root as `sourceFile`, `''` for the root) has
  * them placed below it, and a Playwright check suite's config path below

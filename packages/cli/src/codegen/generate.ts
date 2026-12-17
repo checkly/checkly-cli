@@ -188,7 +188,8 @@ export interface GeneratedConstructFile {
    * construct file at a resource's `sourceFile` holds only the constructs
    * generated in the call, not the other constructs the project's file
    * declares. One beside a check's own file is at a path the project may
-   * have a file at too: check before writing it to a project.
+   * have a file at too, and that its `checkMatch` may not match: check both
+   * before writing it to a project.
    */
   kind: 'construct' | 'support'
   /**
@@ -722,14 +723,37 @@ function ownVariableOf (resource: GenerateResource, sourceFile: string): OwnVari
   return local !== undefined && local !== name ? { name, kind, local } : { name, kind }
 }
 
+/** Where a check's scripts go: their stored paths below its base path, those that stay below the root. None for another resource. */
+function placedScriptPaths (
+  resource: GenerateResource,
+  sourceFile: string,
+): Partial<Record<'script' | 'setupScript' | 'tearDownScript', string>> {
+  const folders = resource.type === 'check' ? checkStoredPathFolders(resource, sourceFile) : undefined
+  if (folders === undefined) {
+    return {}
+  }
+  return Object.fromEntries(Object.entries(storedScriptPaths(resource.payload)).flatMap(([kind, storedPath]) => {
+    const placed = storedPath !== undefined ? folders.script(storedPath) : undefined
+    return placed !== undefined ? [[kind, placed]] : []
+  }))
+}
+
+/** The extension of a spec file name: `$1` is what is left without its script extension. */
+const SPEC_EXTENSION = /(\.(?:spec|test))\.[cm]?[jt]sx?$/
+
 /**
  * The file the construct of a check whose `sourceFile` is one of its own
  * files is generated into: beside that file, so that its relative paths are
  * those of code in the project's own folder, under the name the codegen
  * gives the check's file (from its name or its filename tag), or under
- * `support.stem` when those give none. Numbered (`<name>-2.check.ts`) where
- * it would be `sourceFile` or one of `projectFiles`, files the project has;
- * compared without case, as file systems may (see `projectFilesOf`).
+ * `support.stem` when those give none. It ends in `.check.ts`, as the CLI's
+ * default `checkMatch` expects, unless the tag gives a script extension
+ * (`smoke.monitor.ts`), which is kept: the project's own `checkMatch` is
+ * not known here, and may match another suffix or only some folders. A
+ * spec's (`.spec.ts`, `.test.ts`) is not kept, as beside the project's specs
+ * its `testMatch` could make a check of the file. Numbered (`<name>-2.check.ts`) where it would be `sourceFile`, one of the
+ * check's scripts or one of `projectFiles`, files the project has; compared
+ * without case, as file systems may (see `projectFilesOf`).
  */
 function fileBesideOwnFile (
   resource: GenerateResource,
@@ -741,14 +765,17 @@ function fileBesideOwnFile (
   const { fullPath } = new Context().filePath('', typeof name === 'string' ? name : '', {
     tags: Array.isArray(tags) ? tags.filter(tag => typeof tag === 'string') : undefined,
   })
-  // A filename tag may carry an extension, or name a folder.
-  const named = path.basename(fullPath).replace(/(\.check)?\.[cm]?[jt]s$/, '')
+  // A filename tag may name a folder, or carry an extension.
+  const base = path.basename(fullPath)
   // A file whose name starts with a dot is not found by a check glob.
-  const stem = named === '' || named.startsWith('.') ? support.stem : named
+  const named = base === '' || base.startsWith('.') ? support.stem : base.replace(SPEC_EXTENSION, '$1')
+  const [, stem, suffix] = /^(.+?)((?:\.[^.]+)?\.[cm]?[jt]sx?)$/.exec(named) ?? [undefined, named, '.check.ts']
+  const own = new Set([sourceFile, support.script, support.setupScript, support.tearDownScript]
+    .map(file => file?.toLowerCase()))
   for (let nth = 1; ; nth += 1) {
-    const file = path.posix.join(support.directory, `${stem}${nth === 1 ? '' : `-${nth}`}.check.ts`)
+    const file = path.posix.join(support.directory, `${stem}${nth === 1 ? '' : `-${nth}`}${suffix}`)
     const key = file.toLowerCase()
-    if (key !== sourceFile.toLowerCase() && !projectFiles.has(key)) {
+    if (!own.has(key) && !projectFiles.has(key)) {
       return file
     }
   }
@@ -756,8 +783,8 @@ function fileBesideOwnFile (
 
 /**
  * The files the project is known to have, in lower case, for
- * `constructDeclarationOf`: those declaring `friends` and the `sourceFile`
- * of each of `resources`.
+ * `constructDeclarationOf`: those declaring `friends`, and the `sourceFile`
+ * of each of `resources` with, for a check, the scripts placed by it.
  */
 export function projectFilesOf (
   friends: readonly FriendBinding[],
@@ -765,7 +792,10 @@ export function projectFilesOf (
 ): ReadonlySet<string> {
   return new Set([
     ...friends.map(binding => binding.friendExport.filePath),
-    ...resources.flatMap(resource => importBaseOf(resource) ?? []),
+    ...resources.flatMap(resource => {
+      const sourceFile = importBaseOf(resource)
+      return sourceFile === undefined ? [] : [sourceFile, ...Object.values(placedScriptPaths(resource, sourceFile))]
+    }),
   ].map(file => file.toLowerCase()))
 }
 
@@ -811,16 +841,9 @@ export function constructDeclarationOf (
   const support: SupportFiles = {
     directory: path.posix.dirname(sourceFile),
     stem: cased(resource.logicalId, 'kebab-case') || cased(resource.type, 'kebab-case'),
+    ...placedScriptPaths(resource, sourceFile),
   }
   const folders = isCheck ? checkStoredPathFolders(resource, sourceFile) : undefined
-  if (folders !== undefined) {
-    for (const [kind, storedPath] of Object.entries(storedScriptPaths(resource.payload))) {
-      const placed = storedPath !== undefined ? folders.script(storedPath) : undefined
-      if (placed !== undefined) {
-        support[kind as 'script' | 'setupScript' | 'tearDownScript'] = placed
-      }
-    }
-  }
   const ownFile = folders?.ownFile === true
   // A check's own file (a spec, a Playwright config) declares no construct,
   // so it has no variable to declare one under.

@@ -1234,7 +1234,13 @@ describe('generateConstructFiles', () => {
         paths(generate([check(spec, { checkType: 'BROWSER', name: 'home.spec.ts', script: 'test()', scriptPath: spec, ...payload }, spec)]))
       expect(own({})).toEqual(['src/__checks__/home-spec-ts.check.ts', spec])
       expect(own({ tags: ['checkly-import-filename:team/smoke'] })).toEqual([spec, 'src/__checks__/smoke.check.ts'])
-      expect(own({ tags: ['checkly-import-filename:smoke.check.ts'] })).toEqual([spec, 'src/__checks__/smoke.check.ts'])
+      // With the extension a tag gives, for a project whose `checkMatch` matches it.
+      for (const name of ['smoke.check.ts', 'smoke.monitor.ts', 'smoke.ts', 'smoke.check.js']) {
+        expect(own({ tags: [`checkly-import-filename:${name}`] })).toEqual([spec, `src/__checks__/${name}`])
+      }
+      // But not a spec's, which the project's `testMatch` could match.
+      expect(own({ tags: ['checkly-import-filename:smoke.spec.ts'] })).toEqual([spec, 'src/__checks__/smoke.spec.check.ts'])
+      expect(own({ tags: ['checkly-import-filename:smoke.monitor'] })).toEqual([spec, 'src/__checks__/smoke.monitor.check.ts'])
       // Without a usable name, after the logical ID.
       for (const payload of [{ name: '' }, { name: '決済' }, { tags: ['checkly-import-filename:.check.ts'] }]) {
         expect(own(payload)).toEqual([spec, 'src/__checks__/src-checks-home-spec-ts.check.ts'])
@@ -1267,12 +1273,26 @@ describe('generateConstructFiles', () => {
       })
       expect(paths(files)).toEqual(['e2e/smoke-2.check.ts'])
       expect(file(files, 'e2e/smoke-2.check.ts')).toContain('import { ops } from \'./smoke.check\'\n')
+      // Nor over one a filename tag names outright, the check's scripts included.
+      const scripts = { localSetupScript: 'setup()', setupScriptPath: 'tests/setup.ts' }
+      for (const [name, numbered] of [['home.spec.ts', 'home.spec.check.ts'], ['setup.ts', 'setup-2.ts']]) {
+        const payload = { checkType: 'BROWSER', name: 'Home', script: 'test()', scriptPath: 'tests/home.spec.ts', ...scripts, tags: [`checkly-import-filename:${name}`] }
+        const tagged = generate([check('home', payload, 'tests/home.spec.ts')])
+        expect(paths(tagged)).toContain(`tests/${numbered}`)
+        expect(file(tagged, 'tests/home.spec.ts')).toEqual('test()')
+      }
       const several = generate([
         check('suite', { checkType: 'PLAYWRIGHT', name: 'Smoke', testCommand: 'npx playwright test --config playwright.config.ts' }, 'e2e/playwright.config.ts'),
         check('other', { checkType: 'BROWSER', name: 'Other', script: 'other()', scriptPath: 'e2e/smoke.check.ts' }, 'e2e/smoke.check.ts'),
       ])
       expect(paths(several)).toEqual(['e2e/other.check.ts', 'e2e/smoke-2.check.ts', 'e2e/smoke.check.ts'])
       expect(file(several, 'e2e/smoke.check.ts')).toEqual('other()')
+      const named = generate([
+        check('a', { checkType: 'BROWSER', name: 'A', script: 'a()', scriptPath: 'tests/a.spec.ts', tags: ['checkly-import-filename:login.ts'] }, 'tests/a.spec.ts'),
+        check('b', { checkType: 'BROWSER', name: 'B', script: 'b()', scriptPath: 'tests/login.ts' }, 'tests/b.check.ts'),
+      ])
+      expect(paths(named)).toEqual(['tests/a.spec.ts', 'tests/b.check.ts', 'tests/login-2.ts', 'tests/login.ts'])
+      expect(file(named, 'tests/login.ts')).toEqual('b()')
       // A resource that fails still has its file in the project.
       const { files: beside, failures } = generateConstructFiles({
         resources: [
