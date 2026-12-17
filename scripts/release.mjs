@@ -112,17 +112,26 @@ export function isBreakingTitle (title) {
   return /^\w+(\([^)]*\))?!:/.test(title)
 }
 
-// Says so when the version is lower than the conventional commit titles allow.
+// Types of changes that users cannot notice, plus bug fixes.
+const PATCH_TITLE = /^(fix|build|chore|ci|docs|refactor|style|test)(\([^)]*\))?:/
+
+// Patch versions are for bug fixes only, and major ones need the approval of
+// the person releasing. Returns what is wrong, or needs approval, about the
+// version step, judging by the conventional commit titles.
 export function versionWarning (previous, version, titles) {
   let step = 'patch'
   if (titles.some(isBreakingTitle)) {
     step = 'major'
-  } else if (titles.some(title => /^feat(\(|:)/.test(title))) {
+  } else if (!titles.every(title => PATCH_TITLE.test(title))) {
     step = 'minor'
   }
   const minimum = semver.inc(previous, step)
   if (semver.lt(version.replace(/-.*/, ''), minimum)) {
-    return `The titles call for a ${step} version: at least ${minimum}, not ${version}`
+    const approval = step === 'major' ? '. Ask the user: a major version needs their explicit approval' : ''
+    return `The titles call for a ${step} version: at least ${minimum}, not ${version}${approval}`
+  }
+  if (semver.major(version) > semver.major(previous)) {
+    return `${version} is a MAJOR version: do not release it without the user's explicit approval`
   }
 }
 
