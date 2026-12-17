@@ -9,6 +9,7 @@ import { IPFamily } from './ip.js'
  */
 export type GrpcMode = 'BEHAVIOR' | 'HEALTH'
 
+/** One request message of a client or bidirectional stream: any JSON value. */
 export type GrpcMessage = string | number | boolean | null | GrpcMessage[] | { [key: string]: GrpcMessage }
 
 /**
@@ -37,6 +38,32 @@ export interface GrpcMetadata {
    * The gRPC metadata (header) value.
    */
   value: string
+}
+
+/**
+ * When to stop reading a server or bidirectional stream. At least one limit is
+ * required; with both, the first one reached ends the stream. Stopping at a
+ * limit is not a failure, and reports gRPC status 1 (`CANCELLED`).
+ *
+ * The time spent reading counts as response time: keep the monitor's
+ * `degradedResponseTime` and `maxResponseTime` above it.
+ */
+export interface GrpcStreamTermination {
+  /**
+   * Stop after this many seconds. Must be below the request's `timeout`.
+   * Fractions are allowed.
+   *
+   * @maximum 180
+   */
+  durationSeconds?: number
+
+  /**
+   * Stop after receiving this many messages.
+   *
+   * @minimum 1
+   * @maximum 10000
+   */
+  maxMessages?: number
 }
 
 /**
@@ -110,15 +137,34 @@ export interface GrpcConfig {
   bfbsContent?: string
 
   /**
-   * The JSON request message sent as the gRPC call payload in `BEHAVIOR` mode.
+   * The JSON request message sent as the gRPC call payload in `BEHAVIOR` mode,
+   * for unary and server-streaming methods. Cannot be combined with `messages`.
    */
   message?: string
 
-  /** Ordered JSON messages for client/bidi streaming. Mutually exclusive with message. */
-  messages?: GrpcMessage[]
+  /**
+   * The messages to send, in order, for client and bidirectional streaming
+   * methods in `BEHAVIOR` mode. Takes 1 to 100 JSON values of at most 64 KiB in
+   * total. Cannot be combined with `message`.
+   *
+   * @example
+   * ```typescript
+   * messages: [{ name: 'first' }, { name: 'second' }]
+   * ```
+   */
+  messages?: GrpcMessage[] | null
 
-  /** Stop server/bidi observation at the first configured limit. */
-  streamTermination?: { durationSeconds?: number, maxMessages?: number } | null
+  /**
+   * When to stop reading the responses of a server or bidirectional streaming
+   * method in `BEHAVIOR` mode. Left out, the check reads until the server ends
+   * the stream or the request times out.
+   *
+   * @example
+   * ```typescript
+   * streamTermination: { durationSeconds: 10, maxMessages: 5 }
+   * ```
+   */
+  streamTermination?: GrpcStreamTermination | null
 
   /**
    * The service name to query in `HEALTH` mode. An empty value queries overall

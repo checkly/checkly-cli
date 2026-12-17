@@ -1,12 +1,28 @@
-import { GeneratedFile, object, Program, Value, unknown } from '../sourcegen/index.js'
+import { GeneratedFile, object, Program, unknown, Value } from '../sourcegen/index.js'
 import { valueForGrpcAssertion } from './grpc-assertion-codegen.js'
-import { GrpcConfig, GrpcRequest } from './grpc-request.js'
+import { GrpcRequest } from './grpc-request.js'
 import { Context } from './internal/codegen/index.js'
 
 /** The request as the API returns it: a stored row, whose nullable columns can be null. */
-export type GrpcRequestResource = Omit<GrpcRequest, 'timeout' | 'grpcConfig'> & {
+export type GrpcRequestResource = Omit<GrpcRequest, 'timeout'> & {
   timeout?: number | null
-  grpcConfig: Omit<GrpcConfig, 'messages'> & { messages?: GrpcConfig['messages'] | null }
+}
+
+/**
+ * The value with its object keys sorted. The API keeps no key order for
+ * free-form JSON, so a diff of the code against what Checkly holds would
+ * otherwise show keys as moved that nobody touched.
+ */
+function withSortedKeys (value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(withSortedKeys)
+  }
+  if (typeof value !== 'object' || value === null) {
+    return value
+  }
+  return Object.fromEntries(Object.entries(value)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([key, member]) => [key, withSortedKeys(member)]))
 }
 
 export function valueForGrpcRequest (
@@ -64,11 +80,13 @@ export function valueForGrpcRequest (
         builder.string('bfbsContent', config.bfbsContent)
       }
 
-      if (config.mode !== 'HEALTH' && config.messages != null) {
-        builder.value('messages', unknown(config.messages))
-      }
-      if (config.mode !== 'HEALTH' && config.streamTermination != null) {
-        builder.value('streamTermination', unknown(config.streamTermination))
+      if (config.mode !== 'HEALTH') {
+        if (config.messages != null) {
+          builder.value('messages', unknown(withSortedKeys(config.messages)))
+        }
+        if (config.streamTermination != null) {
+          builder.value('streamTermination', unknown(withSortedKeys(config.streamTermination)))
+        }
       }
 
       if (config.message) {

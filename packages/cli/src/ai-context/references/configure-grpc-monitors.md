@@ -38,11 +38,11 @@ request: {
 
 ## Streaming RPCs
 
-The schema declares whether an RPC is unary, server streaming, client streaming, or bidirectional. The request configuration supplies the messages separately.
-
-For client and bidirectional streaming, supply `messages` as an ordered array of JSON values instead of `message`. The check sends each element once and closes the sending side. Up to 100 messages and 64 KiB of JSON are supported. Unary and server-streaming RPCs continue to use the single JSON-string `message`.
+For client-streaming and bidirectional methods, set `messages` (an array of JSON values, sent in order) instead of `message`. Unary and server-streaming methods use `message`, a single JSON string. The two cannot be combined.
 
 ```typescript
+degradedResponseTime: 15000,
+maxResponseTime: 20000,
 request: {
   url: 'grpc.example.com',
   port: 443,
@@ -56,6 +56,9 @@ request: {
 }
 ```
 
-Server and bidirectional streams can use either or both termination criteria. The first reached ends observation. `durationSeconds` must be positive, at most 180, and below `request.timeout`. `maxMessages` is a positive integer up to 10,000 and counts received responses. It is an upper bound; an earlier successful server close also completes the check. Omit `streamTermination` to wait for server completion or the request timeout. Client-streaming RPCs receive one response and do not accept observation limits.
-
-Client-streaming responses are a single JSON value; bidirectional responses are an array, with JSONPath assertions such as `$[0].status`. Intentional observation completion passes by default and records gRPC `CANCELLED`, because the server's final status was not observed. An explicit assertion requiring status `0` therefore fails on duration/count completion. Actual request deadlines and receive-size limits remain failures. Interactive conversations whose next message depends on a response require scripting.
+- `messages` takes 1 to 100 messages of at most 64 KiB in total. A message cannot depend on an earlier response.
+- `streamTermination` stops reading a server or bidirectional stream at whichever limit is reached first. Set it for streams the server does not end; without it, the check reads until the server ends the stream or the request times out. Client-streaming methods do not accept it.
+- `durationSeconds` is at most 180 and must be below `request.timeout`. `maxMessages` is at most 10000.
+- The time spent reading a stream counts as response time. Set `degradedResponseTime` and `maxResponseTime` above `durationSeconds`, or every check that runs that long is degraded or fails.
+- The response of a server or bidirectional stream is an array, so assert on it with paths such as `$[0].status`. A client-streaming response is a single value.
+- Stopping at a limit is not a failure, and reports gRPC status `1` (`CANCELLED`). Do not assert status `0` on it.

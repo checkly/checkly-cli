@@ -16,6 +16,20 @@ import { InvalidPropertyValueDiagnostic, RequiredPropertyDiagnostic } from './co
 const DEFAULT_DEGRADED_RESPONSE_TIME = 10000
 const DEFAULT_MAX_RESPONSE_TIME = 20000
 
+// The API's limits for `messages`, and the request timeout it applies when none is set.
+const MAX_MESSAGES = 100
+const MAX_MESSAGES_BYTES = 64 * 1024
+const DEFAULT_TIMEOUT_SECONDS = 60
+
+/** The size of the value as JSON, or undefined when JSON cannot hold it (a bigint, a cycle). */
+function jsonSize (value: unknown): number | undefined {
+  try {
+    return Buffer.byteLength(JSON.stringify(value), 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
 export interface GrpcMonitorProps extends MonitorProps, CheckIntentProps {
   /**
    * Determines the request that the monitor is going to run.
@@ -121,30 +135,42 @@ export class GrpcMonitor extends Monitor {
     }
     const invalid = (property: string, message: string) =>
       diagnostics.add(new InvalidPropertyValueDiagnostic(`request.grpcConfig.${property}`, new Error(message)))
-    if (config.mode === 'HEALTH' && (config.messages !== undefined || config.streamTermination != null)) {
-      invalid('messages', 'Streaming messages and observation limits cannot be used in HEALTH mode.')
-    }
-    if (config.messages !== undefined) {
-      if (!Array.isArray(config.messages) || config.messages.length < 1 || config.messages.length > 100
-        || Buffer.byteLength(JSON.stringify(config.messages), 'utf8') > 65536) {
-        invalid('messages', 'Use a non-empty array of at most 100 messages and 64 KiB in total.')
+    if (config.mode === 'HEALTH') {
+      for (const property of ['messages', 'streamTermination'] as const) {
+        if (config[property] != null) {
+          invalid(property, `"${property}" cannot be used in "HEALTH" mode.`)
+        }
       }
-      if (config.message) invalid('message', 'Use either message or messages, not both.')
+    }
+    if (config.messages != null) {
+      if (!Array.isArray(config.messages) || config.messages.length < 1 || config.messages.length > MAX_MESSAGES) {
+        invalid('messages', `"messages" must be an array of 1 to ${MAX_MESSAGES} messages.`)
+      } else {
+        const size = jsonSize(config.messages)
+        if (size === undefined) {
+          invalid('messages', '"messages" must hold only values that can be written as JSON.')
+        } else if (size > MAX_MESSAGES_BYTES) {
+          invalid('messages', `"messages" must be at most ${MAX_MESSAGES_BYTES / 1024} KiB of JSON in total.`)
+        }
+      }
+      if (config.message) {
+        invalid('message', 'Use either "message" or "messages", not both.')
+      }
     }
     const limits = config.streamTermination
     if (limits != null) {
       if (limits.durationSeconds === undefined && limits.maxMessages === undefined) {
-        invalid('streamTermination', 'Select a duration or received-message limit.')
+        invalid('streamTermination', 'Set "durationSeconds", "maxMessages" or both.')
       }
       if (limits.durationSeconds !== undefined && (!Number.isFinite(limits.durationSeconds)
         || limits.durationSeconds <= 0 || limits.durationSeconds > 180
-        || limits.durationSeconds >= (this.request.timeout ?? 60))) {
+        || limits.durationSeconds >= (this.request.timeout ?? DEFAULT_TIMEOUT_SECONDS))) {
         invalid('streamTermination.durationSeconds',
-          'Duration must be positive, at most 180 seconds, and below the request timeout.')
+          '"durationSeconds" must be above 0, at most 180, and below the request timeout.')
       }
       if (limits.maxMessages !== undefined && (!Number.isInteger(limits.maxMessages)
         || limits.maxMessages < 1 || limits.maxMessages > 10000)) {
-        invalid('streamTermination.maxMessages', 'Received-message limit must be a whole number between 1 and 10000.')
+        invalid('streamTermination.maxMessages', '"maxMessages" must be a whole number between 1 and 10000.')
       }
     }
     if (config.mode === 'HEALTH' && config.encoding === 'FLATBUFFERS') {
@@ -180,10 +206,18 @@ export class GrpcMonitor extends Monitor {
   }
 
   synthesize () {
+    const { grpcConfig } = this.request
     return {
       ...super.synthesize(),
       checkType: 'GRPC',
-      request: this.request,
+      request: {
+        ...this.request,
+        grpcConfig: grpcConfig && {
+          ...grpcConfig,
+          messages: grpcConfig.messages ?? null,
+          streamTermination: grpcConfig.streamTermination ?? null,
+        },
+      },
       degradedResponseTime: this.degradedResponseTime ?? DEFAULT_DEGRADED_RESPONSE_TIME,
       maxResponseTime: this.maxResponseTime ?? DEFAULT_MAX_RESPONSE_TIME,
     }
