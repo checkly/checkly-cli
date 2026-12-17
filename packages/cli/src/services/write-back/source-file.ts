@@ -5,6 +5,7 @@ import type { TSESTree } from '@typescript-eslint/types'
 import * as constructs from '../../constructs/index.js'
 import type { Construct } from '../../constructs/construct.js'
 import { singleLineCommentText } from '../../sourcegen/index.js'
+export { IDENTIFIER } from '../../sourcegen/index.js'
 import { loadOxcParser, parseWithOxc, type ParseSync } from '../oxc-parser.js'
 
 /**
@@ -340,9 +341,6 @@ export function isChecklyRequire (node: Node | null | undefined): boolean {
     && node.arguments.length === 1
     && CHECKLY_MODULE.test(stringOf(node.arguments[0]) ?? '')
 }
-
-/** A name that can be written as an identifier: a variable, or an object key without quotes. */
-export const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
 
 /**
  * The names `checkly/constructs` exports for a construct's class; empty for a
