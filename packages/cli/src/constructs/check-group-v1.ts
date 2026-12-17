@@ -17,6 +17,7 @@ import {
 import { AlertEscalation } from './alert-escalation-policy.js'
 import { Diagnostics } from './diagnostics.js'
 import { DeprecatedConstructDiagnostic, DeprecatedPropertyDiagnostic, InvalidPropertyValueDiagnostic } from './construct-diagnostics.js'
+import { validateRelationEntries } from './relation-entries.js'
 import { CheckTypes } from '../constants.js'
 import { CheckConfigDefaults } from '../services/checkly-config-loader.js'
 import { AlertChannelSubscription } from './alert-channel-subscription.js'
@@ -390,6 +391,8 @@ export class CheckGroupV1 extends Construct {
     await this.validateDoubleCheck(diagnostics)
 
     validateRetiredLocations(diagnostics, this.locations)
+    validateRelationEntries(diagnostics, 'alertChannels', this.alertChannels)
+    validateRelationEntries(diagnostics, 'privateLocations', this.privateLocations)
 
     if (this.environmentVariables) {
       this.environmentVariables.forEach(ev => {
@@ -483,6 +486,10 @@ export class CheckGroupV1 extends Construct {
       return
     }
     for (const alertChannel of this.alertChannels) {
+      // validate() reports an empty item.
+      if (alertChannel === undefined || alertChannel === null) {
+        continue
+      }
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const subscription = new AlertChannelSubscription(`check-group-alert-channel-subscription#${this.logicalId}#${alertChannel.logicalId}`, {
         alertChannelId: Ref.from(alertChannel.logicalId),
@@ -497,8 +504,9 @@ export class CheckGroupV1 extends Construct {
       return
     }
     for (const privateLocation of this.privateLocations) {
-      // slugName strings are processed in loadAllPrivateLocations()
-      if (typeof privateLocation === 'string') {
+      // slugName strings are processed in loadAllPrivateLocations(), and
+      // validate() reports an empty item.
+      if (typeof privateLocation === 'string' || privateLocation === undefined || privateLocation === null) {
         continue
       }
 

@@ -30,6 +30,7 @@ import {
   RemovedPropertyDiagnostic,
   UnsupportedPropertyDiagnostic,
 } from './construct-diagnostics.js'
+import { validateRelationEntries } from './relation-entries.js'
 import { CheckConfigDefaults } from '../services/checkly-config-loader.js'
 import {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -720,6 +721,8 @@ export abstract class Check extends Construct {
     this.validateShouldFail(diagnostics)
     this.validateRemovedGroupId(diagnostics)
     this.validateRunLocations(diagnostics)
+    validateRelationEntries(diagnostics, 'alertChannels', this.alertChannels)
+    validateRelationEntries(diagnostics, 'privateLocations', this.privateLocations)
     this.validateIntent(diagnostics)
     this.validateTriggerIncident(diagnostics)
   }
@@ -764,6 +767,10 @@ export abstract class Check extends Construct {
       return
     }
     for (const alertChannel of this.alertChannels) {
+      // validate() reports an empty item.
+      if (alertChannel === undefined || alertChannel === null) {
+        continue
+      }
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const subscription = new AlertChannelSubscription(`check-alert-channel-subscription#${this.logicalId}#${alertChannel.logicalId}`, {
         alertChannelId: Ref.from(alertChannel.logicalId),
@@ -783,8 +790,9 @@ export abstract class Check extends Construct {
       return
     }
     for (const privateLocation of this.privateLocations) {
-      // slugName strings are processed in loadAllPrivateLocations()
-      if (typeof privateLocation === 'string') {
+      // slugName strings are processed in loadAllPrivateLocations(), and
+      // validate() reports an empty item.
+      if (typeof privateLocation === 'string' || privateLocation === undefined || privateLocation === null) {
         continue
       }
 
