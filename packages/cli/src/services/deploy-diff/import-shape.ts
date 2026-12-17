@@ -215,6 +215,14 @@ function isRef (value: unknown): value is { ref: string } {
   )
 }
 
+/**
+ * Whether a value is a list of JSON of the user's own (a gRPC monitor's
+ * request messages): what looks like a reference or a card in it is data,
+ * taken as it is.
+ */
+export const isUserData = (key: string | undefined, value: unknown): boolean =>
+  key === 'messages' && Array.isArray(value)
+
 function resolveRef (ids: PhysicalIds, key: string, ref: { ref: string }): string | number {
   const id = ids.get(idKey(REFERENCE_KEYS[key], ref.ref))
   if (id === undefined) {
@@ -242,6 +250,10 @@ export function substitute (value: unknown, key: string | undefined, ids: Physic
       throw new UnshapeableError(`'${key}' holds an invalid date`)
     }
     return value.toISOString()
+  }
+  if (isUserData(key, value)) {
+    // As the deploy sends it.
+    return JSON.parse(JSON.stringify(value))
   }
   if (Array.isArray(value)) {
     if (key === 'services') {

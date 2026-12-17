@@ -94,6 +94,18 @@ export function isHash (value: unknown): boolean {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && '$hash' in value
 }
 
+/**
+ * A reported value as it is: the API reports a free-form one (a gRPC
+ * monitor's `messages`) as `{ $json }`, holding its JSON text.
+ */
+export function unwrapJson (value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) {
+    return value
+  }
+  const { $json } = value as { $json?: unknown }
+  return typeof $json === 'string' && Object.keys(value).length === 1 ? JSON.parse($json) : value
+}
+
 /** A marker spelled the way the construct prints it. */
 const spellMarker = (_key: string, member: unknown): unknown =>
   (isMaskedMarker(member) ? (member.$masked === 'changed' ? `${MASK} (changed)` : MASK) : member)
@@ -105,7 +117,7 @@ function inline (value: unknown): string {
   if (isHash(value)) {
     return '(content)'
   }
-  const text = JSON.stringify(value, spellMarker)
+  const text = JSON.stringify(unwrapJson(value), spellMarker)
   return text.length > INLINE_VALUE_CAP ? `${text.slice(0, INLINE_VALUE_CAP)}…` : text
 }
 

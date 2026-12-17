@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { DiffChange } from '../../../rest/projects.js'
 import { SINGLE_RETRY_ELSEWHERE } from '../../../constructs/internal/default-retry-strategy.js'
+import { listing } from '../construct-diff.js'
 import { deployedSide, renderDriftDiff, spelledOutFromDifference } from '../drift.js'
 import { idKey, MASK } from '../import-shape.js'
 
@@ -719,5 +720,59 @@ describe('renderDriftDiff with the deployed alert channel subscriptions', () => 
       'reason (the resource as deployed is not available)',
       'note /alertChannels: changed',
     ])
+  })
+})
+
+describe('gRPC streaming settings', () => {
+  const grpc = (grpcConfig: Record<string, unknown>) => ({
+    checkType: 'GRPC',
+    name: 'Stream',
+    request: { url: 'grpc.example.com', port: 443, grpcConfig: { mode: 'BEHAVIOR', method: 'a.B/C', ...grpcConfig } },
+  })
+  const json = (value: unknown) => ({ $json: JSON.stringify(value) })
+  const text = (deployed: object, live: object, changes: DiffChange[]) => renderDriftDiff({
+    entry: {
+      type: 'check', logicalId: 'stream', action: 'UPDATE', before: { id: 'chk', ...grpc({ ...live }) }, redactions: [], changes,
+    },
+    deployed: grpc({ ...deployed }),
+    ids,
+  } as Parameters<typeof renderDriftDiff>[0]).filter(line => line.kind === 'add' || line.kind === 'remove')
+    .map(line => `${line.kind} ${line.text.trim()}`)
+
+  it('shows the deployed messages and limits, not the JSON text they are reported as', () => {
+    expect(text(
+      { messages: [{ n: 1 }], streamTermination: { maxMessages: 5 } },
+      { messages: [{ n: 2 }], streamTermination: { maxMessages: 6 } },
+      [
+        remote({ path: '/request/grpcConfig/messages', before: json([{ n: 1 }]), after: json([{ n: 2 }]) }),
+        remote({ path: '/request/grpcConfig/streamTermination', before: json({ maxMessages: 5 }), after: json({ maxMessages: 6 }) }),
+      ],
+    )).toEqual(['remove n: 1,', 'add n: 2,', 'remove maxMessages: 5,', 'add maxMessages: 6,'])
+  })
+
+  it('shows no keys as moved when the sides hold them in different orders', () => {
+    expect(text(
+      { messages: [{ id: 1, name: { a: 1, bb: 2 } }], streamTermination: { durationSeconds: 10, maxMessages: 5 } },
+      { messages: [{ name: { bb: 2, a: 1 }, id: 1 }], streamTermination: { maxMessages: 6, durationSeconds: 10 } },
+      [remote({
+        path: '/request/grpcConfig/streamTermination',
+        before: json({ durationSeconds: 10, maxMessages: 5 }),
+        after: json({ durationSeconds: 10, maxMessages: 6 }),
+      })],
+    )).toEqual(['remove maxMessages: 5,', 'add maxMessages: 6,'])
+  })
+
+  it('takes a message that looks like a reference as it is', () => {
+    expect(text(
+      { messages: [{ $ref: 'a' }] },
+      { messages: [{ $ref: 'b' }] },
+      [remote({ path: '/request/grpcConfig/messages', before: json([{ $ref: 'a' }]), after: json([{ $ref: 'b' }]) })],
+    )).toEqual(['remove $ref: \'a\',', 'add $ref: \'b\','])
+  })
+
+  it('lists a change by its values', () => {
+    const change = remote({ path: '/request/grpcConfig/messages', before: json([{ n: 1 }]), after: json([{ n: 2 }]) })
+    expect(listing([change], () => '').map(line => line.text))
+      .toEqual([expect.stringContaining('/request/grpcConfig/messages: [{"n":1}] -> [{"n":2}]')])
   })
 })
