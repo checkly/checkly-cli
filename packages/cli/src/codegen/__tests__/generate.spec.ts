@@ -966,7 +966,7 @@ describe('generateConstructFiles', () => {
     })
 
     it('declares no variable for a check whose source file is its own spec', () => {
-      const generatedPath = 'resources/browser-checks/home/home.check.ts'
+      const generatedPath = 'tests/home.check.ts'
       const files = generate([{
         ...check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: 'tests/home.spec.ts' }, 'tests/home.spec.ts'),
         variable: { name: 'home', file: 'tests/home.spec.ts', kind: 'named' },
@@ -1212,21 +1212,80 @@ describe('generateConstructFiles', () => {
       expect(file(files, 'src/home-setup.ts')).toContain('    entrypoint: \'./home-setup-2.ts\',\n')
     })
 
-    it('keeps the generated construct path of a check whose source file is its own spec, its scripts at their stored paths', () => {
-      const generatedPath = 'resources/browser-checks/home/home.check.ts'
+    it('writes the construct of a check whose source file is its own spec beside that spec, its scripts at their stored paths', () => {
       // The stored path leaves out the folder the deploying project sits in, which the source file names.
-      for (const sourceFile of ['tests/home.spec.ts', 'packages/web/tests/home.spec.ts']) {
+      for (const [sourceFile, generatedPath] of [
+        ['tests/home.spec.ts', 'tests/home.check.ts'],
+        ['packages/web/tests/home.spec.ts', 'packages/web/tests/home.check.ts'],
+      ]) {
         const files = generate([check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: 'tests/home.spec.ts' }, sourceFile)])
         expect(paths(files)).toEqual([generatedPath, sourceFile].sort())
-        expect(file(files, generatedPath)).toContain(`    entrypoint: '../../../${sourceFile}',\n`)
+        expect(file(files, generatedPath)).toContain('    entrypoint: \'./home.spec.ts\',\n')
       }
       // A path that only ends in the same characters is another file.
       const other = generate([check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: 'home.spec.ts' }, 'tests/my-home.spec.ts')])
       expect(paths(other)).toEqual(['home.spec.ts', 'tests/my-home.spec.ts'])
     })
 
-    it('imports the friends of a check declared in its own spec relative to the generated construct path', () => {
-      const generatedPath = 'resources/browser-checks/home/home.check.ts'
+    it('names the construct beside a check\'s own file as `checkly import` would name it', () => {
+      // A check built from `testMatch` has its spec's path as its logical ID.
+      const spec = 'src/__checks__/home.spec.ts'
+      const own = (payload: Record<string, unknown>) =>
+        paths(generate([check(spec, { checkType: 'BROWSER', name: 'home.spec.ts', script: 'test()', scriptPath: spec, ...payload }, spec)]))
+      expect(own({})).toEqual(['src/__checks__/home-spec-ts.check.ts', spec])
+      expect(own({ tags: ['checkly-import-filename:team/smoke'] })).toEqual([spec, 'src/__checks__/smoke.check.ts'])
+      expect(own({ tags: ['checkly-import-filename:smoke.check.ts'] })).toEqual([spec, 'src/__checks__/smoke.check.ts'])
+      // Without a usable name, after the logical ID.
+      for (const payload of [{ name: '' }, { name: '決済' }, { tags: ['checkly-import-filename:.check.ts'] }]) {
+        expect(own(payload)).toEqual([spec, 'src/__checks__/src-checks-home-spec-ts.check.ts'])
+      }
+      // Without a usable logical ID either, after the type.
+      expect(paths(generate([check('_', { checkType: 'PLAYWRIGHT', name: '決済', testCommand: 'npx playwright test --config playwright.config.ts' }, 'e2e/playwright.config.ts')])))
+        .toEqual(['e2e/check.check.ts'])
+    })
+
+    it('lists a check with a malformed tag as a failure, and still generates the others', () => {
+      const suite = (id: string, tags: unknown[]) =>
+        check(id, { checkType: 'PLAYWRIGHT', name: id, tags, testCommand: 'npx playwright test --config playwright.config.ts' }, 'e2e/playwright.config.ts')
+      const { files, failures } = generateConstructFiles({ resources: [suite('broken', [null]), suite('smoke', [])] })
+      expect(paths(files)).toEqual(['e2e/smoke.check.ts'])
+      expect(failures.map(failure => failure.resource.logicalId)).toEqual(['broken'])
+    })
+
+    it('never writes the construct beside a check\'s own file over that file, a friend\'s or another resource\'s', () => {
+      for (const spec of ['tests/home.check.ts', 'tests/Home.check.ts']) {
+        const files = generate([check('home', { checkType: 'BROWSER', name: 'Home', script: 'test()', scriptPath: spec }, spec)])
+        expect(paths(files)).toEqual([spec, 'tests/home-2.check.ts'].sort())
+        expect(file(files, spec)).toEqual('test()')
+        expect(file(files, 'tests/home-2.check.ts')).toContain(`    entrypoint: './${path.basename(spec)}',\n`)
+      }
+      const files = generate([
+        check('smoke', { checkType: 'PLAYWRIGHT', name: 'Smoke', testCommand: 'npx playwright test --config playwright.config.ts' }, 'e2e/playwright.config.ts'),
+        { type: 'alert-channel-subscription', logicalId: 'subscription', payload: { alertChannelId: 8, checkId: 'smoke' } },
+      ], {
+        friends: [{ type: 'alert-channel', logicalId: 'ops', physicalId: 8, variable: { name: 'ops', file: 'e2e/smoke.check.ts', kind: 'named' } }],
+      })
+      expect(paths(files)).toEqual(['e2e/smoke-2.check.ts'])
+      expect(file(files, 'e2e/smoke-2.check.ts')).toContain('import { ops } from \'./smoke.check\'\n')
+      const several = generate([
+        check('suite', { checkType: 'PLAYWRIGHT', name: 'Smoke', testCommand: 'npx playwright test --config playwright.config.ts' }, 'e2e/playwright.config.ts'),
+        check('other', { checkType: 'BROWSER', name: 'Other', script: 'other()', scriptPath: 'e2e/smoke.check.ts' }, 'e2e/smoke.check.ts'),
+      ])
+      expect(paths(several)).toEqual(['e2e/other.check.ts', 'e2e/smoke-2.check.ts', 'e2e/smoke.check.ts'])
+      expect(file(several, 'e2e/smoke.check.ts')).toEqual('other()')
+      // A resource that fails still has its file in the project.
+      const { files: beside, failures } = generateConstructFiles({
+        resources: [
+          check('suite', { checkType: 'PLAYWRIGHT', name: 'Smoke', testCommand: 'npx playwright test --config playwright.config.ts' }, 'e2e/playwright.config.ts'),
+          check('broken', { checkType: 'UNKNOWN', name: 'Broken' }, 'e2e/smoke.check.ts'),
+        ],
+      })
+      expect(failures.map(failure => failure.resource.logicalId)).toEqual(['broken'])
+      expect(paths(beside)).toEqual(['e2e/smoke-2.check.ts'])
+    })
+
+    it('imports the friends of a check declared in its own spec relative to the construct beside it', () => {
+      const generatedPath = 'tests/home.check.ts'
       const files = generate([
         check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: 'tests/home.spec.ts' }, 'tests/home.spec.ts'),
         { type: 'alert-channel-subscription', logicalId: 'subscription', payload: { alertChannelId: 8, checkId: 'home' } },
@@ -1237,22 +1296,33 @@ describe('generateConstructFiles', () => {
       })
       expect(paths(files)).toEqual([generatedPath, 'tests/home.spec.ts'])
       const source = file(files, generatedPath)
-      expect(source).toContain('import { ops } from \'../../../src/alerts\'\n')
+      expect(source).toContain('import { ops } from \'../src/alerts\'\n')
       expect(source).toContain('    ops,\n')
     })
 
-    it('keeps the generated construct path of a Playwright check suite declared in its config, the config path relative to it', () => {
+    it('writes the construct of a Playwright check suite declared in its config beside that config, its paths relative to it', () => {
       const suite = (testCommand: string, sourceFile: string) => check('smoke', { checkType: 'PLAYWRIGHT', name: 'Smoke', testCommand }, sourceFile)
-      const generatedPath = 'resources/playwright-check-suites/smoke/smoke.check.ts'
-      for (const [testCommand, sourceFile, configPath] of [
-        ['npx playwright test --config e2e/playwright.config.ts', 'e2e/playwright.config.ts', 'e2e/playwright.config.ts'],
+      for (const [testCommand, sourceFile, generatedPath, configPath] of [
+        ['npx playwright test --config e2e/playwright.config.ts', 'e2e/playwright.config.ts', 'e2e/smoke.check.ts', 'playwright.config.ts'],
         // The config path leaves out the folder the deploying project sits in, which the source file names.
-        ['npx playwright test --config playwright.config.ts', 'apps/web/playwright.config.ts', 'apps/web/playwright.config.ts'],
-        ['npx playwright test', 'e2e/playwright.config.mts', 'playwright.config.ts'],
+        ['npx playwright test --config playwright.config.ts', 'apps/web/playwright.config.ts', 'apps/web/smoke.check.ts', 'playwright.config.ts'],
+        ['npx playwright test', 'e2e/playwright.config.mts', 'e2e/smoke.check.ts', '../playwright.config.ts'],
       ]) {
-        const files = generate([suite(testCommand, sourceFile)])
+        const files = generate([suite(testCommand, sourceFile), {
+          type: 'alert-channel-subscription',
+          logicalId: 'subscription',
+          payload: { alertChannelId: 8, checkId: 'smoke' },
+        }], {
+          friends: [{
+            type: 'alert-channel',
+            logicalId: 'ops',
+            physicalId: 8,
+            variable: { name: 'ops', file: path.posix.join(path.posix.dirname(sourceFile), '__checks__/alerts.ts'), kind: 'named' },
+          }],
+        })
         expect(paths(files)).toEqual([generatedPath])
-        expect(file(files, generatedPath)).toContain(`  playwrightConfigPath: '../../../${configPath}',`)
+        expect(file(files, generatedPath)).toContain(`  playwrightConfigPath: '${configPath}',`)
+        expect(file(files, generatedPath)).toContain('import { ops } from \'./__checks__/alerts\'\n')
       }
       const declared = generate([suite('npx playwright test --config e2e/playwright.config.ts', 'src/suites.ts')])
       expect(paths(declared)).toEqual(['src/suites.ts'])
@@ -1305,15 +1375,15 @@ describe('generateConstructFiles', () => {
     })
 
     it('tells a check declared in its own spec by the path below the base path, not by inference', () => {
-      const generatedPath = 'resources/browser-checks/home/home.check.ts'
+      const generatedPath = 'packages/web/tests/home.check.ts'
       const home = (basePath: string) => ({
         ...check('home', { checkType: 'BROWSER', script: 'test()', scriptPath: 'tests/home.spec.ts' }, 'packages/web/tests/home.spec.ts'),
         basePath,
         variable: { name: 'home', file: 'packages/web/tests/home.spec.ts', kind: 'named' as const },
       })
       const own = generate([home('packages/web')])
-      expect(paths(own)).toEqual(['packages/web/tests/home.spec.ts', generatedPath])
-      expect(file(own, generatedPath)).toContain('    entrypoint: \'../../../packages/web/tests/home.spec.ts\',\n')
+      expect(paths(own)).toEqual([generatedPath, 'packages/web/tests/home.spec.ts'])
+      expect(file(own, generatedPath)).toContain('    entrypoint: \'./home.spec.ts\',\n')
       expect(file(own, generatedPath)).not.toMatch(/^(export )?const /m)
       // With the root as the base path, the spec is another file: the construct is declared in it.
       const declared = generate([home('')])
@@ -1326,11 +1396,11 @@ describe('generateConstructFiles', () => {
         ...check('smoke', { checkType: 'PLAYWRIGHT', name: 'Smoke', testCommand: 'npx playwright test --config playwright.config.ts', workingDir }, sourceFile),
         basePath,
       })
-      const generatedPath = 'resources/playwright-check-suites/smoke/smoke.check.ts'
-      // Declared in the member's config: the generated construct path is kept.
+      const generatedPath = 'packages/web/smoke.check.ts'
+      // Declared in the member's config: the construct is written beside it.
       const own = generate([suite('packages/web/playwright.config.ts', '', 'packages/web')])
       expect(paths(own)).toEqual([generatedPath])
-      expect(file(own, generatedPath)).toContain('  playwrightConfigPath: \'../../../packages/web/playwright.config.ts\',')
+      expect(file(own, generatedPath)).toContain('  playwrightConfigPath: \'playwright.config.ts\',')
       const declared = generate([suite('src/suites.ts', '', 'packages/web')])
       expect(file(declared, 'src/suites.ts')).toContain('  playwrightConfigPath: \'../packages/web/playwright.config.ts\',\n')
       // Without a working directory, with one of '.', or with an absolute one

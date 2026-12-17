@@ -1582,7 +1582,7 @@ describe('generateConstructDiff', () => {
       }
     })
 
-    it('shows a check declared in its own spec file with the paths of the generated construct', () => {
+    it('shows a check declared in its own spec file with the paths of the construct beside it', () => {
       const resource = { type: 'check', logicalId: 'home', payload: browserCheck(10), sourceFile: 'packages/web/tests/home.spec.ts' }
       const lines = plain(generateConstructDiff({
         resource,
@@ -1591,8 +1591,19 @@ describe('generateConstructDiff', () => {
         redactions: [],
       }, { context: Infinity }))
       const shown = pathLines(currentSide(lines))
-      expect(shown).toEqual(['    entrypoint: \'../../../packages/web/tests/home.spec.ts\','])
-      expect(pathLines(fileLines(resource, 'resources/browser-checks/home/home.check.ts'))).toEqual(shown)
+      expect(shown).toEqual(['    entrypoint: \'./home.spec.ts\','])
+      expect(pathLines(fileLines(resource, 'packages/web/tests/home.check.ts'))).toEqual(shown)
+    })
+
+    it('shows no path change for a renamed check whose source file is its own spec', () => {
+      const named = (name: string) => ({ ...browserCheck(10), name, scriptPath: 'tests/home.check.ts' })
+      const lines = plain(generateConstructDiff({
+        resource: { type: 'check', logicalId: 'home', payload: named('Home'), sourceFile: 'tests/home.check.ts' },
+        deployed: named('Old'),
+        changes: [{ path: '/name', before: 'Old', after: 'Home' }],
+        redactions: [],
+      }, { context: Infinity }))
+      expect(changedLines(lines)).toEqual(['-  name: \'Old\',', '+  name: \'Home\','])
     })
 
     it('shows the paths below the project\'s base path when it is given, as the files are written', () => {
@@ -1621,10 +1632,10 @@ describe('generateConstructDiff', () => {
           ['    entrypoint: \'../scripts/setup.ts\','],
         ],
         [
-          // Declared in its own spec below the base path: the generated construct path is kept.
+          // Declared in its own spec below the base path: the construct is written beside the spec.
           { type: 'check', logicalId: 'home', payload: browserCheck(10), sourceFile: 'packages/web/tests/home.spec.ts', basePath: 'packages/web' },
-          browserCheck(5), 'resources/browser-checks/home/home.check.ts',
-          ['    entrypoint: \'../../../packages/web/tests/home.spec.ts\','],
+          browserCheck(5), 'packages/web/tests/home.check.ts',
+          ['    entrypoint: \'./home.spec.ts\','],
         ],
         [
           // A workspace member's suite: the base path is the root, its working directory the member.
@@ -1654,7 +1665,7 @@ describe('generateConstructDiff', () => {
       expect(lines.length).toBeGreaterThan(0)
     })
 
-    it('refers to the friends of a check declared in its own spec as the file at the generated path does', () => {
+    it('refers to the friends of a check declared in its own spec as the file beside it does', () => {
       const payload = { ...browserCheck(10), alertChannelSubscriptions: [{ id: 1, alertChannelId: 8, checkId: 'home-uuid', activated: true }] }
       const resource = { type: 'check', logicalId: 'home', payload, sourceFile: 'tests/home.spec.ts' }
       // A variable only the spec could use is not one the generated construct file can.
@@ -1676,7 +1687,7 @@ describe('generateConstructDiff', () => {
         friends,
       })
       expect(failures).toEqual([])
-      const construct = files.find(file => file.path === 'resources/browser-checks/home/home.check.ts')!
+      const construct = files.find(file => file.path === 'tests/home.check.ts')!
       expect(reference(construct.content.split('\n'))).toEqual(shown)
     })
 
@@ -1704,7 +1715,7 @@ describe('generateConstructDiff', () => {
       expect(pathLines(fileLines(resource, 'src/suites/smoke.ts'))).toEqual(shown)
     })
 
-    it('shows the config path of a Playwright check suite declared in its config, relative to the generated construct, as the file does', () => {
+    it('shows the config path of a Playwright check suite declared in its config, relative to the construct beside it, as the file does', () => {
       const suite = (frequency: number) => ({
         id: 'suite-uuid',
         checkType: 'PLAYWRIGHT',
@@ -1724,8 +1735,8 @@ describe('generateConstructDiff', () => {
         redactions: [],
       }, { context: Infinity }))
       const shown = pathLines(currentSide(lines))
-      expect(shown).toEqual(['  playwrightConfigPath: \'../../../apps/web/playwright.config.ts\','])
-      expect(pathLines(fileLines(resource, 'resources/playwright-check-suites/web/web.check.ts'))).toEqual(shown)
+      expect(shown).toEqual(['  playwrightConfigPath: \'playwright.config.ts\','])
+      expect(pathLines(fileLines(resource, 'apps/web/web.check.ts'))).toEqual(shown)
     })
   })
 

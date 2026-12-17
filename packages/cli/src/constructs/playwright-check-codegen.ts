@@ -46,8 +46,9 @@ export const PLAYWRIGHT_CHECK_OMITTED_PROPS = ['retryStrategy'] as const satisfi
  * An export (`ContextOptions.playwrightConfigRelativeTo`, set by
  * `generateConstructFiles` and `generateConstructDiff`) rebases it, assuming
  * the root of the generated code is that project root: onto the directory
- * of the file being written (`'generated-file'`: the project's own file
- * for a suite the project declares, see `Context.constructFilePath`), or
+ * of the file being written (`'generated-file'`: for a suite the project
+ * declares, the project's own file, or one beside the suite's config when
+ * that is its source file, see `constructDeclarationOf`), or
  * onto a given directory (`{ directory }`), which a diff takes from the file
  * the current suite is written to (that same file, else
  * `playwrightCheckDirectory`) so that a file renamed since the deploy never

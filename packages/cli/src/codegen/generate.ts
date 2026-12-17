@@ -36,9 +36,9 @@ export interface GenerateResource {
    * resource is generated as `checkly import` would generate it.
    *
    * A check whose file is one of its own scripts or its Playwright config
-   * (see `constructDeclarationOf`) keeps the generated construct path, as
+   * (see `constructDeclarationOf`) is generated into a file beside it, as
    * that file declares no construct, and its friends are imported relative
-   * to that path.
+   * to the generated file.
    */
   sourceFile?: string
   /**
@@ -187,7 +187,8 @@ export interface GeneratedConstructFile {
    * other: a script, a spec, a stylesheet, a snippet or an alias of one. A
    * construct file at a resource's `sourceFile` holds only the constructs
    * generated in the call, not the other constructs the project's file
-   * declares.
+   * declares. One beside a check's own file is at a path the project may
+   * have a file at too: check before writing it to a project.
    */
   kind: 'construct' | 'support'
   /**
@@ -225,6 +226,12 @@ export interface GenerateIntoProgramOptions extends GenerateOptions {
    * friends' files and generated files share one root.
    */
   asDeclared?: boolean
+  /**
+   * With `asDeclared`, the files the project is known to have
+   * (`projectFilesOf`), which the construct of a check is not generated into
+   * when it goes beside the check's own file.
+   */
+  projectFiles?: ReadonlySet<string>
   /**
    * The context to generate against, for a caller that reads it afterwards.
    * Without it, one is created from `projectDefaults`, `referencedNames` and
@@ -716,14 +723,62 @@ function ownVariableOf (resource: GenerateResource, sourceFile: string): OwnVari
 }
 
 /**
+ * The file the construct of a check whose `sourceFile` is one of its own
+ * files is generated into: beside that file, so that its relative paths are
+ * those of code in the project's own folder, under the name the codegen
+ * gives the check's file (from its name or its filename tag), or under
+ * `support.stem` when those give none. Numbered (`<name>-2.check.ts`) where
+ * it would be `sourceFile` or one of `projectFiles`, files the project has;
+ * compared without case, as file systems may (see `projectFilesOf`).
+ */
+function fileBesideOwnFile (
+  resource: GenerateResource,
+  sourceFile: string,
+  support: SupportFiles,
+  projectFiles: ReadonlySet<string>,
+): string {
+  const { name, tags } = resource.payload ?? {}
+  const { fullPath } = new Context().filePath('', typeof name === 'string' ? name : '', {
+    tags: Array.isArray(tags) ? tags.filter(tag => typeof tag === 'string') : undefined,
+  })
+  // A filename tag may carry an extension, or name a folder.
+  const named = path.basename(fullPath).replace(/(\.check)?\.[cm]?[jt]s$/, '')
+  // A file whose name starts with a dot is not found by a check glob.
+  const stem = named === '' || named.startsWith('.') ? support.stem : named
+  for (let nth = 1; ; nth += 1) {
+    const file = path.posix.join(support.directory, `${stem}${nth === 1 ? '' : `-${nth}`}.check.ts`)
+    const key = file.toLowerCase()
+    if (key !== sourceFile.toLowerCase() && !projectFiles.has(key)) {
+      return file
+    }
+  }
+}
+
+/**
+ * The files the project is known to have, in lower case, for
+ * `constructDeclarationOf`: those declaring `friends` and the `sourceFile`
+ * of each of `resources`.
+ */
+export function projectFilesOf (
+  friends: readonly FriendBinding[],
+  resources: readonly GenerateResource[] = [],
+): ReadonlySet<string> {
+  return new Set([
+    ...friends.map(binding => binding.friendExport.filePath),
+    ...resources.flatMap(resource => importBaseOf(resource) ?? []),
+  ].map(file => file.toLowerCase()))
+}
+
+/**
  * How the project declares `resource`'s construct, for
  * `Context.setDeclaration`. Without a usable `sourceFile` (`importBaseOf`),
  * nothing: the codegen's own paths and names, and no friends. With one:
  *
  * - the construct is generated into `sourceFile`, as it is, and friend
  *   imports are resolved from it, unless the resource is a check and it is
- *   one of the check's own files (`checkOwnFilePrefix`), when the codegen's own
- *   path is kept and friend imports are resolved from that path;
+ *   one of the check's own files (`checkOwnFilePrefix`), when the construct
+ *   is generated into a file beside it (`fileBesideOwnFile`) and friend
+ *   imports are resolved from that file;
  * - its variable is `GenerateResource.variable`, when usable and the
  *   construct is generated into `sourceFile`;
  * - a check's scripts go to their stored paths, below its base path (see
@@ -744,10 +799,13 @@ function ownVariableOf (resource: GenerateResource, sourceFile: string): OwnVari
  * prepended to those paths; otherwise they are taken as relative to the
  * root, and below it a path misses that folder.
  */
-export function constructDeclarationOf (resource: GenerateResource | undefined): ConstructDeclaration {
+export function constructDeclarationOf (
+  resource: GenerateResource | undefined,
+  projectFiles: ReadonlySet<string>,
+): ConstructDeclaration {
   const sourceFile = importBaseOf(resource)
   if (resource === undefined || sourceFile === undefined) {
-    return { importBase: undefined }
+    return {}
   }
   const isCheck = resource.type === 'check'
   const support: SupportFiles = {
@@ -768,8 +826,7 @@ export function constructDeclarationOf (resource: GenerateResource | undefined):
   // so it has no variable to declare one under.
   const variable = ownFile ? undefined : ownVariableOf(resource, sourceFile)
   return {
-    importBase: sourceFile,
-    ...(ownFile ? {} : { file: sourceFile }),
+    file: ownFile ? fileBesideOwnFile(resource, sourceFile, support, projectFiles) : sourceFile,
     ...(variable !== undefined ? { variable } : {}),
     support,
     ...(folders?.config ? { storedPathPrefix: folders.config } : {}),
@@ -918,7 +975,10 @@ export function generateIntoProgram<R extends GenerateResource> (
   // reserves its variable, `gencode` writes it and resolves its imports.
   // One declaration object per resource, which the context keeps what it
   // reserved for the resource by.
-  const declarations = new Map(resources.map(resource => [resource, constructDeclarationOf(resource)]))
+  const projectFiles = options.projectFiles ?? new Set<string>()
+  const declarations = new Map(
+    resources.map(resource => [resource, constructDeclarationOf(resource, projectFiles)]),
+  )
   const declare = (resource: R | undefined) => {
     if (options.asDeclared === true) {
       context.setDeclaration(resource === undefined ? undefined : declarations.get(resource))
@@ -1101,9 +1161,9 @@ function unusedSnippetPaths (context: Context): Set<string> {
  *
  * A check built from `testMatch` has its spec file as its `sourceFile`, and
  * a Playwright check suite declared in `checkly.config` that config: such a
- * file declares no construct, so the check's construct keeps its generated
- * path, which its friend imports are relative to too, while its scripts
- * still go to their stored paths. The stored script paths are
+ * file declares no construct, so the check's construct is generated into a
+ * file beside it, which its friend imports are relative to too, while its
+ * scripts still go to their stored paths. The stored script paths are
  * taken as relative to the root `sourceFile` is relative to, which holds
  * only for a project at the repository's root.
  *
@@ -1132,6 +1192,8 @@ export function generateConstructFiles (
   const failures: GenerateFailure[] = []
   let resources = changes.resources
   const friends = validFriends(changes.friends, onSkippedFriend)
+  // Of every resource, so that one that fails keeps its file from the others.
+  const projectFiles = projectFilesOf(friends, resources)
 
   // A resource that fails part-way may already have added a file, or an
   // import to a file, so after a failure the remaining resources are
@@ -1158,7 +1220,13 @@ export function generateConstructFiles (
       { resources, auxiliary: changes.auxiliary },
       program,
       codegen,
-      { context, deferRefusedSnippets: true, generateImportRefusedCheckTypes: true, asDeclared: true },
+      {
+        context,
+        deferRefusedSnippets: true,
+        generateImportRefusedCheckTypes: true,
+        asDeclared: true,
+        projectFiles,
+      },
     )
 
     if (round.length === 0) {

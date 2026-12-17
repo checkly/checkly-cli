@@ -19,7 +19,10 @@
  * to any other resource the generated code does not declare renders as
  * `fromId()`. A resource with a `sourceFile` is generated as the project
  * declares it: in that file, as its own `variable`, with its scripts at
- * their stored paths (see `GenerateResource`). Those paths are relative to
+ * their stored paths (see `GenerateResource`). A check whose `sourceFile`
+ * is its own spec or Playwright config, which declares no construct, has
+ * its construct in a file beside that one instead, at a path the project
+ * may have a file at too. The stored paths are relative to
  * the deploying project's base path: a check given `basePath` (the base
  * path relative to the same root as `sourceFile`, `''` for the root) has
  * them placed below it, and a Playwright check suite's config path below

@@ -20,6 +20,7 @@ import {
   type GenerateResource,
   type FriendBinding,
   constructDeclarationOf,
+  projectFilesOf,
   registerFriendVariables,
   type SkippedFriendHandler,
   validFriends,
@@ -240,9 +241,8 @@ function changeOf (change: GenerateDiffChange): DiffChange {
 /**
  * One directory for a suite's config path on both sides, from the suite as
  * it is now: that of the file its construct is written to, its `sourceFile`
- * when it declares it there (see `constructDeclarationOf`), else the
- * generated one (see `PlaywrightCheckCodegen`). Any other resource has no
- * such path.
+ * or a file beside it (see `constructDeclarationOf`), else the generated one
+ * (see `PlaywrightCheckCodegen`). Any other resource has no such path.
  */
 function playwrightConfigRelativeTo (
   resource: GenerateResource | undefined,
@@ -403,7 +403,8 @@ export function generateConstructDiff (
     redactions: Array.isArray(redactions) ? redactions.filter(isObject).map(redactionOf) : undefined,
   }
   try {
-    const declaration = constructDeclarationOf(resource)
+    const friendBindings = validFriends(friends, onSkippedFriend)
+    const declaration = constructDeclarationOf(resource, projectFilesOf(friendBindings))
     // The drift diff is given no declared relations to tell kept lines by;
     // should one come through, it is a line both sides share.
     const lines = renderDriftDiff({
@@ -431,7 +432,7 @@ export function generateConstructDiff (
       }),
       playwrightConfigRelativeTo: playwrightConfigRelativeTo(resource, declaration),
       declaredPrivateLocationSlugs,
-      register: registerOnSides(auxiliary, validFriends(friends, onSkippedFriend), declaration),
+      register: registerOnSides(auxiliary, friendBindings, declaration),
       deployedAlertChannelIds,
     })
     return lines.map((line): GenerateDiffLine => {
