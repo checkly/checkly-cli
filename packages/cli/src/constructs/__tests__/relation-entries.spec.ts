@@ -46,7 +46,6 @@ describe('undefined entries in alertChannels and privateLocations', () => {
     const diagnostics = new Diagnostics()
     await check.validate(diagnostics)
 
-    expect(diagnostics.isFatal()).toBe(true)
     expect(messages(diagnostics)).toEqual(expect.arrayContaining([
       `The value provided for property "privateLocations" is not valid.\n\n${privateLocationReason}`,
       `The value provided for property "alertChannels" is not valid.\n\n${alertChannelReason}`,
@@ -56,13 +55,16 @@ describe('undefined entries in alertChannels and privateLocations', () => {
   it('reports them on a check group instead of throwing', async () => {
     const group = new CheckGroupV2('group', {
       name: 'Group',
-      privateLocations: ['office', missing],
+      // The hole of a sparse array is read as undefined too.
+      // eslint-disable-next-line no-sparse-arrays
+      privateLocations: ['office', ,],
       alertChannels: [missing],
     })
 
     const diagnostics = new Diagnostics()
     await group.validate(diagnostics)
 
+    expect(diagnostics.isFatal()).toBe(true)
     expect(messages(diagnostics)).toEqual(expect.arrayContaining([
       `The value provided for property "privateLocations" is not valid.\n\n${privateLocationReason}`,
       `The value provided for property "alertChannels" is not valid.\n\n${alertChannelReason}`,

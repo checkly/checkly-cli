@@ -17,12 +17,14 @@ export function validateRelationEntries (
   property: keyof typeof expectedEntry,
   entries: readonly unknown[] | undefined,
 ): void {
-  entries?.forEach((entry, index) => {
+  // entries() also visits the holes of a sparse array, which the constructors
+  // read as undefined.
+  for (const [index, entry] of entries?.entries() ?? []) {
     if (entry === undefined || entry === null) {
       diagnostics.add(new InvalidPropertyValueDiagnostic(property, new Error(
         `Item ${index} is ${entry}. Each item must be ${expectedEntry[property]}. `
         + `Check that the import or variable it comes from is set.`,
       )))
     }
-  })
+  }
 }
