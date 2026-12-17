@@ -84,7 +84,7 @@ import type { AuxiliaryResourceSync, DiffChange, DiffEntry, ResourceSync } from 
 import { hasEscalationPolicy } from '../../constructs/alert-escalation-policy-codegen.js'
 import { PLAYWRIGHT_CHECK_OMITTED_PROPS } from '../../constructs/playwright-check-codegen.js'
 import {
-  blankRedacted, compareRelationIds, idKey, nodeAt, NUMERIC_ID_TYPES, physicalIdsFromPlan, type PhysicalIds,
+  blankRedacted, compareRelationIds, idKey, isUserData, nodeAt, NUMERIC_ID_TYPES, physicalIdsFromPlan, type PhysicalIds,
   pointerSegments, UnshapeableError,
 } from '../deploy-diff/import-shape.js'
 import { asStoredRetryStrategy } from '../deploy-diff/double-check.js'
@@ -544,6 +544,12 @@ const GRPC_CONFIG_KEYS = [
   'mode', 'tls', 'metadata', 'encoding', 'serviceDefinition', 'method', 'protoContent', 'bfbsContent', 'message',
   'messages', 'streamTermination', 'service',
 ] as const satisfies readonly (keyof GrpcConfig)[]
+// A gRPC monitor refuses `message` beside `messages`, so a switch from one to
+// the other is written whole or not at all.
+const GRPC_CONFIG_RULES: Rule[] = GRPC_CONFIG_KEYS.map(key => {
+  const rule = identity('request', 'grpcConfig', key)
+  return key === 'message' || key === 'messages' ? { ...rule, group: 'message' } : rule
+})
 const TRACEROUTE_REQUEST_KEYS = [
   'url', 'protocol', 'port', 'ipFamily', 'maxHops', 'maxUnknownHops', 'ptrLookup', 'timeout',
 ] as const satisfies readonly (keyof TracerouteRequest)[]
@@ -1066,7 +1072,7 @@ export const RULES_BY_CLASS: ReadonlyMap<ConstructClass, readonly Rule[]> = new 
   ]],
   [GrpcMonitor, [
     ...CHECK_RULES, ...INTENT_RULES, ...RESPONSE_TIME_RULES, ...under('request', GRPC_REQUEST_KEYS),
-    ...under(['request', 'grpcConfig'], GRPC_CONFIG_KEYS), assertions('GrpcAssertionBuilder', 'request'),
+    ...GRPC_CONFIG_RULES, assertions('GrpcAssertionBuilder', 'request'),
   ]],
   [SslMonitor, [...CHECK_RULES, ...RESPONSE_TIME_RULES, ...SSL_REQUEST_RULES, assertions('SslAssertionBuilder', 'request')]],
   [TracerouteMonitor, [
@@ -2004,7 +2010,7 @@ function valueFor (
       context.skip('contains a locked or secret value that Checkly does not return', property)
       return undefined
     }
-    if (withheld(held)) {
+    if (!isUserData(segments.at(-1), held) && withheld(held)) {
       context.skip('contains a value Checkly does not return in full', property)
       return undefined
     }

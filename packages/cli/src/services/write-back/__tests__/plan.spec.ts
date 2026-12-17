@@ -1369,49 +1369,141 @@ new TracerouteMonitor('trace', { name: 'Trace', request: { url: 'example.com', m
 `)
   })
 
-  it('writes the gRPC streaming messages and observation limits', async () => {
-    const grpcConfig = { method: 'example.Chat/Exchange', messages: [{ name: 'first' }], streamTermination: { maxMessages: 5 } }
-    await declare('stream.check.ts', `import { GrpcMonitor } from 'checkly/constructs'
+  describe('gRPC streaming settings', () => {
+    const json = (value: unknown) => ({ $json: JSON.stringify(value) })
+
+    /** The plan for a monitor whose code holds `code` (spelled as `source`) while Checkly holds `held`. */
+    const planFor = async (source: string, code: object, held: object, changes: object[]) => {
+      await declare('stream.check.ts', `import { GrpcMonitor } from 'checkly/constructs'
 
 new GrpcMonitor('grpc', {
   name: 'Grpc',
-  request: { url: 'grpc.example.com', port: 443, grpcConfig: { method: 'example.Chat/Exchange', messages: [{ name: 'first' }], streamTermination: { maxMessages: 5 } } },
+  request: { url: 'grpc.example.com', port: 443, grpcConfig: ${source} },
 })
 `, () => {
-      new GrpcMonitor('grpc', { name: 'Grpc', request: { url: 'grpc.example.com', port: 443, grpcConfig } })
-    })
-    const plan = await planWriteBack({
-      diff: [{
-        type: 'check',
-        logicalId: 'grpc',
-        action: 'UPDATE',
-        changes: [
-          { path: '/request/grpcConfig/messages/1', origin: 'remote', before: null, after: { name: 'second' } },
-          { path: '/request/grpcConfig/streamTermination/durationSeconds', origin: 'remote', before: null, after: 10 },
+        new GrpcMonitor('grpc', { name: 'Grpc', request: { url: 'grpc.example.com', port: 443, grpcConfig: code } })
+      })
+      return await planWriteBack({
+        diff: [{
+          type: 'check',
+          logicalId: 'grpc',
+          action: 'UPDATE',
+          changes: changes.map(change => ({ origin: 'remote', ...change })) as any,
+          before: { checkType: 'GRPC', name: 'Grpc', request: { url: 'grpc.example.com', port: 443, grpcConfig: held } },
+          redactions: [],
+        }],
+        project,
+        cwd: dir,
+      })
+    }
+    const applied = (plan: Awaited<ReturnType<typeof planWriteBack>>) =>
+      plan.applied.map(line => [line.property, line.rendered])
+
+    it('writes changed messages and limits', async () => {
+      const messages = [{ name: 'first' }, { name: 'second' }]
+      const streamTermination = { durationSeconds: 10, maxMessages: 5 }
+      const plan = await planFor(
+        `{ method: 'a.B/C', messages: [{ name: 'first' }], streamTermination: { maxMessages: 5 } }`,
+        { method: 'a.B/C', messages: [{ name: 'first' }], streamTermination: { maxMessages: 5 } },
+        { method: 'a.B/C', messages, streamTermination },
+        [
+          { path: '/request/grpcConfig/messages', before: json([{ name: 'first' }]), after: json(messages) },
+          { path: '/request/grpcConfig/streamTermination', before: json({ maxMessages: 5 }), after: json(streamTermination) },
         ],
-        before: {
-          checkType: 'GRPC',
-          name: 'Grpc',
-          request: {
-            url: 'grpc.example.com',
-            port: 443,
-            grpcConfig: {
-              method: 'example.Chat/Exchange',
-              messages: [{ name: 'first' }, { name: 'second' }],
-              streamTermination: { durationSeconds: 10, maxMessages: 5 },
-            },
-          },
-        },
-        redactions: [],
-      }],
-      project,
-      cwd: dir,
+      )
+      expect(plan.skipped.map(describeSkip)).toEqual([])
+      expect(applied(plan)).toEqual([
+        ['request.grpcConfig.messages', '[{ name: \'first\' }, { name: \'second\' }]'],
+        ['request.grpcConfig.streamTermination', '{ durationSeconds: 10, maxMessages: 5 }'],
+      ])
     })
-    expect(plan.skipped.map(describeSkip)).toEqual([])
-    expect(plan.applied.map(line => [line.logicalId, line.property, line.rendered])).toEqual([
-      ['grpc', 'request.grpcConfig.messages', '[{ name: \'first\' }, { name: \'second\' }]'],
-      ['grpc', 'request.grpcConfig.streamTermination', '{ durationSeconds: 10, maxMessages: 5 }'],
-    ])
+
+    it('writes limits the code does not set', async () => {
+      const plan = await planFor(
+        `{ method: 'a.B/C', message: '{}' }`,
+        { method: 'a.B/C', message: '{}' },
+        { method: 'a.B/C', message: '{}', streamTermination: { maxMessages: 5 } },
+        [{ path: '/request/grpcConfig/streamTermination', after: json({ maxMessages: 5 }) }],
+      )
+      expect(plan.skipped.map(describeSkip)).toEqual([])
+      expect(applied(plan)).toEqual([['request.grpcConfig.streamTermination', '{ maxMessages: 5 }']])
+    })
+
+    it('writes a message whose keys look like the API\'s stand-ins', async () => {
+      const messages = [{ $ref: 'a', $json: 'b', $hash: 'c' }]
+      const plan = await planFor(
+        `{ method: 'a.B/C', messages: [{}] }`,
+        { method: 'a.B/C', messages: [{}] },
+        { method: 'a.B/C', messages },
+        [{ path: '/request/grpcConfig/messages', before: json([{}]), after: json(messages) }],
+      )
+      expect(plan.skipped.map(describeSkip)).toEqual([])
+      expect(applied(plan)).toEqual([['request.grpcConfig.messages', '[{ $ref: \'a\', $json: \'b\', $hash: \'c\' }]']])
+    })
+
+    it('writes a switch to HEALTH mode, naming the streaming settings left in the code', async () => {
+      const plan = await planFor(
+        `{ mode: 'BEHAVIOR', method: 'a.B/C', messages: [{ n: 1 }] }`,
+        { mode: 'BEHAVIOR', method: 'a.B/C', messages: [{ n: 1 }] },
+        { mode: 'HEALTH', method: '', service: 'svc', message: '' },
+        [
+          { path: '/request/grpcConfig/mode', before: 'BEHAVIOR', after: 'HEALTH' },
+          { path: '/request/grpcConfig/method', before: 'a.B/C', after: '' },
+          { path: '/request/grpcConfig/service', before: '', after: 'svc' },
+          { path: '/request/grpcConfig/messages', before: json([{ n: 1 }]) },
+        ],
+      )
+      expect(applied(plan)).toEqual(expect.arrayContaining([
+        ['request.grpcConfig.mode', '\'HEALTH\''],
+        ['request.grpcConfig.method', '\'\''],
+        ['request.grpcConfig.service', '\'svc\''],
+      ]))
+      expect(plan.applied).toHaveLength(3)
+      expect(plan.skipped.map(describeSkip)).toEqual([expect.stringContaining('request.grpcConfig.messages')])
+    })
+
+    it('writes a switch from message to messages whole', async () => {
+      const plan = await planFor(
+        `{ method: 'a.B/C', message: '{}' }`,
+        { method: 'a.B/C', message: '{}' },
+        { method: 'a.B/C', message: '', messages: [{ n: 1 }] },
+        [
+          { path: '/request/grpcConfig/message', before: '{}', after: '' },
+          { path: '/request/grpcConfig/messages', after: json([{ n: 1 }]) },
+        ],
+      )
+      expect(plan.skipped.map(describeSkip)).toEqual([])
+      expect(applied(plan).map(([property]) => property).sort()).toEqual([
+        'request.grpcConfig.message', 'request.grpcConfig.messages',
+      ])
+    })
+
+    it.each<[string, string, object, object, object[]]>([
+      [
+        'to message, as messages cannot be removed from the code',
+        `{ method: 'a.B/C', messages: [{ n: 1 }] }`,
+        { method: 'a.B/C', messages: [{ n: 1 }] },
+        { method: 'a.B/C', message: '{"n":2}' },
+        [
+          { path: '/request/grpcConfig/message', before: '', after: '{"n":2}' },
+          { path: '/request/grpcConfig/messages', before: json([{ n: 1 }]) },
+        ],
+      ],
+      [
+        'to messages, when the code computes message',
+        `{ method: 'a.B/C', message: JSON.stringify({}) }`,
+        { method: 'a.B/C', message: '{}' },
+        { method: 'a.B/C', message: '', messages: [{ n: 1 }] },
+        [
+          { path: '/request/grpcConfig/message', before: '{}', after: '' },
+          { path: '/request/grpcConfig/messages', after: json([{ n: 1 }]) },
+        ],
+      ],
+    ])('writes neither side of a switch %s', async (_, source, code, held, changes) => {
+      const plan = await planFor(source, code, held, changes)
+      expect(plan.applied).toEqual([])
+      expect(plan.skipped).toHaveLength(2)
+    })
   })
 
   it('refuses what the monitor request rules do not cover', async () => {
