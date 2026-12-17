@@ -3,8 +3,9 @@ import { Session } from './session.js'
 import { StatusPageService, StatusPageServiceRef } from './status-page-service.js'
 import { Ref } from './ref.js'
 import { Diagnostics } from './diagnostics.js'
-import { DeprecatedConstructDiagnostic } from './construct-diagnostics.js'
+import { DeprecatedConstructDiagnostic, InvalidPropertyValueDiagnostic } from './construct-diagnostics.js'
 import { validatePhysicalIdIsUuid } from './internal/common-diagnostics.js'
+import { validateStatusPageServices } from './internal/construct-lists.js'
 import {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   type StatusPageV3, // Used for @links in comments.
@@ -153,6 +154,21 @@ export class StatusPage extends Construct {
   async validate (diagnostics: Diagnostics): Promise<void> {
     await super.validate(diagnostics)
     await this.onBeforeValidate(diagnostics)
+
+    if (!Array.isArray(this.cards)) {
+      diagnostics.add(new InvalidPropertyValueDiagnostic('cards', new Error('Value must be an array.')))
+      return
+    }
+    for (const [index, card] of this.cards.entries()) {
+      if (!card) {
+        diagnostics.add(new InvalidPropertyValueDiagnostic(
+          `cards[${index}]`,
+          new Error(`Value must be a card, got ${String(card)}.`),
+        ))
+        continue
+      }
+      validateStatusPageServices(diagnostics, `cards[${index}].services`, card.services)
+    }
   }
 
   /**
@@ -176,8 +192,8 @@ export class StatusPage extends Construct {
       defaultTheme: this.defaultTheme,
       cards: this.cards.map(card => ({
         name: card.name,
-        services: card
-          .services
+        // A falsy value, such as `condition && [service]` leaves, is no list.
+        services: (card.services || undefined)
           ?.map(service => Ref.from(service.logicalId)),
       })),
     }

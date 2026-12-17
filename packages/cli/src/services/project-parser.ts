@@ -403,7 +403,8 @@ async function loadAllPrivateLocationsSlugNames (
    */
   const resourcesWithSlugNames: Array<Check | CheckGroup> =
     [...Object.values(project.data.check), ...Object.values(project.data['check-group'])]
-      .filter(g => g.privateLocations?.some(pl => typeof pl === 'string'))
+      // validate() reports a value that is not an array.
+      .filter(g => Array.isArray(g.privateLocations) && g.privateLocations.some(pl => typeof pl === 'string'))
 
   if (!resourcesWithSlugNames.length) {
     return

@@ -22,6 +22,12 @@ import { IncidentTrigger } from './incident.js'
 import { ConfigDefaultsGetter, makeConfigDefaultsGetter } from './check-config.js'
 import { Diagnostics } from './diagnostics.js'
 import { validateRemovedDoubleCheck, validateRetiredLocations } from './internal/common-diagnostics.js'
+import {
+  alertChannelsOf,
+  privateLocationsOf,
+  validateAlertChannels,
+  validatePrivateLocations,
+} from './internal/construct-lists.js'
 import { SINGLE_RETRY_ELSEWHERE } from './internal/default-retry-strategy.js'
 import {
   InvalidPropertyValueDiagnostic,
@@ -720,6 +726,11 @@ export abstract class Check extends Construct {
     this.validateShouldFail(diagnostics)
     this.validateRemovedGroupId(diagnostics)
     this.validateRunLocations(diagnostics)
+    validatePrivateLocations(diagnostics, this.privateLocations)
+    // A test-only check is never subscribed to its alert channels.
+    if (!this.testOnly) {
+      validateAlertChannels(diagnostics, this.alertChannels)
+    }
     this.validateIntent(diagnostics)
     this.validateTriggerIncident(diagnostics)
   }
@@ -760,10 +771,10 @@ export abstract class Check extends Construct {
    * Only creates subscriptions if alert channels are configured and check is not test-only.
    */
   addSubscriptions () {
-    if (!this.alertChannels || this.testOnly) {
+    if (this.testOnly) {
       return
     }
-    for (const alertChannel of this.alertChannels) {
+    for (const alertChannel of alertChannelsOf(this.alertChannels)) {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const subscription = new AlertChannelSubscription(`check-alert-channel-subscription#${this.logicalId}#${alertChannel.logicalId}`, {
         alertChannelId: Ref.from(alertChannel.logicalId),
@@ -779,15 +790,7 @@ export abstract class Check extends Construct {
    * Only processes PrivateLocation instances, not string slugs.
    */
   addPrivateLocationCheckAssignments () {
-    if (!this.privateLocations) {
-      return
-    }
-    for (const privateLocation of this.privateLocations) {
-      // slugName strings are processed in loadAllPrivateLocations()
-      if (typeof privateLocation === 'string') {
-        continue
-      }
-
+    for (const privateLocation of privateLocationsOf(this.privateLocations)) {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const assignment = new PrivateLocationCheckAssignment(`private-location-check-assignment#${this.logicalId}#${privateLocation.logicalId}`, {
         privateLocationId: Ref.from(privateLocation.logicalId),

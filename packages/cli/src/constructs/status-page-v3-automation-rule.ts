@@ -139,7 +139,21 @@ export class StatusPageV3AutomationRule extends Construct {
       ))
     }
 
-    for (const { component, targetImpact } of this.components ?? []) {
+    if (!Array.isArray(this.components)) {
+      diagnostics.add(new InvalidPropertyValueDiagnostic('components', new Error('Value must be an array.')))
+      return
+    }
+    for (const [index, entry] of this.components.entries()) {
+      const component = entry?.component
+      if (!(component instanceof StatusPageV3Component) && !(component instanceof StatusPageV3ComponentRef)) {
+        diagnostics.add(new InvalidPropertyValueDiagnostic(
+          `components[${index}]`,
+          new Error('"component" must be a StatusPageV3Component instance '
+            + 'or a reference from StatusPageV3Component.fromId().'),
+        ))
+        continue
+      }
+      const { targetImpact } = entry
       if (targetImpact === ('OPERATIONAL' as string)) {
         diagnostics.add(new InvalidPropertyValueDiagnostic(
           'components',
