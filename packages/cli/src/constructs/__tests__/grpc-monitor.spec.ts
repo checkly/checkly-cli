@@ -581,6 +581,16 @@ describe('gRPC streaming configuration', () => {
     expect(stream({ method, message }).synthesize().request.grpcConfig.message).toBe(text)
   })
 
+  // A string is JSON text that the runner parses after it fills in `{{VAR}}`
+  // placeholders, so text that is not JSON yet can still be a valid request.
+  it.each([
+    ['text that is not JSON', 'hello'],
+    ['an unquoted placeholder', '{"count": {{COUNT}}}'],
+  ])('sends %s unchanged and does not report it', async (_, message) => {
+    expect(stream({ method, message }).synthesize().request.grpcConfig.message).toBe(message)
+    expect(await observations({ method, message })).toEqual([])
+  })
+
   it('sends null for messages and limits the code leaves unset', () => {
     const { request } = stream({ method }).synthesize()
     expect(request.grpcConfig).toStrictEqual({ method, messages: null, streamTermination: null })
