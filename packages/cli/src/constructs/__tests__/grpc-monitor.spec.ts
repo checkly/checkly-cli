@@ -562,6 +562,15 @@ describe('gRPC streaming configuration', () => {
     expect(stream(grpcConfig).synthesize().request.grpcConfig).toEqual(grpcConfig)
   })
 
+  it.each<[string, GrpcRequest['grpcConfig']['message'], string]>([
+    ['an object', { name: 'world', tags: ['a'] }, '{"name":"world","tags":["a"]}'],
+    ['an array', [1, 2], '[1,2]'],
+    ['a number', 0, '0'],
+    ['a string as it is', '{ "name": "world" }', '{ "name": "world" }'],
+  ])('sends %s as the message text', (_, message, text) => {
+    expect(stream({ method, message }).synthesize().request.grpcConfig.message).toBe(text)
+  })
+
   it('sends null for messages and limits the code leaves unset', () => {
     const { request } = stream({ method }).synthesize()
     expect(request.grpcConfig).toStrictEqual({ method, messages: null, streamTermination: null })
@@ -585,6 +594,10 @@ describe('gRPC streaming configuration', () => {
     ['more than 64 KiB', { messages: ['a'.repeat(64 * 1024)] }, 'messages', '64 KiB'],
     ['more than 64 KiB of multi-byte text', { messages: ['é'.repeat(40_000)] }, 'messages', '64 KiB'],
     ['a bigint', { messages: [{ id: 1n }] }, 'messages', 'written as JSON'],
+    ['an object message beside messages', { message: {}, messages: [{}] }, 'message', 'not both'],
+    ['a false message beside messages', { message: false, messages: [{}] }, 'message', 'not both'],
+    ['a message with a bigint', { message: { id: 1n } }, 'message', 'written as JSON'],
+    ['a function as the message', { message: () => '{}' }, 'message', 'written as JSON'],
     ['no limit', { streamTermination: {} }, 'streamTermination', '"durationSeconds", "maxMessages" or both'],
     ['a zero duration', { streamTermination: { durationSeconds: 0 } }, 'streamTermination.durationSeconds', 'above 0'],
     ['a duration at the default timeout', { streamTermination: { durationSeconds: 60 } }, 'streamTermination.durationSeconds', 'below the request timeout'],

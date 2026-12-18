@@ -31,14 +31,14 @@ request: {
     encoding: 'FLATBUFFERS',
     bfbsContent: readFileSync('schema.bfbs').toString('base64'),
     method: 'example.Greeter/Greet',
-    message: JSON.stringify({ name: 'Checkly' }),
+    message: { name: 'Checkly' },
   },
 }
 ```
 
 ## Streaming RPCs
 
-For client-streaming and bidirectional methods, set `messages` (an array of JSON values, sent in order) instead of `message`. Unary and server-streaming methods use `message`, a single JSON string. The two cannot be combined.
+For client-streaming and bidirectional methods, set `messages` (an array of JSON values, sent in order) instead of `message`. Unary and server-streaming methods use `message`, a single JSON value, or a string holding JSON text. The two cannot be combined.
 
 ```typescript
 degradedResponseTime: 15000,

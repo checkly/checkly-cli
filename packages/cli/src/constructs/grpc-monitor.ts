@@ -153,9 +153,12 @@ export class GrpcMonitor extends Monitor {
           invalid('messages', `"messages" must be at most ${MAX_MESSAGES_BYTES / 1024} KiB of JSON in total.`)
         }
       }
-      if (config.message) {
+      if (config.message != null && config.message !== '') {
         invalid('message', 'Use either "message" or "messages", not both.')
       }
+    }
+    if (config.message != null && typeof config.message !== 'string' && jsonSize(config.message) === undefined) {
+      invalid('message', '"message" must be a value that can be written as JSON.')
     }
     const limits = config.streamTermination
     if (limits != null) {
@@ -207,6 +210,7 @@ export class GrpcMonitor extends Monitor {
 
   synthesize () {
     const { grpcConfig } = this.request
+    const message = grpcConfig?.message
     return {
       ...super.synthesize(),
       checkType: 'GRPC',
@@ -214,6 +218,8 @@ export class GrpcMonitor extends Monitor {
         ...this.request,
         grpcConfig: grpcConfig && {
           ...grpcConfig,
+          // The API takes the message as JSON text.
+          ...(message != null && typeof message !== 'string' && { message: JSON.stringify(message) }),
           messages: grpcConfig.messages ?? null,
           streamTermination: grpcConfig.streamTermination ?? null,
         },

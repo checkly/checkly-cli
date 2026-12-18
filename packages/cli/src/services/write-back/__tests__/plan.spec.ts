@@ -1462,6 +1462,17 @@ new GrpcMonitor('grpc', {
       expect(plan.skipped.map(describeSkip)).toEqual([expect.stringContaining('request.grpcConfig.messages')])
     })
 
+    it('writes a changed message over an object message as the text Checkly holds', async () => {
+      const plan = await planFor(
+        `{ method: 'a.B/C', message: { n: 1 } }`,
+        { method: 'a.B/C', message: { n: 1 } },
+        { method: 'a.B/C', message: '{"n":2}' },
+        [{ path: '/request/grpcConfig/message', before: '{"n":1}', after: '{"n":2}' }],
+      )
+      expect(plan.skipped.map(describeSkip)).toEqual([])
+      expect(applied(plan)).toEqual([['request.grpcConfig.message', '\'{"n":2}\'']])
+    })
+
     it('writes a switch from message to messages whole', async () => {
       const plan = await planFor(
         `{ method: 'a.B/C', message: '{}' }`,

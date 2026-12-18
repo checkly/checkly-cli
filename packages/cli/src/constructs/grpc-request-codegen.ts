@@ -1,11 +1,15 @@
 import { GeneratedFile, object, Program, unknown, Value } from '../sourcegen/index.js'
 import { valueForGrpcAssertion } from './grpc-assertion-codegen.js'
-import { GrpcRequest } from './grpc-request.js'
+import { GrpcConfig, GrpcRequest } from './grpc-request.js'
 import { Context } from './internal/codegen/index.js'
 
-/** The request as the API returns it: a stored row, whose nullable columns can be null. */
-export type GrpcRequestResource = Omit<GrpcRequest, 'timeout'> & {
+/**
+ * The request as the API returns it: a stored row, whose nullable columns can
+ * be null, and whose message is always the JSON text.
+ */
+export type GrpcRequestResource = Omit<GrpcRequest, 'timeout' | 'grpcConfig'> & {
   timeout?: number | null
+  grpcConfig: Omit<GrpcConfig, 'message'> & { message?: string }
 }
 
 /**

@@ -9,7 +9,7 @@ import { IPFamily } from './ip.js'
  */
 export type GrpcMode = 'BEHAVIOR' | 'HEALTH'
 
-/** One request message of a client or bidirectional stream: any JSON value. */
+/** One gRPC request message: any JSON value. */
 export type GrpcMessage = string | number | boolean | null | GrpcMessage[] | { [key: string]: GrpcMessage }
 
 /**
@@ -137,10 +137,17 @@ export interface GrpcConfig {
   bfbsContent?: string
 
   /**
-   * The JSON request message sent as the gRPC call payload in `BEHAVIOR` mode,
-   * for unary and server-streaming methods. Cannot be combined with `messages`.
+   * The request message sent as the gRPC call payload in `BEHAVIOR` mode, for
+   * unary and server-streaming methods. A string is sent as it is, as JSON
+   * text; any other value is written as JSON. Cannot be combined with
+   * `messages`.
+   *
+   * @example
+   * ```typescript
+   * message: { name: 'world' }
+   * ```
    */
-  message?: string
+  message?: GrpcMessage
 
   /**
    * The messages to send, in order, for client and bidirectional streaming
