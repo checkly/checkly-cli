@@ -6,7 +6,7 @@ import { validateResponseTimes } from './internal/common-diagnostics.js'
 import { validateSslAssertion } from './ssl-assertion-validation.js'
 import { validateNumericAssertion } from './internal/assertion-validation.js'
 import { numericBuilderForSslAssertion } from './ssl-assertion-grammar.js'
-import { RequiredPropertyDiagnostic } from './construct-diagnostics.js'
+import { InvalidPropertyValueDiagnostic, RequiredPropertyDiagnostic } from './construct-diagnostics.js'
 import { responseTimeLimits } from './internal/account-features.js'
 
 // Sent for a limit the code leaves unset. Must equal the default the API
@@ -85,6 +85,15 @@ export class SslMonitor extends Monitor {
         'sslClientCertificateId',
         new Error(
           `A value for "sslClientCertificateId" is required when "clientCertificateMode" is "explicit".`,
+        ),
+      ))
+    }
+
+    if (config?.sslClientCertificateId !== undefined && config?.clientCertificateMode === 'none') {
+      diagnostics.add(new InvalidPropertyValueDiagnostic(
+        'sslClientCertificateId',
+        new Error(
+          `"sslClientCertificateId" must not be set when "clientCertificateMode" is "none".`,
         ),
       ))
     }

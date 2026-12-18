@@ -214,6 +214,49 @@ describe('SslMonitor', () => {
       expect(diags.isFatal()).toEqual(false)
     })
 
+    it('should error when clientCertificateMode is none and a certificate id is set', async () => {
+      setupProject()
+      const check = new SslMonitor('test-check', {
+        name: 'Test Check',
+        request: {
+          hostname: 'example.com',
+          sslConfig: {
+            clientCertificateMode: 'none',
+            sslClientCertificateId: 'clientcert_1234',
+          },
+        },
+      })
+      const diags = new Diagnostics()
+      await check.validate(diags)
+      expect(diags.isFatal()).toEqual(true)
+      expect(diags.observations).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          message: expect.stringContaining(
+            '"sslClientCertificateId" must not be set when "clientCertificateMode" is "none"',
+          ),
+        }),
+      ]))
+    })
+
+    it('should synthesize clientCertificateMode none without a certificate id', async () => {
+      setupProject()
+      const check = new SslMonitor('test-check', {
+        name: 'Test Check',
+        request: {
+          hostname: 'example.com',
+          sslConfig: {
+            clientCertificateMode: 'none',
+          },
+        },
+      })
+      const diags = new Diagnostics()
+      await check.validate(diags)
+      expect(diags.isFatal()).toEqual(false)
+      const { request } = check.synthesize()
+      expect(request.sslConfig.clientCertificateMode).toEqual('none')
+      expect(request.sslClientCertificateId).toBeUndefined()
+    })
+
     it('should error when degradedResponseTime exceeds maxResponseTime', async () => {
       setupProject()
       const check = new SslMonitor('test-check', {

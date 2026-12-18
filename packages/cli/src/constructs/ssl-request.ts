@@ -62,12 +62,16 @@ export interface SecurityBaseline {
 /**
  * The mutual-TLS client-certificate mode.
  *
- * - `auto` lets Checkly select a stored certificate.
- * - `explicit` uses the certificate referenced by `sslClientCertificateId`.
+ * - `auto` presents the certificate referenced by `sslClientCertificateId` if
+ *   set, otherwise the account's client certificate whose host matches the
+ *   monitor's hostname, if any.
+ * - `explicit` presents the certificate referenced by `sslClientCertificateId`.
+ * - `none` presents no client certificate. `sslClientCertificateId` must not be
+ *   set.
  *
- * Omit to inherit the account default (no certificate sent).
+ * Omitting the mode behaves as `auto`.
  */
-export type SslClientCertificateMode = 'auto' | 'explicit'
+export type SslClientCertificateMode = 'auto' | 'explicit' | 'none'
 
 /**
  * SSL-specific configuration nested inside an SSL monitor's request.
@@ -81,7 +85,7 @@ export interface SslConfig {
 
   /**
    * The ID of the stored client certificate to present. Required when
-   * `clientCertificateMode` is `explicit`.
+   * `clientCertificateMode` is `explicit`, and not allowed when it is `none`.
    */
   sslClientCertificateId?: string
 
@@ -113,8 +117,9 @@ export interface SslConfig {
   alertDaysBeforeExpiry?: number
 
   /**
-   * The mutual-TLS client-certificate mode. Omit to inherit the account default
-   * (no certificate sent).
+   * The mutual-TLS client-certificate mode. Omitting it behaves as `auto`,
+   * which can present a client certificate whose host matches the monitor's
+   * hostname. Use `none` to present no client certificate.
    */
   clientCertificateMode?: SslClientCertificateMode
 
