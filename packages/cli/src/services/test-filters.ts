@@ -44,3 +44,11 @@ export function filterByTags (targetTags: string[][], tags: string[] | undefined
     return true
   }
 }
+
+/**
+ * Whether a check runs on its schedule once deployed: neither the check nor
+ * its group is deactivated. An unset `activated` means activated.
+ */
+export function filterByActivated (checkActivated: boolean | undefined, groupActivated: boolean | undefined): boolean {
+  return checkActivated !== false && groupActivated !== false
+}

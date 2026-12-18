@@ -12,7 +12,12 @@ import {
 } from '../services/abstract-check-runner.js'
 import TestRunner from '../services/test-runner.js'
 import { loadChecklyConfig, resolveDependencyCacheVersion } from '../services/checkly-config-loader.js'
-import { filterByCheckFiles, filterByCheckNamePattern, filterByTags } from '../services/test-filters.js'
+import {
+  filterByActivated,
+  filterByCheckFiles,
+  filterByCheckNamePattern,
+  filterByTags,
+} from '../services/test-filters.js'
 import { AuthCommand } from './authCommand.js'
 import { BrowserCheck, Check, HeartbeatMonitor, MultiStepCheck, Project, RetryStrategyBuilder, RuntimeCheck, Session } from '../constructs/index.js'
 import type { Region } from '../index.js'
@@ -61,6 +66,10 @@ export default class Test extends AuthCommand {
         + ' F.ex. `--tags production,webapp --tags production,backend` will run checks with tags (production AND webapp) OR (production AND backend).',
       multiple: true,
       required: false,
+    }),
+    'skip-deactivated': Flags.boolean({
+      description: 'Skip checks that are deactivated, or that belong to a deactivated group.',
+      default: false,
     }),
     'env': Flags.string({
       char: 'e',
@@ -163,6 +172,7 @@ export default class Test extends AuthCommand {
       'private-location': privateRunLocation,
       grep,
       tags: targetTags,
+      'skip-deactivated': skipDeactivated,
       env,
       'env-file': envFile,
       list,
@@ -265,6 +275,12 @@ export default class Test extends AuthCommand {
           tags.push(...checkGroupTags)
         }
         if (!filterByTags(targetTags?.map((tags: string) => tags.split(',')) ?? [], tags)) {
+          return false
+        }
+
+        // A group referenced by ID has no `activated` locally and counts as
+        // activated: its state is only known to the backend.
+        if (skipDeactivated && !filterByActivated(check.activated, checkGroup?.activated)) {
           return false
         }
 
