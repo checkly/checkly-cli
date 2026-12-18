@@ -242,6 +242,49 @@ describe('test', { timeout: 45000 }, () => {
     })
   })
 
+  describe('test-skip-deactivated-project', () => {
+    let fixt: FixtureSandbox
+
+    beforeAll(async () => {
+      fixt = await FixtureSandbox.create({
+        source: path.join(__dirname, 'fixtures', 'test-skip-deactivated-project'),
+        template: 'playwright',
+      })
+    }, 180_000)
+
+    afterAll(async () => {
+      await fixt?.destroy()
+    })
+
+    it('Should include deactivated checks by default', async () => {
+      const result = await runTest(fixt, ['--list'])
+      expect(result.stdout).toContain('Activated Check')
+      expect(result.stdout).toContain('Deactivated Check')
+      expect(result.stdout).toContain('Check In Deactivated Group')
+    })
+
+    it('Should skip deactivated checks and checks in deactivated groups with `--skip-deactivated`', async () => {
+      const result = await runTest(fixt, ['--list', '--skip-deactivated'])
+      expect(result.stdout).toContain('Activated Check')
+      expect(result.stdout).not.toContain('Deactivated Check')
+      expect(result.stdout).not.toContain('Check In Deactivated Group')
+    })
+
+    it('Should skip deactivated checks when `cli.skipDeactivated` is set in the config', async () => {
+      const result = await runTest(fixt, ['--list'], { env: { SKIP_DEACTIVATED: 'true' } })
+      expect(result.stdout).toContain('Activated Check')
+      expect(result.stdout).not.toContain('Deactivated Check')
+      expect(result.stdout).not.toContain('Check In Deactivated Group')
+    })
+
+    it('Should include deactivated checks with `--no-skip-deactivated` despite `cli.skipDeactivated`', async () => {
+      const result = await runTest(fixt, ['--list', '--no-skip-deactivated'], { env: { SKIP_DEACTIVATED: 'true' } })
+      expect(result.stdout).toContain('Activated Check')
+      expect(result.stdout).toContain('Deactivated Check')
+      expect(result.stdout).toContain('Check In Deactivated Group')
+    })
+  })
+
   describe('esm-module', () => {
     let fixt: FixtureSandbox
 

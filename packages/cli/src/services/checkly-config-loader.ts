@@ -387,6 +387,16 @@ export type ChecklyConfig<UpstreamName extends string = string> = {
      * other checks may still run to completion in Checkly.
      */
     maxFailures?: number
+    /**
+     * Make `checkly test` leave out checks that are deactivated, or that
+     * belong to a deactivated check group. Deploying is not affected: every
+     * check is still deployed. `checkly trigger` never runs deactivated
+     * checks, with or without this option. The `--[no-]skip-deactivated`
+     * flag of `checkly test` overrides this value.
+     *
+     * If not set, the default is `false`.
+     */
+    skipDeactivated?: boolean
     loader?: FileLoader
   }
 }
