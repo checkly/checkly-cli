@@ -44,7 +44,9 @@ export function valueForSslRequest (
           builder.number('alertDaysBeforeExpiry', config.alertDaysBeforeExpiry)
         }
 
-        if (config.clientCertificateMode) {
+        if (config.clientCertificateMode
+          && (config.clientCertificateMode !== 'auto'
+            || context.spelledOut('request.sslConfig.clientCertificateMode'))) {
           builder.string('clientCertificateMode', config.clientCertificateMode)
         }
 

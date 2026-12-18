@@ -6,7 +6,7 @@ import { validateResponseTimes } from './internal/common-diagnostics.js'
 import { validateSslAssertion } from './ssl-assertion-validation.js'
 import { validateNumericAssertion } from './internal/assertion-validation.js'
 import { numericBuilderForSslAssertion } from './ssl-assertion-grammar.js'
-import { RequiredPropertyDiagnostic } from './construct-diagnostics.js'
+import { InvalidPropertyValueDiagnostic, RequiredPropertyDiagnostic } from './construct-diagnostics.js'
 import { responseTimeLimits } from './internal/account-features.js'
 
 // Sent for a limit the code leaves unset. Must equal the default the API
@@ -89,6 +89,15 @@ export class SslMonitor extends Monitor {
       ))
     }
 
+    if (config?.sslClientCertificateId !== undefined && config?.clientCertificateMode === 'none') {
+      diagnostics.add(new InvalidPropertyValueDiagnostic(
+        'sslClientCertificateId',
+        new Error(
+          `"sslClientCertificateId" must not be set when "clientCertificateMode" is "none".`,
+        ),
+      ))
+    }
+
     await validateResponseTimes(diagnostics, this, {
       ...responseTimeLimits(30_000),
       defaultMaxResponseTime: DEFAULT_MAX_RESPONSE_TIME,
@@ -117,7 +126,8 @@ export class SslMonitor extends Monitor {
           skipChainValidation: config.skipChainValidation,
           handshakeTimeoutMs: config.handshakeTimeout,
           alertDaysBeforeExpiry: config.alertDaysBeforeExpiry,
-          clientCertificateMode: config.clientCertificateMode,
+          // An omitted mode is sent as `auto`, which the API also assumes for a missing one.
+          clientCertificateMode: config.clientCertificateMode ?? 'auto',
           securityBaseline: config.securityBaseline,
         },
         sslClientCertificateId: config.sslClientCertificateId,

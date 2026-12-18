@@ -279,6 +279,16 @@ describe('SslMonitorCodegen', () => {
     expect(output.finalize()).not.toContain('sslConfig')
   })
 
+  it('emits clientCertificateMode none', async () => {
+    const source = await renderResource(env, p => new SslMonitorCodegen(p), resource({
+      request: {
+        sslConfig: { hostname: 'example.com', clientCertificateMode: 'none' },
+      },
+    }))
+    expect(source).toContain('clientCertificateMode: \'none\'')
+    expect(source).not.toContain('sslClientCertificateId')
+  })
+
   it('does not emit self-healing settings because SslMonitor does not support them', async () => {
     const source = await renderResource(env, p => new SslMonitorCodegen(p), resource({
       aiAutoRepairEnabled: true,
