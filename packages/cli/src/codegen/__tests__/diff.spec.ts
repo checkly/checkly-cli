@@ -1015,6 +1015,255 @@ describe('generateConstructDiff', () => {
     })
   })
 
+  describe('private location assignments changed since the deploy', () => {
+    const SOURCE = 'src/checks/orders.check.ts'
+    const RACK = 'bbbbbbbb-0000-4000-8000-000000000002'
+    const OFFICE = 'cccccccc-0000-4000-8000-000000000003'
+    const assigned = (...locations: string[]) => locations.map((privateLocationId, index) =>
+      ({ id: `a${index + 1}`, privateLocationId, checkId: 'chk-uuid' }))
+    const names = { 'private-location': { [RACK]: 'Rack 2', [OFFICE]: 'Office' } }
+    const auxiliary = [
+      { type: 'private-location', physicalId: RACK, payload: { id: RACK, name: 'Rack 2', slugName: 'rack-2' } },
+      { type: 'private-location', physicalId: OFFICE, payload: { id: OFFICE, name: 'Office', slugName: 'office' } },
+    ]
+
+    it('draws a private location assigned since the deploy without any other change', () => {
+      const lines = plain(drift(apiCheck({ privateLocationAssignments: assigned(RACK, OFFICE) }), [], {
+        deployedPrivateLocationAssignments: [{ privateLocationId: RACK }],
+      }, { referencedNames: names }))
+      expect(changedLines(lines)).toEqual([`+    PrivateLocation.fromId('${OFFICE}'), // Office`])
+      expect(lines.filter(line => line.startsWith('note:'))).toEqual([])
+    })
+
+    it('draws a private location the check had none of before as a new list', () => {
+      const lines = plain(drift(apiCheck({ privateLocationAssignments: assigned(RACK) }), [], {
+        auxiliary,
+        deployedPrivateLocationAssignments: [],
+      }))
+      expect(changedLines(lines)).toEqual([
+        '-  privateLocations: [],',
+        '+  privateLocations: [',
+        '+    \'rack-2\',',
+        '+  ],',
+      ])
+    })
+
+    it('draws a private location unassigned since the deploy by its friend\'s variable', () => {
+      const payload = apiCheck({ privateLocationAssignments: assigned(RACK) })
+      const lines = plain(drift(payload, [], {
+        resource: { type: 'check', logicalId: 'orders-api', payload, sourceFile: SOURCE },
+        friends: [
+          { type: 'private-location', logicalId: 'rack', physicalId: RACK, variable: { name: 'rack', file: 'src/locations.ts', kind: 'named' } },
+          { type: 'private-location', logicalId: 'office', physicalId: OFFICE, variable: { name: 'office', file: 'src/locations.ts', kind: 'named' } },
+        ],
+        deployedPrivateLocationAssignments: [{ privateLocationId: RACK }, { privateLocationId: OFFICE }],
+      }))
+      expect(changedLines(lines)).toEqual(['-    office,'])
+    })
+
+    it('draws a private location unassigned since the deploy by its slug name', () => {
+      const lines = plain(drift(apiCheck({ privateLocationAssignments: assigned(RACK) }), [], {
+        auxiliary,
+        deployedPrivateLocationAssignments: [{ privateLocationId: OFFICE }, { privateLocationId: RACK }],
+      }))
+      expect(changedLines(lines)).toEqual(['-    \'office\','])
+    })
+
+    it('draws it as fromId() when the project declares its slug', () => {
+      const lines = plain(drift(apiCheck({ privateLocationAssignments: assigned(RACK) }), [], {
+        auxiliary,
+        deployedPrivateLocationAssignments: [{ privateLocationId: OFFICE }, { privateLocationId: RACK }],
+      }, { declaredPrivateLocationSlugs: new Set(['office']), referencedNames: names }))
+      expect(changedLines(lines)).toEqual([`-    PrivateLocation.fromId('${OFFICE}'), // Office`])
+    })
+
+    it('draws a private location unassigned since the deploy as fromId(), named from the references', () => {
+      const lines = plain(drift(apiCheck({ privateLocationAssignments: assigned(RACK) }), [], {
+        references: [{ type: 'private-location', logicalId: 'office', physicalId: OFFICE, name: 'Office' }],
+        deployedPrivateLocationAssignments: [{ privateLocationId: OFFICE }, { privateLocationId: RACK }],
+      }))
+      expect(changedLines(lines)).toEqual([`-    PrivateLocation.fromId('${OFFICE}'), // Office`])
+    })
+
+    it('draws a private location replaced since the deploy', () => {
+      const lines = plain(drift(apiCheck({ privateLocationAssignments: assigned(RACK) }), [], {
+        deployedPrivateLocationAssignments: [{ privateLocationId: OFFICE }],
+      }, { referencedNames: names }))
+      expect(changedLines(lines)).toEqual([
+        `-    PrivateLocation.fromId('${OFFICE}'), // Office`,
+        `+    PrivateLocation.fromId('${RACK}'), // Rack 2`,
+      ])
+    })
+
+    it('draws a check group\'s private locations as the deploy left them against those it has now', () => {
+      const group = {
+        id: 41,
+        name: 'Backend',
+        activated: true,
+        muted: false,
+        concurrency: 3,
+        locations: ['eu-west-1'],
+        tags: [],
+        doubleCheck: false,
+        retryStrategy: null,
+        alertChannelSubscriptions: [],
+        privateLocationAssignments: [{ id: 'g1', privateLocationId: RACK, groupId: 41 }],
+      }
+      const lines = plain(generateConstructDiff({
+        resource: { type: 'check-group', logicalId: 'grp-1', payload: group },
+        deployed: structuredClone(group),
+        changes: [],
+        redactions: [],
+        auxiliary,
+        deployedPrivateLocationAssignments: [{ privateLocationId: OFFICE }],
+      }))
+      expect(changedLines(lines)).toEqual(['-    \'office\',', '+    \'rack-2\','])
+    })
+
+    it('draws the private locations beside a changed property', () => {
+      const lines = plain(drift(apiCheck({ name: 'New', privateLocationAssignments: assigned(RACK) }), [
+        { path: '/name', before: 'Old', after: 'New' },
+      ], {
+        auxiliary,
+        deployedPrivateLocationAssignments: [{ privateLocationId: OFFICE }],
+      }))
+      expect(changedLines(lines)).toEqual([
+        '-  name: \'Old\',',
+        '+  name: \'New\',',
+        '-    \'office\',',
+        '+    \'rack-2\',',
+      ])
+    })
+
+    it('draws the private locations beside a change named only by its cause, which follows as a note', () => {
+      const lines = plain(drift(apiCheck({ privateLocationAssignments: assigned(RACK) }), [
+        { path: '/codeBundle', cause: 'code bundle' },
+      ], {
+        auxiliary,
+        deployedPrivateLocationAssignments: [{ privateLocationId: OFFICE }],
+      }))
+      expect(changedLines(lines)).toEqual(['-    \'office\',', '+    \'rack-2\','])
+      expect(lines.at(-1)).toBe('note: /codeBundle: changed (code bundle)')
+    })
+
+    it('draws moved alert channels and private locations together', () => {
+      const lines = plain(drift(apiCheck({
+        alertChannelSubscriptions: [{ id: 1, alertChannelId: 8, checkId: 'chk-uuid', activated: true }],
+        privateLocationAssignments: assigned(RACK),
+      }), [], {
+        auxiliary,
+        deployedAlertChannelSubscriptions: [{ alertChannelId: 7 }],
+        deployedPrivateLocationAssignments: [{ privateLocationId: OFFICE }],
+      }))
+      expect(changedLines(lines)).toEqual([
+        '-    \'office\',',
+        '+    \'rack-2\',',
+        '-    AlertChannel.fromId(7),',
+        '+    AlertChannel.fromId(8),',
+      ])
+    })
+
+    it('returns nothing when the private locations are the same, in any order', () => {
+      expect(drift(apiCheck({ privateLocationAssignments: assigned(RACK, OFFICE) }), [], {
+        deployedPrivateLocationAssignments: [{ privateLocationId: OFFICE }, { privateLocationId: RACK }],
+      })).toEqual([])
+      expect(drift(apiCheck(), [], { deployedPrivateLocationAssignments: [] })).toEqual([])
+    })
+
+    it('renders the current private locations on both sides without the deployed ones, as before', () => {
+      const payload = apiCheck({ name: 'New', privateLocationAssignments: assigned(RACK) })
+      const changes = [{ path: '/name', before: 'Old', after: 'New' }]
+      expect(drift(payload, [])).toEqual([])
+      expect(changedLines(plain(drift(payload, changes)))).toEqual(['-  name: \'Old\',', '+  name: \'New\','])
+    })
+
+    it('ignores the deployed private locations for a resource that has no assignments', () => {
+      const channel = generateConstructDiff({
+        resource: { type: 'alert-channel', logicalId: 'ops', payload: { id: 7, type: 'EMAIL', config: { address: 'ops@example.com' } } },
+        deployed: { type: 'EMAIL', config: { address: 'ops@example.com' } },
+        changes: [],
+        redactions: [],
+        deployedPrivateLocationAssignments: [{ privateLocationId: RACK }],
+      })
+      expect(channel).toEqual([])
+    })
+
+    it('keeps each id as given, matching the payload\'s rows and the names exactly', () => {
+      const UPPER = RACK.toUpperCase()
+      expect(drift(apiCheck({ privateLocationAssignments: assigned(UPPER) }), [], {
+        deployedPrivateLocationAssignments: [{ privateLocationId: UPPER }],
+      })).toEqual([])
+      const lines = plain(drift(apiCheck({ privateLocationAssignments: assigned(OFFICE) }), [], {
+        deployedPrivateLocationAssignments: [{ privateLocationId: UPPER }],
+      }, { referencedNames: { 'private-location': { [UPPER]: 'Rack 2', [OFFICE]: 'Office' } } }))
+      expect(changedLines(lines)).toEqual([
+        `-    PrivateLocation.fromId('${UPPER}'), // Rack 2`,
+        `+    PrivateLocation.fromId('${OFFICE}'), // Office`,
+      ])
+    })
+
+    it('draws the deployed private locations beside a current row that is not an object, which stands for none', () => {
+      const lines = plain(drift(apiCheck({ privateLocationAssignments: [null] }), [], {
+        deployedPrivateLocationAssignments: [{ privateLocationId: RACK }],
+      }, { referencedNames: names }))
+      expect(changedLines(lines)).toEqual([
+        '-  privateLocations: [',
+        `-    PrivateLocation.fromId('${RACK}'), // Rack 2`,
+        '-  ],',
+        '+  privateLocations: [],',
+      ])
+      expect(plain(drift(apiCheck({ alertChannelSubscriptions: [null] }), [], {
+        deployedAlertChannelSubscriptions: [],
+      }))).toEqual([])
+    })
+
+    it('ignores an entry whose id is not a UUID, and a private location listed twice counts once', () => {
+      const lines = plain(drift(apiCheck({ privateLocationAssignments: assigned(RACK) }), [], {
+        deployedPrivateLocationAssignments: [
+          { privateLocationId: RACK },
+          { privateLocationId: RACK },
+          { privateLocationId: 'rack-2' },
+          { privateLocationId: 7 as any },
+          null as any,
+          {} as any,
+        ],
+      }))
+      expect(lines).toEqual([])
+      expect(plain(drift(apiCheck({ privateLocationAssignments: assigned(RACK) }), [], {
+        deployedPrivateLocationAssignments: 'nope' as any,
+      }))).toEqual([])
+    })
+
+    it('notes the moved private locations when the resource cannot be rendered', () => {
+      const lines = plain(drift(apiCheck({ privateLocationAssignments: assigned(RACK) }), [], {
+        deployed: null as any,
+        deployedPrivateLocationAssignments: [{ privateLocationId: OFFICE }],
+      }))
+      expect(lines).toEqual([
+        'reason: (the resource as deployed is not available)',
+        'note: /privateLocations: changed',
+      ])
+    })
+
+    it('notes the moved private locations when the construct diff is too large', () => {
+      const lines = plain(drift(apiCheck({ privateLocationAssignments: assigned(RACK) }), [], {
+        deployedPrivateLocationAssignments: [{ privateLocationId: OFFICE }],
+      }, { maxLines: 3 }))
+      expect(lines).toEqual(['note: /privateLocations: changed'])
+    })
+
+    it('notes each kind that moved when the construct diff is too large', () => {
+      const lines = plain(drift(apiCheck({
+        alertChannelSubscriptions: [{ id: 1, alertChannelId: 8, checkId: 'chk-uuid', activated: true }],
+        privateLocationAssignments: assigned(RACK),
+      }), [], {
+        deployedAlertChannelSubscriptions: [{ alertChannelId: 7 }],
+        deployedPrivateLocationAssignments: [{ privateLocationId: OFFICE }],
+      }, { maxLines: 3 }))
+      expect(lines).toEqual(['note: /alertChannels: changed', 'note: /privateLocations: changed'])
+    })
+  })
+
   it('notes a change to the deploy-only private location list', () => {
     const lines = plain(drift(apiCheck({ name: 'New' }), [
       { path: '/name', before: 'Old', after: 'New' },

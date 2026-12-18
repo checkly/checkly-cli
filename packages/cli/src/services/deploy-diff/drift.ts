@@ -26,6 +26,7 @@ import {
   isMaskedMarker,
   isUserData,
   MASK,
+  movedRelationNotes,
   NOT_FILLED,
   NUMERIC_ID_TYPES,
   type PhysicalIds,
@@ -33,7 +34,6 @@ import {
   REFERENCE_KEYS,
   relationResourcesFromBefore,
   substitute,
-  subscriptionsMoved,
   UNRENDERED_KEYS,
   UnshapeableError,
 } from './import-shape.js'
@@ -799,20 +799,16 @@ export interface DriftDiffInput {
    * renders these subscriptions and the current side the active rows of
    * `entry.before`, and a difference between the two sets is drawn even
    * without a reported change. Absent, both sides render the current rows.
-   * Private location assignments are the current rows on both sides either
-   * way.
    */
   deployedAlertChannelIds?: readonly (string | number)[]
-}
-
-/** The line standing for moved alert channel subscriptions the construct diff does not show. */
-const SUBSCRIPTIONS_CHANGED = '/alertChannels: changed'
-
-/** Whether the subscriptions `input.deployedAlertChannelIds` names differ from the current rows. */
-function movedSubscriptions (input: DriftDiffInput): boolean {
-  const { entry, deployedAlertChannelIds } = input
-  return deployedAlertChannelIds !== undefined && isPlainObject(entry.before)
-    && subscriptionsMoved(entry.type, entry.before, deployedAlertChannelIds)
+  /**
+   * For a check or check group, the ids of the private locations its last
+   * deploy left it assigned to, each once. Given, the deployed side renders
+   * these assignments and the current side the rows of `entry.before`, and
+   * a difference between the two sets is drawn even without a reported
+   * change. Absent, both sides render the current rows.
+   */
+  deployedPrivateLocationIds?: readonly string[]
 }
 
 /**
@@ -821,16 +817,22 @@ function movedSubscriptions (input: DriftDiffInput): boolean {
  * construct cannot show, notes for changes the deployed side cannot show, and
  * a note for each secret change whose mark could not be placed. Never
  * throws: a resource that cannot be rendered is listed change by change,
- * after the reason. Alert channel subscriptions that moved since the deploy
- * (see `DriftDiffInput.deployedAlertChannelIds`) but are not drawn, since
- * the construct diff is not shown, read as one note.
+ * after the reason. Alert channel subscriptions or private location
+ * assignments that moved since the deploy (see
+ * `DriftDiffInput.deployedAlertChannelIds` and `deployedPrivateLocationIds`)
+ * but are not drawn, since the construct diff is not shown, read as one note
+ * per kind (see `movedRelationNotes`).
  */
 export function renderDriftDiff (input: DriftDiffInput): RenderedLine[] {
   const changes = input.entry.changes ?? []
   const shown = changes.filter(change => change.secret !== true)
   const marked = new Set<DiffChange>()
   const lines: RenderedLine[] = []
-  const moved = movedSubscriptions(input)
+  const movedNotes = movedRelationNotes(input.entry.type, input.entry.before, {
+    alertChannelIds: input.deployedAlertChannelIds,
+    privateLocationIds: input.deployedPrivateLocationIds,
+  })
+  const moved = movedNotes.length > 0
   try {
     lines.push(...renderShown(input, shown, marked, moved))
   } catch (cause) {
@@ -844,7 +846,7 @@ export function renderDriftDiff (input: DriftDiffInput): RenderedLine[] {
     }
   }
   if (moved && !lines.some(line => line.kind === 'add' || line.kind === 'remove')) {
-    lines.push(note(SUBSCRIPTIONS_CHANGED))
+    lines.push(...movedNotes.map(text => note(text)))
   }
   for (const change of changes) {
     if (change.secret === true && !marked.has(change)) {
@@ -862,14 +864,14 @@ function renderShown (
 ): RenderedLine[] {
   const { entry, deployed: then, ids, projectDefaults, referencedNames, context, maxLines, keepEmpty = false } = input
   const { variableNames, playwrightConfigRelativeTo, declaredPrivateLocationSlugs, register } = input
-  const { deployedAlertChannelIds } = input
+  const { deployedAlertChannelIds, deployedPrivateLocationIds } = input
   const changes = entry.changes ?? []
   const secrets = changes.filter(change => change.secret === true)
   if (shown.length === 0 && secrets.length === 0 && !moved) {
     return []
   }
-  // Moved subscriptions are drawn in the construct, so the causes are not
-  // all there is to say.
+  // Moved relations are drawn in the construct, so the causes are not all
+  // there is to say.
   if (changedByCauseAlone(entry) && !moved) {
     return [note(`changed: ${[...new Set(shown.map(change => change.cause))].join(', ')}`)]
   }
@@ -909,12 +911,13 @@ function renderShown (
   const hashedInside = rebuilt.hashed.filter(change => !isOutsideConstruct(type, change.path))
   const set = new Set([...rebuilt.unapplied, ...hashedInside])
   // The current relation rows, on both sides: no change to them is
-  // reported. Given the deployed subscriptions, the deployed side has those
-  // instead of the current ones, beside the current assignments.
+  // reported. Given the deployed subscriptions or assignments, the deployed
+  // side has those instead of the current rows of that kind.
   const relations = relationResourcesFromBefore(type, current)
-  const deployedRelations = deployedAlertChannelIds === undefined
-    ? relations
-    : relationResourcesFromBefore(type, current, deployedAlertChannelIds)
+  const deployedRelations = relationResourcesFromBefore(type, current, {
+    alertChannelIds: deployedAlertChannelIds,
+    privateLocationIds: deployedPrivateLocationIds,
+  })
   const lines = diffSides({
     type,
     shown: shown.filter(change => !set.has(change)),

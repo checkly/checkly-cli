@@ -1,5 +1,7 @@
 import path from 'node:path'
 
+import { validate as isUuid } from 'uuid'
+
 import type { ResourceType } from '../constructs/construct-codegen.js'
 import type { ConstructDeclaration } from '../constructs/internal/codegen/context.js'
 import type {
@@ -14,7 +16,7 @@ import type { AuxiliaryResourceSync, DiffChange, DiffEntry } from '../rest/proje
 import { importVariableNames, type RenderedLine } from '../services/deploy-diff/construct-diff.js'
 import type { DiffLine } from '../services/deploy-diff/diff-lines.js'
 import { renderDriftDiff } from '../services/deploy-diff/drift.js'
-import { idKey, subscriptionsMoved } from '../services/deploy-diff/import-shape.js'
+import { idKey, movedRelationNotes } from '../services/deploy-diff/import-shape.js'
 import {
   type GenerateFriend,
   type GenerateResource,
@@ -153,6 +155,22 @@ export interface GenerateDiffInput {
    * usable id is ignored, and a channel listed twice counts once.
    */
   deployedAlertChannelSubscriptions?: { alertChannelId: number | string }[]
+  /**
+   * For a check or check group, the private locations its last deploy left
+   * it assigned to. Given, the deployed side is assigned to these locations
+   * and the current side to those of the payload's
+   * `privateLocationAssignments`, each written as `generateConstructFiles`
+   * writes an assignment: by a friend's variable (see `friends`), else by
+   * its slug name (see `auxiliary` and `declaredPrivateLocationSlugs`), else
+   * as `PrivateLocation.fromId()` named in a comment from `references` or
+   * `referencedNames`. A difference between the two sets is drawn even when
+   * `changes` is empty. Absent, or for any other resource type, both sides
+   * are assigned to the payload's locations, as before. An entry whose
+   * `privateLocationId` is not a UUID is ignored, and an id listed twice,
+   * spelled the same, counts once. Ids are matched exactly, so spell them as
+   * the payload's rows do.
+   */
+  deployedPrivateLocationAssignments?: { privateLocationId: string }[]
 }
 
 export interface GenerateDiffOptions {
@@ -305,6 +323,25 @@ function deployedChannelIds (subscriptions: unknown): number[] | undefined {
   return [...ids]
 }
 
+/**
+ * The ids of the deployed assignments' private locations, each once, in the
+ * order given and spelled as given; undefined when none are given. A private
+ * location id is a UUID: any other entry is skipped.
+ */
+function deployedPrivateLocationIds (assignments: unknown): string[] | undefined {
+  if (!Array.isArray(assignments)) {
+    return undefined
+  }
+  const ids = new Set<string>()
+  for (const assignment of assignments) {
+    const raw = isObject(assignment) ? assignment.privateLocationId : undefined
+    if (typeof raw === 'string' && isUuid(raw)) {
+      ids.add(raw)
+    }
+  }
+  return [...ids]
+}
+
 function redactionOf (rule: GenerateDiffRedaction): GenerateDiffRedaction {
   const { path, kind, when } = rule
   return when === undefined ? { path, kind } : { path, kind, when }
@@ -328,8 +365,10 @@ function redactionOf (rule: GenerateDiffRedaction): GenerateDiffRedaction {
  * Given `deployedAlertChannelSubscriptions`, a check's or group's alert
  * channels are drawn as the deploy left them against those it has now;
  * should the construct diff not be shown, a moved set reads as the note
- * `/alertChannels: changed`. Its private locations are the current ones on
- * both sides.
+ * `/alertChannels: changed`. Likewise, given
+ * `deployedPrivateLocationAssignments`, its private locations are drawn as
+ * the deploy left them against those it has now, and a moved set reads as
+ * `/privateLocations: changed` when not drawn.
  *
  * The construct is declared, on both sides, as `generateConstructFiles`
  * declares the resource as it is now: as `resource.variable` (with the
@@ -364,9 +403,12 @@ export function generateConstructDiff (
   const { projectDefaults, referencedNames, declaredPrivateLocationSlugs, context, maxLines, onSkippedFriend } = options
   const valid = Array.isArray(changes) ? changes.filter(change => pathOf(change) !== undefined) : []
   const deployedAlertChannelIds = deployedChannelIds(input.deployedAlertChannelSubscriptions)
-  const moved = deployedAlertChannelIds !== undefined && isObject(resource?.payload)
-    && subscriptionsMoved(String(resource?.type), resource.payload, deployedAlertChannelIds)
-  if (valid.length === 0 && !moved) {
+  const deployedLocationIds = deployedPrivateLocationIds(input.deployedPrivateLocationAssignments)
+  const movedNotes = movedRelationNotes(String(resource?.type), resource?.payload, {
+    alertChannelIds: deployedAlertChannelIds,
+    privateLocationIds: deployedLocationIds,
+  })
+  if (valid.length === 0 && movedNotes.length === 0) {
     return []
   }
   const ids = new Map<string, string | number>()
@@ -434,6 +476,7 @@ export function generateConstructDiff (
       declaredPrivateLocationSlugs,
       register: registerOnSides(auxiliary, friendBindings, declaration),
       deployedAlertChannelIds,
+      deployedPrivateLocationIds: deployedLocationIds,
     })
     return lines.map((line): GenerateDiffLine => {
       if (line.kind === 'nested') {
@@ -447,7 +490,7 @@ export function generateConstructDiff (
     return [
       { kind: 'reason', text: `(could not render this resource: ${cause instanceof Error ? cause.message : cause})` },
       ...picked.map((change): GenerateDiffLine => ({ kind: 'note', text: `${change.path}: changed` })),
-      ...(moved ? [{ kind: 'note', text: '/alertChannels: changed' } as const] : []),
+      ...movedNotes.map((text): GenerateDiffLine => ({ kind: 'note', text })),
     ]
   }
 }

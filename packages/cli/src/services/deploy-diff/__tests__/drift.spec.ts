@@ -723,6 +723,118 @@ describe('renderDriftDiff with the deployed alert channel subscriptions', () => 
   })
 })
 
+describe('renderDriftDiff with the deployed private location assignments', () => {
+  const RACK = 'bbbbbbbb-0000-4000-8000-000000000002'
+  const OFFICE = 'cccccccc-0000-4000-8000-000000000003'
+  const current = check({
+    // A request the codegen can render: the shared fixture holds only what the deployed side needs.
+    request: { ...(check().request as Record<string, unknown>), method: 'GET' },
+    alertChannelSubscriptions: [{ id: 1, alertChannelId: 8, checkId: 'chk-uuid', activated: true }],
+    privateLocationAssignments: [{ id: 5, privateLocationId: RACK, checkId: 'chk-uuid' }],
+  })
+  const render = (
+    deployed: unknown,
+    relations: { alertChannelIds?: readonly number[], privateLocationIds?: readonly string[] } = {},
+    extra: { changes?: DiffChange[], maxLines?: number } = {},
+  ) => renderDriftDiff({
+    entry: { type: 'check', logicalId: 'orders-api', action: 'UPDATE', changes: extra.changes ?? [], before: current, redactions: [] },
+    deployed,
+    ids,
+    projectDefaults: undefined,
+    context: Infinity,
+    maxLines: extra.maxLines,
+    deployedAlertChannelIds: relations.alertChannelIds,
+    deployedPrivateLocationIds: relations.privateLocationIds,
+  })
+  const text = (lines: ReturnType<typeof renderDriftDiff>) =>
+    lines.map(line => `${line.kind} ${'text' in line ? line.text : ''}`)
+  const changed = (lines: string[]) => lines.filter(line => /^(add|remove) /.test(line))
+
+  it('draws the moved private locations and keeps the current alert channels on both sides', () => {
+    const lines = text(render(deployedCheck(), { privateLocationIds: [OFFICE] }))
+    expect(changed(lines)).toEqual([
+      `remove     PrivateLocation.fromId('${OFFICE}'),`,
+      `add     PrivateLocation.fromId('${RACK}'),`,
+    ])
+    expect(lines).toContain('context     AlertChannel.fromId(8),')
+  })
+
+  it('draws the moved alert channels and private locations together', () => {
+    const lines = text(render(deployedCheck(), { alertChannelIds: [7], privateLocationIds: [] }))
+    expect(changed(lines)).toEqual([
+      'remove   privateLocations: [],',
+      'add   privateLocations: [',
+      `add     PrivateLocation.fromId('${RACK}'),`,
+      'add   ],',
+      'remove     AlertChannel.fromId(7),',
+      'add     AlertChannel.fromId(8),',
+    ])
+  })
+
+  it('draws nothing when the private locations did not move or are not given', () => {
+    expect(render(deployedCheck(), { privateLocationIds: [RACK] })).toEqual([])
+    expect(render(deployedCheck(), { alertChannelIds: [8], privateLocationIds: [RACK] })).toEqual([])
+    expect(render(deployedCheck())).toEqual([])
+  })
+
+  it('draws the moved private locations beside a change named only by its cause, which follows as a note', () => {
+    const lines = text(render(deployedCheck(), { privateLocationIds: [OFFICE] }, {
+      changes: [{ path: '/codeBundle', cause: 'code bundle' }],
+    }))
+    expect(changed(lines)).toEqual([
+      `remove     PrivateLocation.fromId('${OFFICE}'),`,
+      `add     PrivateLocation.fromId('${RACK}'),`,
+    ])
+    expect(lines.at(-1)).toBe('note /codeBundle: changed (code bundle)')
+  })
+
+  it('notes the moved private locations when the resource cannot be rendered', () => {
+    expect(text(render(null, { privateLocationIds: [OFFICE] }))).toEqual([
+      'reason (the resource as deployed is not available)',
+      'note /privateLocations: changed',
+    ])
+  })
+
+  it('notes only the moved private locations when the construct diff is too large to show', () => {
+    expect(text(render(deployedCheck(), { privateLocationIds: [OFFICE] }, { maxLines: 3 })))
+      .toEqual(['note /privateLocations: changed'])
+  })
+
+  it('takes a current row that is not an object for no relation rather than throwing', () => {
+    const lines = text(renderDriftDiff({
+      entry: {
+        type: 'check',
+        logicalId: 'orders-api',
+        action: 'UPDATE',
+        changes: [],
+        before: { ...current, privateLocationAssignments: [null], alertChannelSubscriptions: [null] },
+        redactions: [],
+      },
+      deployed: null,
+      ids,
+      projectDefaults: undefined,
+      deployedAlertChannelIds: [],
+      deployedPrivateLocationIds: [RACK],
+    }))
+    expect(lines).toEqual([
+      'reason (the resource as deployed is not available)',
+      'note /privateLocations: changed',
+    ])
+  })
+
+  it('notes each kind that moved when the construct diff is not shown', () => {
+    expect(text(render(null, { alertChannelIds: [7], privateLocationIds: [OFFICE] }))).toEqual([
+      'reason (the resource as deployed is not available)',
+      'note /alertChannels: changed',
+      'note /privateLocations: changed',
+    ])
+    expect(text(render(null, { alertChannelIds: [8], privateLocationIds: [OFFICE] }))).toEqual([
+      'reason (the resource as deployed is not available)',
+      'note /privateLocations: changed',
+    ])
+  })
+})
+
 describe('gRPC streaming settings', () => {
   const grpc = (grpcConfig: Record<string, unknown>) => ({
     checkType: 'GRPC',
