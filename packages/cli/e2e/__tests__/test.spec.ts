@@ -269,6 +269,20 @@ describe('test', { timeout: 45000 }, () => {
       expect(result.stdout).not.toContain('Deactivated Check')
       expect(result.stdout).not.toContain('Check In Deactivated Group')
     })
+
+    it('Should skip deactivated checks when `cli.skipDeactivated` is set in the config', async () => {
+      const result = await runTest(fixt, ['--list'], { env: { SKIP_DEACTIVATED: 'true' } })
+      expect(result.stdout).toContain('Activated Check')
+      expect(result.stdout).not.toContain('Deactivated Check')
+      expect(result.stdout).not.toContain('Check In Deactivated Group')
+    })
+
+    it('Should include deactivated checks with `--no-skip-deactivated` despite `cli.skipDeactivated`', async () => {
+      const result = await runTest(fixt, ['--list', '--no-skip-deactivated'], { env: { SKIP_DEACTIVATED: 'true' } })
+      expect(result.stdout).toContain('Activated Check')
+      expect(result.stdout).toContain('Deactivated Check')
+      expect(result.stdout).toContain('Check In Deactivated Group')
+    })
   })
 
   describe('esm-module', () => {

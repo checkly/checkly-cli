@@ -68,8 +68,9 @@ export default class Test extends AuthCommand {
       required: false,
     }),
     'skip-deactivated': Flags.boolean({
-      description: 'Skip checks that are deactivated, or that belong to a deactivated group.',
-      default: false,
+      description: '[default: false] Skip checks that are deactivated, or that belong to a deactivated group.'
+        + ' Overrides cli.skipDeactivated in the Checkly config.',
+      allowNo: true,
     }),
     'env': Flags.string({
       char: 'e',
@@ -172,7 +173,7 @@ export default class Test extends AuthCommand {
       'private-location': privateRunLocation,
       grep,
       tags: targetTags,
-      'skip-deactivated': skipDeactivated,
+      'skip-deactivated': skipDeactivatedFlag,
       env,
       'env-file': envFile,
       list,
@@ -209,6 +210,7 @@ export default class Test extends AuthCommand {
     api,
     config.getAccountId())
     const verbose = this.prepareVerboseFlag(verboseFlag, checklyConfig.cli?.verbose)
+    const skipDeactivated = skipDeactivatedFlag ?? checklyConfig.cli?.skipDeactivated ?? false
     const reporterTypes = prepareReportersTypes(reporterFlag as ReporterType[], checklyConfig.cli?.reporters)
     if (detach) {
       validateDetachReporterTypes(reporterTypes)
