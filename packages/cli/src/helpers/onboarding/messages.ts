@@ -103,7 +103,7 @@ export function footer (hasPlaywright: boolean = false): string {
 
 const PLATFORM_HINTS: Record<string, string> = {
   'claude': 'Open Claude Code and paste the prompt.',
-  'cursor': 'Open Cursor and paste into the AI chat.',
+  'grok-build': 'Open Grok Build and paste into the Agent chat.',
   'windsurf': 'Open Windsurf and paste into Cascade.',
   'github-copilot': 'Open VS Code with Copilot and paste.',
   'gemini-cli': 'Open Gemini CLI and paste the prompt.',

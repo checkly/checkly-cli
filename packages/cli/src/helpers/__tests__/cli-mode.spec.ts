@@ -388,6 +388,7 @@ describe('platformForOperator', () => {
     expect(platformForOperator('kiro')).toBe('kiro')
     expect(platformForOperator('devin')).toBe('devin')
     expect(platformForOperator('antigravity')).toBe('antigravity')
+    expect(platformForOperator('cursor')).toBe('grok-build')
   })
 
   it('maps versioned wrapper operators by their known prefix', () => {

@@ -6,6 +6,8 @@ import { detectCliMode, type CliMode } from '../helpers/cli-mode.js'
 import { wrap } from '../helpers/wrap.js'
 import {
   PLATFORM_TARGETS,
+  canonicalPlatform,
+  resolvePlatformTarget,
   readSkillFile,
   writeSkillToTarget,
 } from '../services/skills.js'
@@ -267,7 +269,7 @@ export default class Init extends BaseCommand {
       return { error: null, result: null }
     }
 
-    const targetDir = PLATFORM_TARGETS[target]
+    const targetDir = resolvePlatformTarget(target)
     if (!targetDir) {
       this.error(
         `Unknown target "${target}". `
@@ -287,7 +289,7 @@ export default class Init extends BaseCommand {
         error: null,
         result: {
           installed: true,
-          platform: target,
+          platform: canonicalPlatform(target),
           targetPath,
         },
       }
