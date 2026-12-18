@@ -593,6 +593,11 @@ describe('spelledOutFromDifference', () => {
       deployed: { request: { sslConfig: { skipChainValidation: true } } },
       live: { request: { sslConfig: { skipChainValidation: false } } },
     },
+    'request.sslConfig.clientCertificateMode': {
+      type: 'check',
+      deployed: { request: { sslConfig: { clientCertificateMode: 'none' } } },
+      live: { request: { sslConfig: { clientCertificateMode: 'auto' } } },
+    },
     'apiCheckDefaults.basicAuth': {
       type: 'check-group',
       deployed: { apiCheckDefaults: { basicAuth: { username: 'u', password: '' } } },
