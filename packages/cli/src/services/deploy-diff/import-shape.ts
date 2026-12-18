@@ -422,34 +422,58 @@ export function isDeployedRelation (resource: Resource): boolean {
 }
 
 /**
+ * What a parent's last deploy left it related to, for
+ * {@link relationResourcesFromBefore}: each list given replaces the rows of
+ * its kind that the parent's `before` carries.
+ */
+export interface DeployedRelationIds {
+  /** The ids of the alert channels the parent was subscribed to. */
+  alertChannelIds?: readonly (string | number)[]
+  /** The ids of the private locations the parent was assigned to. */
+  privateLocationIds?: readonly string[]
+}
+
+/**
  * The relation rows a parent's `before` carries — every live subscription
  * and assignment, the way the import format spells them — as the resources
  * whose `prepare()` registers them on the codegen context. A subscription
  * switched off is left out: the codegen has no spelling for one, and would
  * render it as subscribed.
  *
- * Given `alertChannelIds` (the channels the parent's last deploy left it
- * subscribed to), the subscriptions are built from those ids instead, each
- * active and on the parent `before.id` names, beside the assignments
- * `before` carries.
+ * Given `deployed.alertChannelIds`, the subscriptions are built from those
+ * ids instead, each active and on the parent `before.id` names; given
+ * `deployed.privateLocationIds`, so are the assignments. A kind not given
+ * keeps the rows `before` carries.
  */
 export function relationResourcesFromBefore (
   type: string,
   before: Record<string, unknown>,
-  alertChannelIds?: readonly (string | number)[],
+  deployed: DeployedRelationIds = {},
 ): Resource[] {
   const kinds = RELATIONS[type]
   if (!kinds) {
     return []
   }
-  const rows = (key: string): RelationRow[] => (Array.isArray(before[key]) ? (before[key] as RelationRow[]) : [])
+  const { alertChannelIds, privateLocationIds } = deployed
+  // A row that is not an object stands for no relation.
+  const rows = (key: string): RelationRow[] => (Array.isArray(before[key])
+    ? (before[key] as unknown[]).filter((row): row is RelationRow => typeof row === 'object' && row !== null && !Array.isArray(row))
+    : [])
+  const parent = { [kinds.parentKey]: before.id as string | number }
   const subscriptions: RelationRow[] = alertChannelIds === undefined
     ? rows('alertChannelSubscriptions')
     : alertChannelIds.map(alertChannelId => ({
         id: `deployed-${alertChannelId}`,
         alertChannelId,
-        [kinds.parentKey]: before.id as string | number,
+        ...parent,
         activated: true,
+      }))
+  const assignments: RelationRow[] = privateLocationIds === undefined
+    ? rows('privateLocationAssignments')
+    : privateLocationIds.map(privateLocationId => ({
+        id: `deployed-${privateLocationId}`,
+        privateLocationId,
+        ...parent,
       }))
   return inTargetOrder([
     ...subscriptions.filter(row => row.activated !== false).map(row => ({
@@ -457,7 +481,7 @@ export function relationResourcesFromBefore (
       logicalId: `${DEPLOYED_RELATION}${kinds.subscription}:${row.id}`,
       payload: row,
     })),
-    ...rows('privateLocationAssignments').map(row => ({
+    ...assignments.map(row => ({
       type: kinds.assignment,
       logicalId: `${DEPLOYED_RELATION}${kinds.assignment}:${row.id}`,
       payload: row,
@@ -466,25 +490,54 @@ export function relationResourcesFromBefore (
 }
 
 /**
- * Whether the alert channels a check or check group is subscribed to now
- * (the active `alertChannelSubscriptions` rows of its import-format
- * payload) differ, as a set of ids, from `alertChannelIds`. Always false for
- * any other type.
+ * Whether the targets a check's or check group's current relation rows of
+ * one kind point at (read by `targetOf` off each row
+ * {@link relationResourcesFromBefore} keeps) differ, as a set of ids, from
+ * `deployedIds`. Always false for any other type.
  */
-export function subscriptionsMoved (
+function relationsMoved (
   type: string,
   before: Record<string, unknown>,
-  alertChannelIds: readonly (string | number)[],
+  deployedIds: readonly (string | number)[],
+  targetOf: (row: RelationRow) => string | number | undefined,
 ): boolean {
   if (!RELATIONS[type]) {
     return false
   }
   const now = new Set(relationResourcesFromBefore(type, before)
-    .map(resource => (resource.payload as RelationRow).alertChannelId)
+    .map(resource => targetOf(resource.payload as RelationRow))
     .filter(id => id !== undefined)
     .map(String))
-  const then = new Set(alertChannelIds.map(String))
+  const then = new Set(deployedIds.map(String))
   return now.size !== then.size || [...now].some(id => !then.has(id))
+}
+
+/**
+ * One note per kind of relation whose deployed set (see
+ * {@link DeployedRelationIds}) differs from the current rows of `before`, a
+ * check's or check group's import-format payload: `/alertChannels: changed`
+ * when the active `alertChannelSubscriptions` point at other channels than
+ * `deployed.alertChannelIds`, `/privateLocations: changed` when the
+ * `privateLocationAssignments` point at other locations than
+ * `deployed.privateLocationIds`. A kind not given is not compared. Empty
+ * when no relation moved, or for any other type. These notes stand in for
+ * the moved relations wherever the construct diff that would draw them is
+ * not shown.
+ */
+export function movedRelationNotes (type: string, before: unknown, deployed: DeployedRelationIds): string[] {
+  if (!isPlainObject(before)) {
+    return []
+  }
+  const { alertChannelIds, privateLocationIds } = deployed
+  const notes: string[] = []
+  if (alertChannelIds !== undefined && relationsMoved(type, before, alertChannelIds, row => row.alertChannelId)) {
+    notes.push('/alertChannels: changed')
+  }
+  if (privateLocationIds !== undefined
+    && relationsMoved(type, before, privateLocationIds, row => row.privateLocationId)) {
+    notes.push('/privateLocations: changed')
+  }
+  return notes
 }
 
 export interface AfterRelationsInput {
