@@ -40,6 +40,8 @@ request: {
 
 For client-streaming and bidirectional methods, set `messages` (an array of JSON values, sent in order) instead of `message`. Unary and server-streaming methods use `message`, a single JSON value, or a string holding JSON text. The two cannot be combined.
 
+Pick by the request type in the `.proto` definition: with the `stream` keyword, as in `rpc Chat (stream Request) returns (stream Reply)` or `rpc Upload (stream Request) returns (Reply)`, use `messages`; without it, use `message`. The CLI cannot check this, so the wrong one deploys and fails every run.
+
 ```typescript
 degradedResponseTime: 15000,
 maxResponseTime: 20000,

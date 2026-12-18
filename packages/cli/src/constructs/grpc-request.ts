@@ -138,9 +138,12 @@ export interface GrpcConfig {
 
   /**
    * The request message sent as the gRPC call payload in `BEHAVIOR` mode, for
-   * unary and server-streaming methods. A string is sent as it is, as JSON
-   * text; any other value is written as JSON. Cannot be combined with
-   * `messages`.
+   * unary and server-streaming methods: those whose request type has no
+   * `stream` keyword in the `.proto` definition. A string is sent as it is, as
+   * JSON text; any other value is written as JSON. Cannot be combined with
+   * `messages`, and not accepted by client or bidirectional streaming methods.
+   * The method type is only known when the check runs, so a wrong choice
+   * deploys but fails every run.
    *
    * @example
    * ```typescript
@@ -151,8 +154,12 @@ export interface GrpcConfig {
 
   /**
    * The messages to send, in order, for client and bidirectional streaming
-   * methods in `BEHAVIOR` mode. Takes 1 to 100 JSON values of at most 64 KiB in
-   * total. Cannot be combined with `message`.
+   * methods in `BEHAVIOR` mode: those whose request type has the `stream`
+   * keyword in the `.proto` definition, as in
+   * `rpc Chat (stream Request) returns (stream Reply)`. Takes 1 to 100 JSON
+   * values of at most 64 KiB in total. Cannot be combined with `message`, and
+   * not accepted by unary or server-streaming methods. The method type is only
+   * known when the check runs, so a wrong choice deploys but fails every run.
    *
    * @example
    * ```typescript
