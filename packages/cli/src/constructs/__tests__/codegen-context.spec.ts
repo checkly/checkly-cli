@@ -48,7 +48,6 @@ describe('pathsUnder', () => {
 describe('Context.declareConstruct', () => {
   const program = () => new Program({ rootDirectory: '.', constructFileSuffix: '.check', specFileSuffix: '.spec', language: 'typescript' })
   const declaration = (): ConstructDeclaration => ({
-    importBase: 'src/checks.ts',
     file: 'src/checks.ts',
     variable: { name: 'api', kind: 'named' },
   })

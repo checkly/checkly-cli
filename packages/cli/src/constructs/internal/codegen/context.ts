@@ -339,15 +339,10 @@ class DeclaredVariableLocator extends VariableLocator {}
  */
 export interface ConstructDeclaration {
   /**
-   * The file friend imports are resolved from (see
-   * `Context.importFriendVariable`); none uses no friend. With an import
-   * base but no `file`, the project's file declares no construct (a check's
-   * own spec), and friend imports are resolved from the file the construct
-   * is generated into instead, so that every import of that file is
-   * relative to the file itself.
+   * The file the construct is generated into, as it is, which friend
+   * imports are resolved from (see `Context.importFriendVariable`); absent,
+   * the codegen's own path, and no friend is used.
    */
-  importBase: string | undefined
-  /** The file the construct is generated into, as it is; absent, the codegen's own path. */
   file?: string
   /** The variable the construct is declared as (see `Context.exportConstruct`); absent, the codegen's own. */
   variable?: OwnVariable
@@ -357,7 +352,7 @@ export interface ConstructDeclaration {
    * The folder a Playwright check suite's stored config path is relative
    * to, relative to the root of the generated code: the deploying project's
    * base path joined with the suite's working directory when the base path
-   * is known, else inferred only for a check whose `importBase` is one of
+   * is known, else inferred only for a check whose `sourceFile` is one of
    * its own files, from the part of that path its stored path leaves out.
    * Joined with the suite's config path (see `Context.storedPathPrefix`);
    * absent, the root.
@@ -692,8 +687,6 @@ export class Context {
   }
 
   /** Unset until `setDeclaration` is called, for a context that resolves friends from the generated file. */
-  #importBase: { file: string | undefined } | undefined
-
   #declaration: ConstructDeclaration | undefined
 
   /**
@@ -703,10 +696,10 @@ export class Context {
    * never `checkly import`). A caller generating several resources sets it
    * around each one's `prepare` and `gencode` and resets it after.
    *
-   * `importBase` is the file the code stands for, relative to the root
-   * friends' files are relative to, which friend imports are resolved from
-   * (see `importFriendVariable`); without one, no friend is referred to by
-   * its variable. Never called, as by `checkly import`, whose friends' files
+   * `file` is the file the code stands for, relative to the root friends'
+   * files are relative to, which friend imports are resolved from (see
+   * `importFriendVariable`); without one, no friend is referred to by its
+   * variable. Never called, as by `checkly import`, whose friends' files
    * and generated files share one root, friends are resolved from the
    * generated file itself. `file`, `variable` and `support` place the
    * construct and its files and name its variable (`constructFilePath`,
@@ -719,9 +712,12 @@ export class Context {
    * resolve it from the wrong declaration.
    */
   setDeclaration (declaration: ConstructDeclaration | undefined): void {
-    this.#declaration = declaration
-    const fromConstructFile = declaration?.importBase !== undefined && declaration.file === undefined
-    this.#importBase = fromConstructFile ? undefined : { file: declaration?.importBase }
+    this.#declaration = declaration ?? {}
+  }
+
+  /** The file friend imports in `file` are resolved from: the declared one, `file` itself with `setDeclaration` never called, or none. */
+  #importBaseFor (file: GeneratedFile): string | undefined {
+    return this.#declaration === undefined ? file.path : this.#declaration.file
   }
 
   /** The declared `storedPathPrefix` (`setDeclaration`), or `''`. */
@@ -977,7 +973,7 @@ export class Context {
     if (exported?.kind === 'local') {
       throw new MissingContextVariableMappingError()
     }
-    const importBase = this.#importBase === undefined ? file.path : this.#importBase.file
+    const importBase = this.#importBaseFor(file)
     if (importBase !== undefined) {
       this.#reserveImportBaseFriends(file.path, importBase)
     }
@@ -1010,7 +1006,7 @@ export class Context {
    * callers answer with the next way to refer to the resource.
    */
   importFriendVariable (locator: FriendVariableLocator, file: GeneratedFile): IdentifierValue {
-    const importBase = this.#importBase === undefined ? file.path : this.#importBase.file
+    const importBase = this.#importBaseFor(file)
     if (importBase === undefined) {
       throw new MissingContextVariableMappingError()
     }
