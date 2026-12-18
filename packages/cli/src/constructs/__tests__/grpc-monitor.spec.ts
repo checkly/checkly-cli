@@ -539,18 +539,28 @@ describe('GrpcMonitor', () => {
 })
 
 describe('gRPC streaming configuration', () => {
-  const stream = (grpcConfig: GrpcRequest['grpcConfig'], timeout?: number) => {
+  type Limits = { degradedResponseTime?: number, maxResponseTime?: number }
+  const stream = (grpcConfig: GrpcRequest['grpcConfig'], timeout?: number, limits: Limits = {}) => {
     setupProject()
     return new GrpcMonitor('stream', {
       name: 'stream',
+      ...limits,
       request: { url: 'grpc.example.com', port: 50051, timeout, grpcConfig },
     })
   }
-  const problems = async (grpcConfig: GrpcRequest['grpcConfig'], timeout?: number) => {
+  const observations = async (grpcConfig: GrpcRequest['grpcConfig'], timeout?: number, limits?: Limits) => {
     const diagnostics = new Diagnostics()
-    await stream(grpcConfig, timeout).validate(diagnostics)
-    return diagnostics.observations.map(({ property, message }: any) => [property, message])
+    await stream(grpcConfig, timeout, limits).validate(diagnostics)
+    return diagnostics.observations
   }
+  const problems = async (grpcConfig: GrpcRequest['grpcConfig'], timeout?: number) =>
+    (await observations(grpcConfig, timeout))
+      .filter(observation => observation.isFatal())
+      .map(({ property, message }: any) => [property, message])
+  const warnings = async (grpcConfig: GrpcRequest['grpcConfig'], limits?: Limits) =>
+    (await observations(grpcConfig, undefined, limits))
+      .filter(observation => !observation.isFatal())
+      .map(({ message }) => message)
   const method = 'example.Chat/Exchange'
 
   it('synthesizes the messages and both limits', () => {
@@ -610,6 +620,26 @@ describe('gRPC streaming configuration', () => {
     expect(await problems({ method, ...config })).toEqual([
       [`request.grpcConfig.${property}`, expect.stringContaining(message)],
     ])
+  })
+
+  it.each<[string, number, Limits, string]>([
+    ['at the default maxResponseTime', 20, {}, '"maxResponseTime" is 20000 ms'],
+    ['above maxResponseTime', 30, { maxResponseTime: 25_000 }, 'full duration fails'],
+    ['at the default degradedResponseTime', 10, {}, '"degradedResponseTime" is 10000 ms'],
+    ['above degradedResponseTime', 5, { degradedResponseTime: 3000 }, 'full duration is degraded'],
+  ])('warns about a duration %s', async (_, durationSeconds, limits, message) => {
+    expect(await warnings({ method, streamTermination: { durationSeconds } }, limits)).toEqual([
+      expect.stringContaining(message),
+    ])
+  })
+
+  it.each<[string, GrpcRequest['grpcConfig']['streamTermination'], Limits]>([
+    ['a duration below both limits', { durationSeconds: 9.5 }, {}],
+    ['a duration below raised limits', { durationSeconds: 30 }, { degradedResponseTime: 40_000, maxResponseTime: 50_000 }],
+    ['a message limit alone', { maxMessages: 5 }, {}],
+    ['an invalid duration, which is already an error', { durationSeconds: 0 }, { degradedResponseTime: 0 }],
+  ])('does not warn about %s', async (_, streamTermination, limits) => {
+    expect(await warnings({ method, streamTermination }, limits)).toEqual([])
   })
 
   it('compares the duration with the timeout the request sets', async () => {

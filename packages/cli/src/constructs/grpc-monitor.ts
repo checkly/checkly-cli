@@ -1,6 +1,6 @@
 import { Monitor, MonitorProps } from './monitor.js'
 import { Session } from './session.js'
-import { Diagnostics } from './diagnostics.js'
+import { Diagnostics, WarningDiagnostic } from './diagnostics.js'
 import { validateResponseTimes } from './internal/common-diagnostics.js'
 import { validateGrpcAssertion } from './grpc-assertion-validation.js'
 import { validateNumericAssertion } from './internal/assertion-validation.js'
@@ -170,6 +170,8 @@ export class GrpcMonitor extends Monitor {
         || limits.durationSeconds >= (this.request.timeout ?? DEFAULT_TIMEOUT_SECONDS))) {
         invalid('streamTermination.durationSeconds',
           '"durationSeconds" must be above 0, at most 180, and below the request timeout.')
+      } else if (limits.durationSeconds !== undefined) {
+        this.validateStreamDuration(diagnostics, limits.durationSeconds)
       }
       if (limits.maxMessages !== undefined && (!Number.isInteger(limits.maxMessages)
         || limits.maxMessages < 1 || limits.maxMessages > 10000)) {
@@ -206,6 +208,34 @@ export class GrpcMonitor extends Monitor {
         new Error('"bfbsContent" can only be used when "encoding" is "FLATBUFFERS".'),
       ))
     }
+  }
+
+  /**
+   * Warns when a stream read for its full duration limit takes as long as the
+   * monitor's response-time limits, because the time spent reading counts as
+   * response time. A warning, not an error: the server may end the stream
+   * before the limit, so a long limit can be meant.
+   */
+  private validateStreamDuration (diagnostics: Diagnostics, durationSeconds: number): void {
+    const duration = durationSeconds * 1000
+    const maxResponseTime = this.maxResponseTime ?? DEFAULT_MAX_RESPONSE_TIME
+    const degradedResponseTime = this.degradedResponseTime ?? DEFAULT_DEGRADED_RESPONSE_TIME
+    const [outcome, property, limit] = duration >= maxResponseTime
+      ? ['fails', 'maxResponseTime', maxResponseTime]
+      : duration >= degradedResponseTime
+        ? ['is degraded', 'degradedResponseTime', degradedResponseTime]
+        : []
+    if (outcome === undefined) {
+      return
+    }
+    diagnostics.add(new WarningDiagnostic({
+      title: 'Stream duration limit reaches the response-time limit',
+      message:
+        `gRPC monitor "${this.logicalId}" reads a stream for up to ${duration} ms`
+        + ` ("streamTermination.durationSeconds"), and "${property}" is ${limit} ms.`
+        + ` The time spent reading counts as response time, so a run that reads for the full duration ${outcome}.`
+        + ` Set "${property}" above ${duration}, or lower "durationSeconds".`,
+    }))
   }
 
   synthesize () {
