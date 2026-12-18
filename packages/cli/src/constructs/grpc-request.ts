@@ -4,10 +4,13 @@ import { IPFamily } from './ip.js'
 /**
  * The gRPC monitoring mode.
  *
- * - `BEHAVIOR` invokes a unary method (requires `method`).
+ * - `BEHAVIOR` invokes a gRPC method (requires `method`).
  * - `HEALTH` queries the standard gRPC health-check service (allows `service`).
  */
 export type GrpcMode = 'BEHAVIOR' | 'HEALTH'
+
+/** One gRPC request message: any JSON value. */
+export type GrpcMessage = string | number | boolean | null | GrpcMessage[] | { [key: string]: GrpcMessage }
 
 /**
  * How the service definition is resolved in `BEHAVIOR` mode.
@@ -38,11 +41,37 @@ export interface GrpcMetadata {
 }
 
 /**
+ * When to stop reading a server or bidirectional stream. At least one limit is
+ * required; with both, the first one reached ends the stream. Stopping at a
+ * limit is not a failure, and reports gRPC status 1 (`CANCELLED`).
+ *
+ * The time spent reading counts as response time: keep the monitor's
+ * `degradedResponseTime` and `maxResponseTime` above it.
+ */
+export interface GrpcStreamTermination {
+  /**
+   * Stop after this many seconds. Must be below the request's `timeout`.
+   * Fractions are allowed.
+   *
+   * @maximum 180
+   */
+  durationSeconds?: number
+
+  /**
+   * Stop after receiving this many messages.
+   *
+   * @minimum 1
+   * @maximum 10000
+   */
+  maxMessages?: number
+}
+
+/**
  * gRPC-specific configuration nested inside a gRPC monitor's request.
  */
 export interface GrpcConfig {
   /**
-   * The gRPC monitoring mode. `BEHAVIOR` invokes a unary method (requires
+   * The gRPC monitoring mode. `BEHAVIOR` invokes a gRPC method (requires
    * `method`); `HEALTH` queries the standard gRPC health-check service (allows
    * `service`).
    *
@@ -108,9 +137,48 @@ export interface GrpcConfig {
   bfbsContent?: string
 
   /**
-   * The JSON request message sent as the gRPC call payload in `BEHAVIOR` mode.
+   * The request message sent as the gRPC call payload in `BEHAVIOR` mode, for
+   * unary and server-streaming methods: those whose request type has no
+   * `stream` keyword in the `.proto` definition. A string is sent as it is, as
+   * JSON text; any other value is written as JSON. Cannot be combined with
+   * `messages`, and not accepted by client or bidirectional streaming methods.
+   * The method type is only known when the check runs, so a wrong choice
+   * deploys but fails every run.
+   *
+   * @example
+   * ```typescript
+   * message: { name: 'world' }
+   * ```
    */
-  message?: string
+  message?: GrpcMessage
+
+  /**
+   * The messages to send, in order, for client and bidirectional streaming
+   * methods in `BEHAVIOR` mode: those whose request type has the `stream`
+   * keyword in the `.proto` definition, as in
+   * `rpc Chat (stream Request) returns (stream Reply)`. Takes 1 to 100 JSON
+   * values of at most 64 KiB in total. Cannot be combined with `message`, and
+   * not accepted by unary or server-streaming methods. The method type is only
+   * known when the check runs, so a wrong choice deploys but fails every run.
+   *
+   * @example
+   * ```typescript
+   * messages: [{ name: 'first' }, { name: 'second' }]
+   * ```
+   */
+  messages?: GrpcMessage[] | null
+
+  /**
+   * When to stop reading the responses of a server or bidirectional streaming
+   * method in `BEHAVIOR` mode. Left out, the check reads until the server ends
+   * the stream or the request times out.
+   *
+   * @example
+   * ```typescript
+   * streamTermination: { durationSeconds: 10, maxMessages: 5 }
+   * ```
+   */
+  streamTermination?: GrpcStreamTermination | null
 
   /**
    * The service name to query in `HEALTH` mode. An empty value queries overall

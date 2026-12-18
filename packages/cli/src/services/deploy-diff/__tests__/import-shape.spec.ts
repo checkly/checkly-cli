@@ -35,6 +35,7 @@ import {
   relationResourcesForAfter,
   relationResourcesFromBefore,
   subscriptionsMoved,
+  substitute,
   toImportResource,
   UnshapeableError,
 } from '../import-shape.js'
@@ -868,5 +869,13 @@ describe('markChanged', () => {
     expect(markChanged(payload, '/environmentVariables', [{ key: 'TOKEN', value: 'plain' }], 'X')).toBe(false)
     expect(carriesMarker([{ key: 'TOKEN', value: SAME }])).toBe(true)
     expect(carriesMarker([{ key: 'TOKEN', value: 'x' }])).toBe(false)
+  })
+})
+
+describe('substitute with the messages of a gRPC monitor', () => {
+  it('takes them as they are, whatever their keys look like', () => {
+    const messages = [{ ref: 'orders' }, { groupId: { ref: 'g' }, cards: [{ name: 'a' }], services: [{ ref: 's' }] }]
+    const payload = { request: { grpcConfig: { messages } } }
+    expect(substitute(payload, undefined, new Map())).toEqual(payload)
   })
 })

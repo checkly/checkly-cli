@@ -1,7 +1,7 @@
 import { GrpcMonitor, GrpcAssertionBuilder } from 'checkly/constructs'
 import { uptimeGroup } from '../utils/website-groups.check'
 
-// gRPC monitors check gRPC service health or invoke unary methods to validate responses.
+// gRPC monitors check gRPC service health or call gRPC methods to validate responses.
 // They support HEALTH mode (standard gRPC health-check) and BEHAVIOR mode (custom method calls).
 // Read more: https://www.checklyhq.com/docs/grpc-monitors/
 

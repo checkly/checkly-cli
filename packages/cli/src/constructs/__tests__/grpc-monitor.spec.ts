@@ -537,3 +537,125 @@ describe('GrpcMonitor', () => {
     })
   })
 })
+
+describe('gRPC streaming configuration', () => {
+  type Limits = { degradedResponseTime?: number, maxResponseTime?: number }
+  const stream = (grpcConfig: GrpcRequest['grpcConfig'], timeout?: number, limits: Limits = {}) => {
+    setupProject()
+    return new GrpcMonitor('stream', {
+      name: 'stream',
+      ...limits,
+      request: { url: 'grpc.example.com', port: 50051, timeout, grpcConfig },
+    })
+  }
+  const observations = async (grpcConfig: GrpcRequest['grpcConfig'], timeout?: number, limits?: Limits) => {
+    const diagnostics = new Diagnostics()
+    await stream(grpcConfig, timeout, limits).validate(diagnostics)
+    return diagnostics.observations
+  }
+  const problems = async (grpcConfig: GrpcRequest['grpcConfig'], timeout?: number) =>
+    (await observations(grpcConfig, timeout))
+      .filter(observation => observation.isFatal())
+      .map(({ property, message }: any) => [property, message])
+  const warnings = async (grpcConfig: GrpcRequest['grpcConfig'], limits?: Limits) =>
+    (await observations(grpcConfig, undefined, limits))
+      .filter(observation => !observation.isFatal())
+      .map(({ message }) => message)
+  const method = 'example.Chat/Exchange'
+
+  it('synthesizes the messages and both limits', () => {
+    const grpcConfig = {
+      method,
+      messages: [{ name: 'first' }, 2, null],
+      streamTermination: { durationSeconds: 10, maxMessages: 5 },
+    }
+    expect(stream(grpcConfig).synthesize().request.grpcConfig).toEqual(grpcConfig)
+  })
+
+  it.each<[string, GrpcRequest['grpcConfig']['message'], string]>([
+    ['an object', { name: 'world', tags: ['a'] }, '{"name":"world","tags":["a"]}'],
+    ['an array', [1, 2], '[1,2]'],
+    ['a number', 0, '0'],
+    ['a string as it is', '{ "name": "world" }', '{ "name": "world" }'],
+  ])('sends %s as the message text', (_, message, text) => {
+    expect(stream({ method, message }).synthesize().request.grpcConfig.message).toBe(text)
+  })
+
+  // A string is JSON text that the runner parses after it fills in `{{VAR}}`
+  // placeholders, so text that is not JSON yet can still be a valid request.
+  it.each([
+    ['text that is not JSON', 'hello'],
+    ['an unquoted placeholder', '{"count": {{COUNT}}}'],
+  ])('sends %s unchanged and does not report it', async (_, message) => {
+    expect(stream({ method, message }).synthesize().request.grpcConfig.message).toBe(message)
+    expect(await observations({ method, message })).toEqual([])
+  })
+
+  it('sends null for messages and limits the code leaves unset', () => {
+    const { request } = stream({ method }).synthesize()
+    expect(request.grpcConfig).toStrictEqual({ method, messages: null, streamTermination: null })
+  })
+
+  it.each([
+    ['messages with both limits', { messages: [{}], streamTermination: { durationSeconds: 59.5, maxMessages: 10000 } }],
+    ['an empty message beside messages', { message: '', messages: [{}] }],
+    ['null for both', { messages: null, streamTermination: null }],
+    ['a server stream with a limit', { message: '{}', streamTermination: { maxMessages: 1 } }],
+    ['exactly 64 KiB', { messages: ['a'.repeat(64 * 1024 - 4)] }],
+    ['100 messages', { messages: Array.from({ length: 100 }, () => ({})) }],
+  ])('accepts %s', async (_, config) => {
+    expect(await problems({ method, ...config })).toEqual([])
+  })
+
+  it.each<[string, object, string, string]>([
+    ['message beside messages', { message: '{}', messages: [{}] }, 'message', 'not both'],
+    ['no messages', { messages: [] }, 'messages', '1 to 100'],
+    ['101 messages', { messages: Array.from({ length: 101 }, () => ({})) }, 'messages', '1 to 100'],
+    ['more than 64 KiB', { messages: ['a'.repeat(64 * 1024)] }, 'messages', '64 KiB'],
+    ['more than 64 KiB of multi-byte text', { messages: ['é'.repeat(40_000)] }, 'messages', '64 KiB'],
+    ['a bigint', { messages: [{ id: 1n }] }, 'messages', 'written as JSON'],
+    ['an object message beside messages', { message: {}, messages: [{}] }, 'message', 'not both'],
+    ['a false message beside messages', { message: false, messages: [{}] }, 'message', 'not both'],
+    ['a message with a bigint', { message: { id: 1n } }, 'message', 'written as JSON'],
+    ['a function as the message', { message: () => '{}' }, 'message', 'written as JSON'],
+    ['no limit', { streamTermination: {} }, 'streamTermination', '"durationSeconds", "maxMessages" or both'],
+    ['a zero duration', { streamTermination: { durationSeconds: 0 } }, 'streamTermination.durationSeconds', 'above 0'],
+    ['a duration at the default timeout', { streamTermination: { durationSeconds: 60 } }, 'streamTermination.durationSeconds', 'below the request timeout'],
+    ['a fractional message limit', { streamTermination: { maxMessages: 1.5 } }, 'streamTermination.maxMessages', 'whole number'],
+    ['a message limit of 0', { streamTermination: { maxMessages: 0 } }, 'streamTermination.maxMessages', 'between 1 and 10000'],
+    ['a message limit above 10000', { streamTermination: { maxMessages: 10001 } }, 'streamTermination.maxMessages', 'between 1 and 10000'],
+    ['messages in HEALTH mode', { mode: 'HEALTH', messages: [{}] }, 'messages', '"HEALTH" mode'],
+    ['limits in HEALTH mode', { mode: 'HEALTH', streamTermination: { maxMessages: 3 } }, 'streamTermination', '"HEALTH" mode'],
+  ])('reports %s', async (_, config, property, message) => {
+    expect(await problems({ method, ...config })).toEqual([
+      [`request.grpcConfig.${property}`, expect.stringContaining(message)],
+    ])
+  })
+
+  it.each<[string, number, Limits, string]>([
+    ['at the default maxResponseTime', 20, {}, '"maxResponseTime" is 20000 ms'],
+    ['above maxResponseTime', 30, { maxResponseTime: 25_000 }, 'full duration fails'],
+    ['at the default degradedResponseTime', 10, {}, '"degradedResponseTime" is 10000 ms'],
+    ['above degradedResponseTime', 5, { degradedResponseTime: 3000 }, 'full duration is degraded'],
+  ])('warns about a duration %s', async (_, durationSeconds, limits, message) => {
+    expect(await warnings({ method, streamTermination: { durationSeconds } }, limits)).toEqual([
+      expect.stringContaining(message),
+    ])
+  })
+
+  it.each<[string, GrpcRequest['grpcConfig']['streamTermination'], Limits]>([
+    ['a duration below both limits', { durationSeconds: 9.5 }, {}],
+    ['a duration below raised limits', { durationSeconds: 30 }, { degradedResponseTime: 40_000, maxResponseTime: 50_000 }],
+    ['a message limit alone', { maxMessages: 5 }, {}],
+    ['an invalid duration, which is already an error', { durationSeconds: 0 }, { degradedResponseTime: 0 }],
+  ])('does not warn about %s', async (_, streamTermination, limits) => {
+    expect(await warnings({ method, streamTermination }, limits)).toEqual([])
+  })
+
+  it('compares the duration with the timeout the request sets', async () => {
+    const config = { method, streamTermination: { durationSeconds: 10 } }
+    expect(await problems(config, 10)).toHaveLength(1)
+    expect(await problems(config, 11)).toEqual([])
+    expect(await problems({ method, streamTermination: { durationSeconds: 181 } }, 200)).toHaveLength(1)
+  })
+})

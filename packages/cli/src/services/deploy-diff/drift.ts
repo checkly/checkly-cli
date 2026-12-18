@@ -15,6 +15,7 @@ import {
   type RenderedLine,
   type RenderSettings,
   ruleReaches,
+  unwrapJson,
   valueAt,
 } from './construct-diff.js'
 import {
@@ -23,6 +24,7 @@ import {
   DEPLOY_ONLY_KEYS,
   idKey,
   isMaskedMarker,
+  isUserData,
   MASK,
   NOT_FILLED,
   NUMERIC_ID_TYPES,
@@ -115,13 +117,18 @@ function setAt (root: Record<string, unknown>, segments: readonly string[], valu
  * format: a masked position as the mask (never null, which a locked
  * variable's codegen refuses under masking), a reference by logical id
  * (`{ $ref }` or `{ ref }`) or by physical id (`{ $id }`) placed the way the
- * import format places one (`substitute`). An unknown reference, one under
+ * import format places one (`substitute`), and a free-form value from the
+ * JSON text it is reported as (`unwrapJson`). An unknown reference, one under
  * a key that holds none, or a key that names a prototype throws
  * `UnshapeableError`.
  */
 function decode (value: unknown, key: string | undefined, ids: PhysicalIds): unknown {
   const byId = new Map(ids)
-  const toRefs = (node: unknown, nodeKey: string | undefined): unknown => {
+  const toRefs = (reported: unknown, nodeKey: string | undefined): unknown => {
+    const node = unwrapJson(reported)
+    if (isUserData(nodeKey, node)) {
+      return node
+    }
     if (isMaskedMarker(node)) {
       return MASK
     }
