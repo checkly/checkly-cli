@@ -280,8 +280,44 @@ export type ChecklyConfig<UpstreamName extends string = string> = {
        * not removing anything the bundled code actually needs at runtime.
        * A pattern that matches nothing is not an error. Changing the
        * pruned output invalidates the runner's dependency cache.
+       *
+       * These entries come on top of the CLI's built-in default removals
+       * (see `defaultPrune`): the default is applied before your entries,
+       * so a `'!checkly'` exclusion spares `checkly`, and a member-scoped
+       * `keep` entry governs its members alone, default included.
        */
       prune?: BundlePackagesPrune
+      /**
+       * Whether the CLI's built-in default removals apply to the
+       * `package.json` files shipped in the code bundle. Defaults to
+       * `true`; set it to `false` to ship them with only your own `prune`
+       * entries applied. Applies to Playwright Check Suites only.
+       *
+       * Currently the only default removal is the `checkly` package
+       * itself: Checkly runners run your tests with their own reporter, so
+       * unless the bundled code loads `checkly` at run time, installing it
+       * (the CLI and its whole dependency tree) on every check run is
+       * wasted work. It is kept whenever a file the CLI parses for the
+       * bundle — the Playwright config, test files and everything they
+       * import — imports `checkly` (`import type` declarations do not
+       * count).
+       * Usage the CLI cannot see from those imports needs
+       * `defaultPrune: false`: files that only reach the bundle through
+       * `include` (such as a custom reporter), a dynamic
+       * `import('checkly')`, `require.resolve('checkly')`, a TypeScript
+       * `import x = require('checkly')`, or a `testCommand`,
+       * `installCommand` or `package.json` script that runs the `checkly`
+       * command.
+       *
+       * The default removals only ship when the bundled lockfile can be
+       * pruned to match in the same run; otherwise the bundle is built
+       * exactly as it would be without them, silently. That can add a
+       * lockfile-only install of up to 10 seconds to a deploy or test run
+       * (`CHECKLY_LOCKFILE_PRUNE=0` disables it along with all other
+       * pruning). Not applied to bun projects. Changing the pruned output
+       * invalidates the runner's dependency cache.
+       */
+      defaultPrune?: boolean
     }
   }
   /**
@@ -650,6 +686,13 @@ function validateBundle (config: ChecklyConfig, diagnostics: Diagnostics): void 
   collectPackagePruneIssues(packages.prune, issue => {
     diagnostics.add(new InvalidPropertyValueDiagnostic('bundle.packages.prune', issue))
   })
+
+  if (packages.defaultPrune !== undefined && typeof packages.defaultPrune !== 'boolean') {
+    diagnostics.add(new InvalidPropertyValueDiagnostic(
+      'bundle.packages.defaultPrune',
+      new Error(`Value must be a boolean if set.`),
+    ))
+  }
 
   const embeddedPackages = packages.embed
   if (embeddedPackages === undefined) {

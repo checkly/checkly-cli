@@ -71,7 +71,7 @@ import { createCommandContext as createSharedCommandContext } from './helpers/co
 class StubPlaywrightProjectBundler extends PlaywrightProjectBundler {
   // eslint-disable-next-line require-await
   protected async bundleProject (): Promise<PlaywrightProjectBundle> {
-    return { browsers: ['chromium'], relativePlaywrightConfigPath: 'playwright.config.mjs', playwrightVersion: '1.59.1', files: [] }
+    return { browsers: ['chromium'], relativePlaywrightConfigPath: 'playwright.config.mjs', playwrightVersion: '1.59.1', files: [], importedPackages: [] }
   }
 }
 

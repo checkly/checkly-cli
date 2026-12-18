@@ -10,8 +10,9 @@ import {
   prunePackageJson,
   resolveManifestPrune,
   verifyPrunedManifest,
+  withDefaultRemovals,
 } from '../package-prune.js'
-import { InvalidPackageNamePatternError } from '../../embedded-packages/spec.js'
+import { InvalidPackageNamePatternError, parsePackageNamePattern } from '../../embedded-packages/spec.js'
 
 const manifest = (extra: object = {}): string => JSON.stringify({
   name: 'fixture',
@@ -1094,5 +1095,63 @@ describe('MemberPruneDiagnostics', () => {
     diagnostics.observeManifestContent(fixtureMember, 'not json {')
     diagnostics.observeManifestContent(fixtureMember, '[]')
     expect(diagnostics.warnings()).toEqual([])
+  })
+})
+
+describe('withDefaultRemovals()', () => {
+  const checkly = parsePackageNamePattern('checkly')
+  const member: PruneMemberIdentity = { name: 'fixture', root: false }
+  const withChecklyManifest = (): string => JSON.stringify({
+    name: 'fixture',
+    version: '1.0.0',
+    dependencies: { 'left-pad': '^1.3.0' },
+    devDependencies: { 'checkly': '^10.0.0', '@acme/eslint-config': '^2.0.0', 'checkly-foo': '^1.0.0' },
+  }, null, 2)
+
+  it('removes the patterns from every class when no user prune applies', () => {
+    const resolved = withDefaultRemovals(undefined, checkly)
+    expect(resolved).toEqual({
+      mode: 'remove',
+      classes: Object.fromEntries(DEPENDENCY_CLASSES.map(dependencyClass => [dependencyClass, [checkly]])),
+    })
+    const result = prunePackageJson(withChecklyManifest(), resolved!)
+    expect(result?.removed).toEqual(['devDependencies:checkly'])
+  })
+
+  it('prepends the patterns so a later user exclusion spares them', () => {
+    const userResolved = resolveManifestPrune(normalizePackagePrune(['@acme/*', '!checkly'])!, member)
+    const resolved = withDefaultRemovals(userResolved, checkly)
+    expect(resolved?.mode === 'remove' && resolved.classes.devDependencies?.[0]).toEqual(checkly)
+
+    const result = prunePackageJson(withChecklyManifest(), resolved!)
+    expect(result?.removed).toEqual(['devDependencies:@acme/eslint-config'])
+  })
+
+  it('combines with user patterns', () => {
+    const userResolved = resolveManifestPrune(normalizePackagePrune(['@acme/*'])!, member)
+    const result = prunePackageJson(withChecklyManifest(), withDefaultRemovals(userResolved, checkly)!)
+    expect(result?.removed).toEqual(['devDependencies:checkly', 'devDependencies:@acme/eslint-config'])
+  })
+
+  it('leaves a class the user removes wholesale as true', () => {
+    const userResolved = resolveManifestPrune(normalizePackagePrune({ devDependencies: true })!, member)
+    const resolved = withDefaultRemovals(userResolved, checkly)
+    expect(resolved).toEqual({
+      mode: 'remove',
+      classes: {
+        dependencies: [checkly],
+        devDependencies: true,
+        peerDependencies: [checkly],
+        optionalDependencies: [checkly],
+      },
+    })
+  })
+
+  it('returns a keep-mode resolution unchanged', () => {
+    const userResolved = resolveManifestPrune(
+      normalizePackagePrune([{ member: 'fixture', keep: ['checkly'] }])!,
+      member,
+    )
+    expect(withDefaultRemovals(userResolved, checkly)).toBe(userResolved)
   })
 })

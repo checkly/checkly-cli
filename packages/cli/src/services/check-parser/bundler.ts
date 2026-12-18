@@ -27,15 +27,23 @@ import {
   LockfileInput,
   PACKAGE_JSON_EXCLUDED_FIELDS,
 } from './cache-hash.js'
-import { lockfileArchivePath, manifestArchivePath, pruneBundledLockfile } from './lockfile-pruner.js'
+import {
+  lockfileArchivePath,
+  manifestArchivePath,
+  optionalPruneTimeoutMs,
+  pruneBundledLockfile,
+} from './lockfile-pruner.js'
 import {
   BundlePackagesPrune,
   MemberPruneDiagnostics,
   NormalizedPackagePrune,
   normalizePackagePrune,
   prunePackageJson,
+  PrunePackageJsonResult,
   resolveManifestPrune,
+  withDefaultRemovals,
 } from './package-prune.js'
+import { parsePackageNamePattern } from '../embedded-packages/spec.js'
 import {
   findUnrepairedPatchKeys,
   isRemovablePatchPath,
@@ -59,6 +67,28 @@ const debug = Debug('checkly:cli:services:check-parser:bundler')
  * the bundle's strip prefix (see {@link Bundler.createForWorkspace}).
  */
 const PATCH_CONFIG_KINDS: PatchConfigKind[] = ['pnpm-workspace.yaml', 'package.json']
+
+/**
+ * The CLI package itself. Projects list it (usually as a devDependency) to
+ * deploy and test their checks, but a Playwright Check Suite runs
+ * `playwright test` with the runner's own reporter, so unless the bundled
+ * code loads `checkly` at run time, installing it — the whole CLI with its
+ * native dependencies — on every check run is wasted work. See
+ * {@link Bundler.markChecklyUsed}.
+ */
+const CHECKLY_PACKAGE_PATTERN = parsePackageNamePattern('checkly')
+
+/**
+ * A finalize-time message, collected rather than printed so that an
+ * attempt which is discarded leaves no output behind. `config` messages
+ * describe the user's own configuration (prune lint, failures of rewrites
+ * the user's prune targets); `outcome` messages describe a lockfile or
+ * patch outcome that falls short of what the bundle needed.
+ */
+interface BundleMessage {
+  source: 'config' | 'outcome'
+  text: string
+}
 
 /**
  * Where a file goes in the archive. A file usually lands at its own path
@@ -569,6 +599,18 @@ export type CreateBundlerForWorkspaceOptions =
      * lockfile cannot be pruned in the same run.
      */
     packagePrune?: BundlePackagesPrune
+
+    /**
+     * The project's `bundle.packages.defaultPrune` option. Unless it is
+     * false, the CLI's built-in default removals apply to the bundled
+     * workspace manifests (and so to the pruned lockfile): currently only
+     * `checkly`, and only when no bundled file imports it — see
+     * {@link Bundler.markChecklyUsed}. Unlike `packagePrune` these
+     * removals are the CLI's own choice, so they only ship when the
+     * bundled lockfile can be pruned cleanly to match; otherwise the
+     * bundle is built exactly as it would be without them, silently.
+     */
+    defaultPrune?: boolean
   }
 
 interface PrunedLockfile extends LockfileInput {
@@ -635,6 +677,12 @@ interface WorkspaceBundleContext {
    */
   packagePrune?: NormalizedPackagePrune
   /**
+   * Whether `checkly` is removed from the bundled workspace manifests
+   * unless a bundled file imports it (see
+   * {@link CreateBundlerForWorkspaceOptions.defaultPrune}).
+   */
+  removeChecklyByDefault: boolean
+  /**
    * The serialized `runner.registries` configuration, registered into the
    * bundle as {@link REGISTRIES_ARCHIVE_PATH} during finalize(). Serialized
    * once at construction so the eager cache hash and the finalize()
@@ -677,6 +725,8 @@ export class Bundler {
    * alone change the dependency cache key even though no install input did.
    */
   #rewrittenManifests = new Set<string>()
+  /** Whether a bundled file loads `checkly`; see {@link markChecklyUsed}. */
+  #checklyUsed = false
 
   private constructor (options: BundlerOptions) {
     const {
@@ -721,6 +771,7 @@ export class Bundler {
       packageManager,
       packagePrune,
       runnerRegistries,
+      defaultPrune,
     } = options
 
     const embeddedPackages = (await embeddedPackagesMaterializer?.plan())?.tarballs
@@ -751,6 +802,18 @@ export class Bundler {
       })
     }
 
+    // Not for bun: its lockfile-only install runs in a temp dir without the
+    // project's bunfig.toml (which can hold registry credentials, so it is
+    // never materialized there), and whenever that install has to resolve
+    // anything — a lockfile out of date with a manifest — it asks the
+    // public registry instead of the one bunfig.toml configures, disclosing
+    // possibly private package names. Bun projects only prune when the
+    // bundle needs it regardless; the CLI does not start that on its own.
+    const removeChecklyByDefault = defaultPrune !== false && packageManager.name !== 'bun'
+    if (defaultPrune !== false && !removeChecklyByDefault) {
+      debug(`Not removing checkly from the bundled manifests: not supported for ${packageManager.name}`)
+    }
+
     return new Bundler({
       tempDir,
       cacheHash: composeCacheHash({ embeddedPackages: embeddedPackageHashInputs(embeddedPackages) }),
@@ -760,6 +823,7 @@ export class Bundler {
         packageManager,
         embeddedPackagesMaterializer,
         packagePrune: normalizePackagePrune(packagePrune),
+        removeChecklyByDefault,
         runnerRegistriesContent,
         composeCacheHash,
       },
@@ -802,6 +866,16 @@ export class Bundler {
     return this.#files.size === 0
   }
 
+  /**
+   * Records that bundled code loads the `checkly` package at run time, so
+   * it must stay installable: `checkly` is then kept in every bundled
+   * manifest. The decision is bundle-wide because all suites of a run
+   * share one bundle and its manifests.
+   */
+  markChecklyUsed (): void {
+    this.#checklyUsed = true
+  }
+
   registerFiles (...files: File[]): void {
     for (const newFile of files) {
       // Keyed by archive path, not source path: one source file can be archived
@@ -837,34 +911,8 @@ export class Bundler {
       return
     }
 
-    const prunedManifestOriginals = await this.#pruneManifestPackages(context)
+    const pruned = await this.#pruneWorkspaceBundle(context)
 
-    const lockfilePrune = await this.#pruneLockfile(context)
-    const pruned = await this.#dropUnusedPatches(context, lockfilePrune.pruned)
-
-    // Pruned manifests must never ship alongside an unpruned lockfile: the
-    // lockfile's importer sections would declare dependencies the shipped
-    // manifests lack, failing the runner's frozen install. When lockfile
-    // pruning skipped or failed for any reason, roll the manifest rewrite
-    // back — unless the skip itself proved the original lockfile already
-    // matches the pruned manifests (a byte-identical regeneration), or the
-    // bundle ships no lockfile at all, in which case the manifests are the
-    // install's only input and nothing can fall out of sync.
-    if (
-      pruned === undefined
-      && !lockfilePrune.consistent
-      && prunedManifestOriginals.size > 0
-      && this.#bundledLockfilePath(context) !== undefined
-    ) {
-      for (const [manifestPath, original] of prunedManifestOriginals) {
-        this.#files.set(manifestPath, original)
-        this.#rewrittenManifests.delete(manifestPath)
-      }
-      process.stderr.write(
-        `Warning: bundle.packages.prune was not applied because the bundled lockfile could `
-        + `not be pruned to match; the original manifests ship unchanged.\n`,
-      )
-    }
     const embeddedPackages = await this.#materializeEmbeddedPackages(context, pruned)
 
     this.#registerRunnerRegistries(context)
@@ -891,6 +939,113 @@ export class Bundler {
       prunedLockfile: pruned,
       embeddedPackages: embeddedPackageHashInputs(embeddedPackages),
     }))
+  }
+
+  /**
+   * Rewrites the bundled manifests and prunes the bundled lockfile to
+   * match, returning the pruned lockfile when there is one.
+   *
+   * The CLI's default removals (see
+   * {@link CreateBundlerForWorkspaceOptions.defaultPrune}) are attempted
+   * first, together with the user's `bundle.packages.prune`. They must
+   * never leave the bundle worse off than it would be without them, so
+   * when they rewrote a manifest but the lockfile could not then be pruned
+   * cleanly — a failed, timed-out or unavailable prune, a rollback, or
+   * patch declarations the pruned lockfile no longer records — the attempt
+   * is discarded wholesale and the bundle is built again without them.
+   * Only the run that is kept prints its messages, so a project that
+   * configures nothing sees no output from the attempt.
+   */
+  async #pruneWorkspaceBundle (context: WorkspaceBundleContext): Promise<PrunedLockfile | undefined> {
+    if (context.removeChecklyByDefault && !this.#checklyUsed && !this.isEmpty) {
+      // Everything the attempt can change — rewritten manifests,
+      // backfilled manifests, the pruned lockfile, a rewritten patch config
+      // and dropped patch files — lives in these two collections, and
+      // nothing irreversible happens before the outcome is decided.
+      const files = new Map(this.#files)
+      const rewrittenManifests = new Set(this.#rewrittenManifests)
+
+      const attempt = await this.#runPrunePipeline(context, true)
+      if (!attempt.defaultRewrote || attempt.clean) {
+        this.#printMessages(attempt.messages)
+        return attempt.pruned
+      }
+
+      debug(`Keeping checkly in the bundled manifests: the bundled lockfile could not be pruned cleanly`
+        + ` without it (${attempt.messages.map(message => message.text.trim()).join(' ')})`)
+      this.#files = files
+      this.#rewrittenManifests = rewrittenManifests
+    }
+
+    const run = await this.#runPrunePipeline(context, false)
+    this.#printMessages(run.messages)
+    return run.pruned
+  }
+
+  /**
+   * One pass of manifest rewriting, lockfile pruning and patch filtering.
+   * `clean` is false when the pass fell short of shipping a lockfile that
+   * matches the rewritten manifests; `defaultRewrote` is whether the CLI's
+   * default removals changed any manifest beyond what the user's prune
+   * did.
+   */
+  async #runPrunePipeline (
+    context: WorkspaceBundleContext,
+    removeChecklyDefault: boolean,
+  ): Promise<{
+    pruned?: PrunedLockfile
+    messages: BundleMessage[]
+    defaultRewrote: boolean
+    clean: boolean
+  }> {
+    const messages: BundleMessage[] = []
+    const manifests = await this.#pruneManifestPackages(context, removeChecklyDefault, messages)
+
+    const lockfilePrune = await this.#pruneLockfile(
+      context,
+      messages,
+      manifests.defaultRewrote ? optionalPruneTimeoutMs() : undefined,
+    )
+    const pruned = await this.#dropUnusedPatches(context, lockfilePrune.pruned, messages)
+
+    // Pruned manifests must never ship alongside an unpruned lockfile: the
+    // lockfile's importer sections would declare dependencies the shipped
+    // manifests lack, failing the runner's frozen install. When lockfile
+    // pruning skipped or failed for any reason, roll the manifest rewrite
+    // back — unless the skip itself proved the original lockfile already
+    // matches the pruned manifests (a byte-identical regeneration), or the
+    // bundle ships no lockfile at all, in which case the manifests are the
+    // install's only input and nothing can fall out of sync.
+    if (
+      pruned === undefined
+      && !lockfilePrune.consistent
+      && manifests.replaced.size > 0
+      && this.#bundledLockfilePath(context) !== undefined
+    ) {
+      for (const [manifestPath, original] of manifests.replaced) {
+        this.#files.set(manifestPath, original)
+        this.#rewrittenManifests.delete(manifestPath)
+      }
+      messages.push({
+        source: 'outcome',
+        text: `Warning: bundle.packages.prune was not applied because the bundled lockfile could `
+          + `not be pruned to match; the original manifests ship unchanged.\n`,
+      })
+    }
+
+    return {
+      pruned,
+      messages,
+      defaultRewrote: manifests.defaultRewrote,
+      // Every shortfall, the rollback included, reports an outcome message.
+      clean: !messages.some(message => message.source === 'outcome'),
+    }
+  }
+
+  #printMessages (messages: BundleMessage[]): void {
+    for (const { text } of messages) {
+      process.stderr.write(text)
+    }
   }
 
   /**
@@ -936,12 +1091,26 @@ export class Bundler {
    * Only manifests at the workspace's own locations are touched: a
    * package.json an `include` glob dragged in is not an install input.
    *
+   * With `removeChecklyDefault`, the CLI's default removal of `checkly`
+   * applies too (see {@link withDefaultRemovals} for how it composes with
+   * the user's entries). A manifest the default alone targets is not part
+   * of any user-requested transformation, so its failures are only
+   * logged for debugging, and it ships unchanged — the lockfile prune
+   * regenerates against whatever manifests ship, so that stays
+   * consistent.
+   *
    * Returns the replaced original entries, keyed by archive path, so
-   * {@link Bundler.refreshWorkspaceBundle} can roll the rewrite back when
-   * the bundled lockfile cannot be pruned to match.
+   * {@link Bundler.runPrunePipeline} can roll the rewrite back when the
+   * bundled lockfile cannot be pruned to match, and whether the default
+   * removal changed any manifest beyond the user's own prune.
    */
-  async #pruneManifestPackages (context: WorkspaceBundleContext): Promise<Map<string, File>> {
+  async #pruneManifestPackages (
+    context: WorkspaceBundleContext,
+    removeChecklyDefault: boolean,
+    messages: BundleMessage[],
+  ): Promise<{ replaced: Map<string, File>, defaultRewrote: boolean }> {
     const replaced = new Map<string, File>()
+    let defaultRewrote = false
 
     const prune = context.packagePrune
     // An empty bundle — a run whose check filter left nothing to bundle —
@@ -950,8 +1119,8 @@ export class Bundler {
     // and reports on the next run that bundles something. Mirrors the
     // isEmpty short-circuits in #registerRunnerRegistries and
     // #materializeEmbeddedPackages.
-    if (prune === undefined || this.isEmpty) {
-      return replaced
+    if ((prune === undefined && !removeChecklyDefault) || this.isEmpty) {
+      return { replaced, defaultRewrote }
     }
 
     const { workspace } = context
@@ -992,7 +1161,10 @@ export class Bundler {
         continue
       }
       memberDiagnostics.observeBundledMember(identity)
-      const resolved = resolveManifestPrune(prune, identity)
+      const userResolved = prune !== undefined ? resolveManifestPrune(prune, identity) : undefined
+      const resolved = removeChecklyDefault
+        ? withDefaultRemovals(userResolved, CHECKLY_PACKAGE_PATTERN)
+        : userResolved
       if (resolved === undefined) {
         // Under member-scoped entries a manifest no entry targets is not
         // part of the requested transformation, so the failure paths
@@ -1000,8 +1172,15 @@ export class Bundler {
         debug(`Not pruning ${manifestPath}: no prune entries apply to it`)
         continue
       }
+      const fail = (reason: string): void => {
+        if (userResolved !== undefined) {
+          this.#warnManifestPruneFailure(manifestPath, reason, messages)
+        } else {
+          debug(`Not removing checkly from ${manifestPath}: ${reason}`)
+        }
+      }
       if (file.symlinkTarget !== undefined) {
-        this.#warnManifestPruneFailure(manifestPath, `the manifest is bundled as a symlink`)
+        fail(`the manifest is bundled as a symlink`)
         continue
       }
       // A virtual entry's archive name is always derived from its filePath,
@@ -1011,10 +1190,7 @@ export class Bundler {
         path.relative(this.#stripPrefix ?? '', file.filePath),
       )
       if (replacementArchivePath !== manifestPath) {
-        this.#warnManifestPruneFailure(
-          manifestPath,
-          `the rewritten manifest would move to ${replacementArchivePath}`,
-        )
+        fail(`the rewritten manifest would move to ${replacementArchivePath}`)
         continue
       }
 
@@ -1022,14 +1198,28 @@ export class Bundler {
       try {
         content = await fs.readFile(file.filePath, 'utf8')
       } catch (err) {
-        this.#warnManifestPruneFailure(manifestPath, `the bundled manifest could not be read (${err})`)
+        fail(`the bundled manifest could not be read (${err})`)
         continue
       }
       memberDiagnostics.observeManifestContent(identity, content)
 
-      const result = prunePackageJson(content, resolved)
+      let result = prunePackageJson(content, resolved)
+      if (resolved !== userResolved) {
+        // The user's prune alone decides what a failure of the combined
+        // rewrite falls back to, and is the yardstick for whether the
+        // default removal changed anything.
+        const userResult: PrunePackageJsonResult | undefined = userResolved !== undefined
+          ? prunePackageJson(content, userResolved)
+          : { content, removed: [], changed: false }
+        if (result === undefined) {
+          debug(`Not removing checkly from ${manifestPath}: the manifest could not be rewritten safely`)
+          result = userResult
+        } else if (result.content !== (userResult?.content ?? content)) {
+          defaultRewrote = true
+        }
+      }
       if (result === undefined) {
-        this.#warnManifestPruneFailure(manifestPath, `the manifest could not be rewritten safely`)
+        fail(`the manifest could not be rewritten safely`)
         continue
       }
       if (!result.changed) {
@@ -1055,21 +1245,22 @@ export class Bundler {
     // rollback prints its own warning about the shipped state.
     memberDiagnostics.logMemberReach()
     for (const warning of memberDiagnostics.warnings()) {
-      process.stderr.write(`Warning: ${warning}.\n`)
+      messages.push({ source: 'config', text: `Warning: ${warning}.\n` })
     }
 
-    return replaced
+    return { replaced, defaultRewrote }
   }
 
-  #warnManifestPruneFailure (manifestPath: string, reason: string): void {
+  #warnManifestPruneFailure (manifestPath: string, reason: string, messages: BundleMessage[]): void {
     // A stderr warning rather than a debug line: pruning is a user-requested
     // transformation, and silently shipping the original manifest
     // reintroduces the exact lockfile bloat the user configured it to
     // remove.
-    process.stderr.write(
-      `Warning: could not apply bundle.packages.prune to ${manifestPath}: ${reason}; `
-      + `its original contents ship unchanged.\n`,
-    )
+    messages.push({
+      source: 'config',
+      text: `Warning: could not apply bundle.packages.prune to ${manifestPath}: ${reason}; `
+        + `its original contents ship unchanged.\n`,
+    })
   }
 
   /**
@@ -1180,6 +1371,7 @@ export class Bundler {
   async #dropUnusedPatches (
     context: WorkspaceBundleContext,
     pruned: PrunedLockfile | undefined,
+    messages: BundleMessage[],
   ): Promise<PrunedLockfile | undefined> {
     if (pruned === undefined || context.packageManager.name !== 'pnpm') {
       return pruned
@@ -1227,12 +1419,13 @@ export class Bundler {
         shippedLockfileContent: result.content,
       })
       if (unrepaired.length > 0) {
-        process.stderr.write(
-          `Note: the bundled pnpm config declares patches that the bundled lockfile does not `
-          + `record (${unrepaired.join(', ')}), which can fail the remote install. Your own lockfile `
-          + `does record them, so run your package manager's install to refresh it rather than `
-          + `removing the entries; set CHECKLY_LOCKFILE_PRUNE=0 to opt out of pruning entirely.\n`,
-        )
+        messages.push({
+          source: 'outcome',
+          text: `Note: the bundled pnpm config declares patches that the bundled lockfile does not `
+            + `record (${unrepaired.join(', ')}), which can fail the remote install. Your own lockfile `
+            + `does record them, so run your package manager's install to refresh it rather than `
+            + `removing the entries; set CHECKLY_LOCKFILE_PRUNE=0 to opt out of pruning entirely.\n`,
+        })
       }
     }
 
@@ -1348,24 +1541,32 @@ export class Bundler {
     }
   }
 
+  /**
+   * `timeoutMs` overrides the configured budget; the default removals pass
+   * a shorter one (see {@link optionalPruneTimeoutMs}).
+   */
   async #pruneLockfile (
     context: WorkspaceBundleContext,
+    messages: BundleMessage[],
+    timeoutMs?: number,
   ): Promise<{ pruned?: PrunedLockfile, consistent?: boolean }> {
     const result = await pruneBundledLockfile({
       workspace: context.workspace,
       packageManager: context.packageManager,
       files: this.#files,
       rewrittenManifests: this.#rewrittenManifests,
+      timeoutMs,
     })
 
     if (result.status === 'failed') {
-      process.stderr.write(
-        `Warning: could not prune the bundled lockfile: ${result.reason}. `
-        + `Falling back to the original lockfile; it may reference workspace packages and `
-        + `dependencies that are not part of the bundle. If the lockfile is out of date, `
-        + `run your package manager's install to refresh it; set CHECKLY_LOCKFILE_PRUNE=0 `
-        + `to disable pruning.\n`,
-      )
+      messages.push({
+        source: 'outcome',
+        text: `Warning: could not prune the bundled lockfile: ${result.reason}. `
+          + `Falling back to the original lockfile; it may reference workspace packages and `
+          + `dependencies that are not part of the bundle. If the lockfile is out of date, `
+          + `run your package manager's install to refresh it; set CHECKLY_LOCKFILE_PRUNE=0 `
+          + `to disable pruning.\n`,
+      })
       return {}
     }
     if (result.status === 'skipped') {
@@ -1373,12 +1574,13 @@ export class Bundler {
         // The bundle is a partial workspace, so the unpruned lockfile
         // over-describes it — say so instead of failing silently on the
         // remote install.
-        process.stderr.write(
-          `Note: the bundled lockfile was not pruned (${result.reason}); it may reference `
-          + `workspace packages and dependencies that are not part of the bundle. If this `
-          + `setup cannot be pruned, set CHECKLY_LOCKFILE_PRUNE=0 to opt out of pruning `
-          + `(and this note) entirely.\n`,
-        )
+        messages.push({
+          source: 'outcome',
+          text: `Note: the bundled lockfile was not pruned (${result.reason}); it may reference `
+            + `workspace packages and dependencies that are not part of the bundle. If this `
+            + `setup cannot be pruned, set CHECKLY_LOCKFILE_PRUNE=0 to opt out of pruning `
+            + `(and this note) entirely.\n`,
+        })
       } else {
         debug(`Lockfile pruning skipped: ${result.reason}`)
       }
