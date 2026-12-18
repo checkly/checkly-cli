@@ -126,7 +126,8 @@ export class SslMonitor extends Monitor {
           skipChainValidation: config.skipChainValidation,
           handshakeTimeoutMs: config.handshakeTimeout,
           alertDaysBeforeExpiry: config.alertDaysBeforeExpiry,
-          clientCertificateMode: config.clientCertificateMode,
+          // An omitted mode is sent as `auto`, which the API also assumes for a missing one.
+          clientCertificateMode: config.clientCertificateMode ?? 'auto',
           securityBaseline: config.securityBaseline,
         },
         sslClientCertificateId: config.sslClientCertificateId,

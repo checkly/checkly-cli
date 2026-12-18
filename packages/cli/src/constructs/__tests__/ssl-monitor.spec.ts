@@ -113,7 +113,9 @@ describe('SslMonitor', () => {
     const diagnostics = new Diagnostics()
     await check.validate(diagnostics)
     expect(diagnostics.isFatal()).toBe(false)
-    expect((check.synthesize() as any).request).toEqual({ sslConfig: { hostname: 'example.com' } })
+    expect((check.synthesize() as any).request).toEqual({
+      sslConfig: { hostname: 'example.com', clientCertificateMode: 'auto' },
+    })
   })
 
   it('should support setting groups with `group`', async () => {

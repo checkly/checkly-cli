@@ -222,16 +222,22 @@ describe('a spelled-out property at its default', () => {
       id: 'ssl-uuid',
       checkType: 'SSL',
       name: 'SSL',
-      request: { sslConfig: { hostname: 'example.com', port: 443, ipFamily: 'IPv4', skipChainValidation: false } },
+      request: {
+        sslConfig: {
+          hostname: 'example.com', port: 443, ipFamily: 'IPv4', skipChainValidation: false, clientCertificateMode: 'auto',
+        },
+      },
     }
     const plain = render(program => new SslMonitorCodegen(program), 'ssl', resource, [])
-    expect(plain).not.toMatch(/port|ipFamily|skipChainValidation/)
+    expect(plain).not.toMatch(/port|ipFamily|skipChainValidation|clientCertificateMode/)
     const spelled = render(program => new SslMonitorCodegen(program), 'ssl', resource, [
       'request.port', 'request.ipFamily', 'request.sslConfig.skipChainValidation',
+      'request.sslConfig.clientCertificateMode',
     ])
     expect(spelled).toContain('port: 443')
     expect(spelled).toContain('ipFamily: \'IPv4\'')
     expect(spelled).toContain('skipChainValidation: false')
+    expect(spelled).toContain('clientCertificateMode: \'auto\'')
   })
 
   it('is written for a status page component: its type, hidden flag and configuration', () => {
