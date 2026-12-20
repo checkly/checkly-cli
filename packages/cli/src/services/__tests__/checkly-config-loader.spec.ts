@@ -262,6 +262,19 @@ describe('loadChecklyConfig()', () => {
       devDependencies: ['@acme/*'],
     })
   })
+  it('accepts a boolean bundle.packages.defaultPrune', async () => {
+    const { config } = await loadChecklyConfig(
+      configDir,
+      ['bundle-packages-default-prune-valid.ts'],
+    )
+    expect(config.bundle?.packages?.defaultPrune).toBe(false)
+  })
+  it('rejects a bundle.packages.defaultPrune that is not a boolean', async () => {
+    await expect(loadChecklyConfig(
+      configDir,
+      ['bundle-packages-default-prune-bad.js'],
+    )).rejects.toThrow(`Value must be a boolean if set.`)
+  })
   it('rejects a bundle.packages.prune that is neither array nor object', async () => {
     await expect(loadChecklyConfig(
       configDir,

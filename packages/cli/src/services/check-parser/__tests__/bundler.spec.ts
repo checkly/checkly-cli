@@ -1958,6 +1958,425 @@ describe('Bundler.finalize() package pruning', () => {
   })
 })
 
+describe('Bundler.finalize() default checkly removal', () => {
+  let dir: string
+  let stderrWrites: string[]
+
+  const rootManifest = () => JSON.stringify({
+    name: 'default-prune-root',
+    private: true,
+    devDependencies: {
+      '@acme/tooling': '^1.0.0',
+      'checkly': '^10.0.0',
+    },
+  }, null, 2)
+
+  const memberManifest = (extra: object = {}) => JSON.stringify({
+    name: '@fixture/m',
+    version: '1.0.0',
+    ...extra,
+    dependencies: { ms: '2.1.3' },
+    devDependencies: { checkly: '^10.0.0' },
+  }, null, 2)
+
+  /**
+   * A pnpm lockfile for the fixture workspace: `rootChecklyEntry` and
+   * `memberChecklyEntry` decide whether each importer still records
+   * `checkly`, and `extra` whether the unbundled member's importer is in.
+   */
+  const lockfile = (options: { rootChecklyEntry?: boolean, memberChecklyEntry?: boolean, extra?: boolean } = {}) => {
+    const { rootChecklyEntry = true, memberChecklyEntry = true, extra = false } = options
+    const checklyEntry = [
+      `    devDependencies:`,
+      `      checkly:`,
+      `        specifier: ^10.0.0`,
+      `        version: 10.0.0`,
+    ]
+    return [
+      `lockfileVersion: '9.0'`,
+      ``,
+      `importers:`,
+      ``,
+      ...rootChecklyEntry ? [`  .:`, ...checklyEntry] : [`  .: {}`],
+      ``,
+      `  packages/m:`,
+      `    dependencies:`,
+      `      ms:`,
+      `        specifier: 2.1.3`,
+      `        version: 2.1.3`,
+      ...memberChecklyEntry ? checklyEntry : [],
+      ``,
+      ...extra
+        ? [
+            `  packages/extra:`,
+            `    dependencies:`,
+            `      ee-first:`,
+            `        specifier: 1.1.1`,
+            `        version: 1.1.1`,
+            ``,
+          ]
+        : [],
+    ].join('\n')
+  }
+
+  beforeEach(async () => {
+    dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'checkly-bundler-default-prune-')))
+    await fs.mkdir(path.join(dir, 'packages/m'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'package.json'), rootManifest())
+    await fs.writeFile(path.join(dir, 'packages/m/package.json'), memberManifest())
+    await fs.writeFile(path.join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+    await fs.writeFile(path.join(dir, 'pnpm-lock.yaml'), lockfile())
+
+    stderrWrites = []
+    vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+      const text = String(chunk)
+      if (!text.includes('checkly:cli:')) {
+        stderrWrites.push(text)
+      }
+      return true
+    })
+    vi.stubEnv('CHECKLY_LOCKFILE_PRUNE', '')
+    vi.stubEnv('CHECKLY_LOCKFILE_PRUNE_TIMEOUT', '')
+  })
+
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  const makeWorkspace = (options: { extra?: boolean } = {}) => new Workspace({
+    root: new Package({ name: 'default-prune-root', path: dir }),
+    packages: [
+      new Package({ name: '@fixture/m', path: path.join(dir, 'packages/m'), version: '1.0.0' }),
+      ...options.extra
+        ? [new Package({ name: '@fixture/extra', path: path.join(dir, 'packages/extra'), version: '1.0.0' })]
+        : [],
+    ],
+    lockfile: Ok(path.join(dir, 'pnpm-lock.yaml')),
+    configFile: Ok(path.join(dir, 'pnpm-workspace.yaml')),
+  })
+
+  /**
+   * A package manager whose "lockfile-only install" writes `pruned-lock.yaml`
+   * (by default the lockfile without any `checkly` entry). With `whenChecklyRemoved`
+   * it misbehaves only when the materialized root manifest no longer lists
+   * `checkly` — that is, only during the default removal's attempt.
+   */
+  const stubPackageManager = async (options: {
+    prunedContent?: string
+    fail?: boolean
+    whenChecklyRemoved?: 'fail' | 'hang'
+    countRuns?: boolean
+  } = {}) => {
+    await fs.writeFile(
+      path.join(dir, 'pruned-lock.yaml'),
+      options.prunedContent ?? lockfile({ rootChecklyEntry: false, memberChecklyEntry: false }),
+    )
+    const scriptPath = path.join(dir, 'prune.cjs')
+    const lines = [`const fs = require('fs')`]
+    if (options.countRuns) {
+      lines.push(`fs.appendFileSync(${JSON.stringify(path.join(dir, 'runs.txt'))}, 'run\\n')`)
+    }
+    if (options.fail) {
+      lines.push(`process.exit(1)`)
+    }
+    if (options.whenChecklyRemoved !== undefined) {
+      lines.push(`if (!fs.readFileSync('package.json', 'utf8').includes('"checkly"')) {`)
+      lines.push(options.whenChecklyRemoved === 'fail'
+        ? `  process.exit(1)`
+        : `  setTimeout(() => {}, 20000); return`)
+      lines.push(`}`)
+    }
+    lines.push(
+      `fs.writeFileSync('pnpm-lock.yaml', fs.readFileSync(${
+        JSON.stringify(path.join(dir, 'pruned-lock.yaml'))}, 'utf8'))`,
+    )
+    // Wrapped so the hang branch can return out of the script body.
+    await fs.writeFile(scriptPath, `(() => {\n${lines.join('\n')}\n})()\n`)
+    return Object.assign(Object.create(new PNpmDetector()), {
+      lockfileOnlyInstallCommand: () => new Runnable('node', [scriptPath]),
+      storeDirCommand: () => undefined,
+    })
+  }
+
+  const makeBundler = async (options: {
+    prune?: any
+    defaultPrune?: boolean
+    packageManager?: any
+    skipLockfile?: boolean
+    partial?: boolean
+    checklyUsed?: boolean
+  } = {}) => {
+    const bundler = await Bundler.createForWorkspace(makeWorkspace({ extra: options.partial }), {
+      tempDir: path.join(dir, 'out'),
+      packageManager: options.packageManager ?? await stubPackageManager(),
+      packagePrune: options.prune,
+      defaultPrune: options.defaultPrune,
+    })
+    bundler.registerFiles(
+      { filePath: path.join(dir, 'package.json'), physical: true },
+      { filePath: path.join(dir, 'pnpm-workspace.yaml'), physical: true },
+      { filePath: path.join(dir, 'packages/m/package.json'), physical: true },
+    )
+    if (!options.skipLockfile) {
+      bundler.registerFiles({ filePath: path.join(dir, 'pnpm-lock.yaml'), physical: true })
+    }
+    if (options.checklyUsed) {
+      bundler.markChecklyUsed()
+    }
+    return bundler
+  }
+
+  const finalizeAndRead = async (bundler: Bundler): Promise<Map<string, string>> => {
+    const archive = await bundler.finalize()
+    const contents = new Map<string, string>()
+    await list({ file: archive.archiveFile, onEntry: async entry => {
+      contents.set(entry.path, await entry.text())
+    } })
+    return contents
+  }
+
+  /** The cache hash of the same bundle built without the default removal. */
+  const hashWithoutDefault = async (options: { partial?: boolean, packageManager?: any } = {}) => {
+    const bundler = await makeBundler({ ...options, defaultPrune: false })
+    await bundler.finalize()
+    return bundler.cacheHash.toJSON()
+  }
+
+  it('removes checkly from every bundled manifest and prunes the lockfile, silently', async () => {
+    const bundler = await makeBundler()
+    const contents = await finalizeAndRead(bundler)
+
+    expect(JSON.parse(contents.get('package.json')!).devDependencies).toEqual({ '@acme/tooling': '^1.0.0' })
+    const member = JSON.parse(contents.get('packages/m/package.json')!)
+    expect(member.devDependencies).toBeUndefined()
+    expect(member.dependencies).toEqual({ ms: '2.1.3' })
+    expect(contents.get('pnpm-lock.yaml')).toEqual(lockfile({ rootChecklyEntry: false, memberChecklyEntry: false }))
+    expect(stderrWrites.join('')).toEqual('')
+
+    // The rewritten manifests and pruned lockfile reach the cache hash.
+    expect(bundler.cacheHash.toJSON()).not.toEqual(await hashWithoutDefault())
+  })
+
+  it('keeps checkly when bundled code uses it', async () => {
+    const bundler = await makeBundler({
+      checklyUsed: true,
+      packageManager: await stubPackageManager({ countRuns: true }),
+    })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(contents.get('package.json')).toEqual(rootManifest())
+    expect(contents.get('packages/m/package.json')).toEqual(memberManifest())
+    expect(contents.get('pnpm-lock.yaml')).toEqual(lockfile())
+    await expect(fs.access(path.join(dir, 'runs.txt'))).rejects.toThrow()
+    expect(bundler.cacheHash.toJSON()).toEqual(await hashWithoutDefault())
+  })
+
+  it('keeps checkly with defaultPrune: false', async () => {
+    const bundler = await makeBundler({ defaultPrune: false })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(contents.get('package.json')).toEqual(rootManifest())
+    expect(contents.get('packages/m/package.json')).toEqual(memberManifest())
+    expect(contents.get('pnpm-lock.yaml')).toEqual(lockfile())
+  })
+
+  it('does not apply the default removal to bun projects', async () => {
+    const bun = Object.defineProperty(Object.create(await stubPackageManager({ countRuns: true })), 'name', {
+      value: 'bun',
+    })
+    const bundler = await makeBundler({ packageManager: bun })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(contents.get('package.json')).toEqual(rootManifest())
+    expect(contents.get('packages/m/package.json')).toEqual(memberManifest())
+    await expect(fs.access(path.join(dir, 'runs.txt'))).rejects.toThrow()
+  })
+
+  it('ships the original manifests silently when the lockfile prune fails', async () => {
+    const bundler = await makeBundler({ packageManager: await stubPackageManager({ fail: true }) })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(contents.get('package.json')).toEqual(rootManifest())
+    expect(contents.get('packages/m/package.json')).toEqual(memberManifest())
+    expect(contents.get('pnpm-lock.yaml')).toEqual(lockfile())
+    expect(stderrWrites.join('')).toEqual('')
+    expect(bundler.cacheHash.toJSON()).toEqual(await hashWithoutDefault())
+  })
+
+  it('ships the original manifests silently with CHECKLY_LOCKFILE_PRUNE=0', async () => {
+    vi.stubEnv('CHECKLY_LOCKFILE_PRUNE', '0')
+    const bundler = await makeBundler()
+    const contents = await finalizeAndRead(bundler)
+
+    expect(contents.get('package.json')).toEqual(rootManifest())
+    expect(contents.get('packages/m/package.json')).toEqual(memberManifest())
+    expect(contents.get('pnpm-lock.yaml')).toEqual(lockfile())
+    expect(stderrWrites.join('')).toEqual('')
+  })
+
+  it('falls back silently when the shortened prune budget runs out', async () => {
+    // The default attempt's budget follows a shorter configured timeout.
+    vi.stubEnv('CHECKLY_LOCKFILE_PRUNE_TIMEOUT', '1')
+    const bundler = await makeBundler({ packageManager: await stubPackageManager({ whenChecklyRemoved: 'hang' }) })
+    const startedAt = Date.now()
+    const contents = await finalizeAndRead(bundler)
+
+    expect(Date.now() - startedAt).toBeLessThan(10_000)
+    expect(contents.get('package.json')).toEqual(rootManifest())
+    expect(contents.get('pnpm-lock.yaml')).toEqual(lockfile())
+    expect(stderrWrites.join('')).toEqual('')
+  })
+
+  it('falls back to the prune the partial bundle needs anyway when the default attempt fails', async () => {
+    // packages/extra is a workspace member the bundle leaves out, so the
+    // lockfile is pruned with or without the default removal; only the
+    // attempt without checkly fails.
+    await fs.mkdir(path.join(dir, 'packages/extra'), { recursive: true })
+    await fs.writeFile(
+      path.join(dir, 'packages/extra/package.json'),
+      JSON.stringify({ name: '@fixture/extra', version: '1.0.0', dependencies: { 'ee-first': '1.1.1' } }),
+    )
+    await fs.writeFile(path.join(dir, 'pnpm-lock.yaml'), lockfile({ extra: true }))
+    const packageManager = await stubPackageManager({
+      whenChecklyRemoved: 'fail',
+      prunedContent: lockfile(),
+      countRuns: true,
+    })
+    const bundler = await makeBundler({ partial: true, packageManager })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(contents.get('package.json')).toEqual(rootManifest())
+    expect(contents.get('packages/m/package.json')).toEqual(memberManifest())
+    expect(contents.get('pnpm-lock.yaml')).toEqual(lockfile())
+    expect(stderrWrites.join('')).toEqual('')
+    expect((await fs.readFile(path.join(dir, 'runs.txt'), 'utf8')).trim().split('\n')).toHaveLength(2)
+  })
+
+  it('falls back silently when the pruned lockfile would leave patch declarations unrecorded', async () => {
+    const MS_HASH = 'a'.repeat(64)
+    const patchSection = [
+      `patchedDependencies:`,
+      `  ms@2.1.3:`,
+      `    hash: ${MS_HASH}`,
+      `    path: patches/ms@2.1.3.patch`,
+      ``,
+    ].join('\n')
+    await fs.writeFile(
+      path.join(dir, 'pnpm-lock.yaml'),
+      lockfile().replace(`importers:`, `${patchSection}\nimporters:`),
+    )
+    // The config is bundled from a path other than its archive path, so the
+    // patch filtering cannot rewrite it and the unrecorded declaration stays.
+    await fs.mkdir(path.join(dir, 'config'), { recursive: true })
+    await fs.writeFile(
+      path.join(dir, 'config/pnpm-workspace.yaml'),
+      'packages:\n  - packages/*\npatchedDependencies:\n  ms@2.1.3: patches/ms@2.1.3.patch\n',
+    )
+    const bundler = await makeBundler()
+    bundler.registerFiles({
+      filePath: path.join(dir, 'config/pnpm-workspace.yaml'),
+      physical: true,
+      archivePath: 'pnpm-workspace.yaml',
+    })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(contents.get('package.json')).toEqual(rootManifest())
+    expect(contents.get('pnpm-lock.yaml')).toContain(patchSection)
+    expect(stderrWrites.join('')).toEqual('')
+  })
+
+  it('composes with the user prune', async () => {
+    const bundler = await makeBundler({ prune: ['@acme/*'] })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(JSON.parse(contents.get('package.json')!).devDependencies).toBeUndefined()
+    expect(JSON.parse(contents.get('packages/m/package.json')!).devDependencies).toBeUndefined()
+    expect(stderrWrites.join('')).toEqual('')
+  })
+
+  it('lets a user exclusion spare checkly', async () => {
+    const bundler = await makeBundler({ prune: ['@acme/*', '!checkly'] })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(JSON.parse(contents.get('package.json')!).devDependencies).toEqual({ checkly: '^10.0.0' })
+    expect(contents.get('packages/m/package.json')).toEqual(memberManifest())
+  })
+
+  it('leaves a member governed by a user keep entry to that entry', async () => {
+    const bundler = await makeBundler({
+      prune: [{ member: '@fixture/m', keep: ['ms', 'checkly'] }],
+      packageManager: await stubPackageManager({ prunedContent: lockfile({ rootChecklyEntry: false }) }),
+    })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(JSON.parse(contents.get('packages/m/package.json')!).devDependencies).toEqual({ checkly: '^10.0.0' })
+    expect(JSON.parse(contents.get('package.json')!).devDependencies).toEqual({ '@acme/tooling': '^1.0.0' })
+    expect(stderrWrites.join('')).toEqual('')
+  })
+
+  it('still warns about a failure of the user prune when the attempt is kept', async () => {
+    // -0 stringifies as 0, which fails the rewrite verification.
+    const lossy = memberManifest({ someTool: { limit: -0 } }).replace('"limit": 0', '"limit": -0')
+    await fs.writeFile(path.join(dir, 'packages/m/package.json'), lossy)
+    const bundler = await makeBundler({
+      prune: ['@acme/*', 'ms'],
+      packageManager: await stubPackageManager({ prunedContent: lockfile({ rootChecklyEntry: false }) }),
+    })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(contents.get('packages/m/package.json')).toEqual(lossy)
+    expect(JSON.parse(contents.get('package.json')!).devDependencies).toBeUndefined()
+    const output = stderrWrites.join('')
+    expect(output.split('could not apply bundle.packages.prune to packages/m/package.json').length - 1).toBe(1)
+  })
+
+  it('only debug-logs a manifest the default removal alone cannot rewrite', async () => {
+    const lossy = memberManifest({ someTool: { limit: -0 } }).replace('"limit": 0', '"limit": -0')
+    await fs.writeFile(path.join(dir, 'packages/m/package.json'), lossy)
+    const bundler = await makeBundler({
+      packageManager: await stubPackageManager({ prunedContent: lockfile({ rootChecklyEntry: false }) }),
+    })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(contents.get('packages/m/package.json')).toEqual(lossy)
+    expect(JSON.parse(contents.get('package.json')!).devDependencies).toEqual({ '@acme/tooling': '^1.0.0' })
+    expect(contents.get('pnpm-lock.yaml')).toEqual(lockfile({ rootChecklyEntry: false }))
+    expect(stderrWrites.join('')).toEqual('')
+  })
+
+  it('prints the member lint exactly once when the attempt is kept', async () => {
+    const bundler = await makeBundler({ prune: [{ member: '@fixture/nope', remove: ['**'] }] })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(JSON.parse(contents.get('package.json')!).devDependencies).toEqual({ '@acme/tooling': '^1.0.0' })
+    expect(stderrWrites.join('').split('matched no workspace member').length - 1).toBe(1)
+  })
+
+  it('prints the member lint exactly once when the attempt is discarded', async () => {
+    const bundler = await makeBundler({
+      prune: [{ member: '@fixture/nope', remove: ['**'] }],
+      packageManager: await stubPackageManager({ fail: true }),
+    })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(contents.get('package.json')).toEqual(rootManifest())
+    const output = stderrWrites.join('')
+    expect(output.split('matched no workspace member').length - 1).toBe(1)
+    expect(output).not.toContain('could not prune the bundled lockfile')
+  })
+
+  it('ships the pruned manifests when the bundle ships no lockfile', async () => {
+    const bundler = await makeBundler({ skipLockfile: true })
+    const contents = await finalizeAndRead(bundler)
+
+    expect(JSON.parse(contents.get('package.json')!).devDependencies).toEqual({ '@acme/tooling': '^1.0.0' })
+    expect(JSON.parse(contents.get('packages/m/package.json')!).devDependencies).toBeUndefined()
+    expect(stderrWrites.join('')).toEqual('')
+  })
+})
+
 // The tests above stub the prune. This one runs the real thing end to end:
 // real pnpm regenerates the lockfile, and the filtering decides from what it
 // actually wrote — the only place the flag, the prune and the filtering are

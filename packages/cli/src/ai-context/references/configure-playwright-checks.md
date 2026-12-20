@@ -40,6 +40,7 @@
     - Prefer exact member names with `keep` — a wildcard can sweep a future member into another member's keep set. As a net, a `member` selector that matches no workspace member at all, or a `keep` pattern that keeps nothing in a matched member, warns at bundling time; if a shared keep list keeps warning for members that legitimately do not declare some of the kept packages, split it into per-member entries.
   - When a lockfile is bundled, requires lockfile pruning to succeed in the same run; otherwise the original manifests ship unchanged with a warning. A bundle that ships no lockfile keeps the pruned manifests.
   - Pruning is not validated against the code — do not remove anything the bundled code needs at runtime.
+- By default the CLI also removes `checkly` itself from the bundled `package.json` files and lockfile, so runners do not install the CLI on every check run. It is kept when a parsed bundled file (the Playwright config, tests and what they import) imports `checkly`. Set `bundle: { packages: { defaultPrune: false } }` when the checks use `checkly` in a way the CLI cannot see: a file that only reaches the bundle through `include` (e.g. a custom reporter), a dynamic `import('checkly')`, `require.resolve('checkly')`, or a `testCommand`, `installCommand` or `package.json` script that runs `checkly`. Not applied to bun projects.
 
 ## Install troubleshooting
 

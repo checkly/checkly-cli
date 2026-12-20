@@ -14,6 +14,7 @@ import { Package, Workspace } from './package-files/workspace.js'
 import { isCoreExtension, isTSExtension } from './package-files/extension.js'
 import { createFauxPackageFiles } from './faux-package.js'
 import { isPnpmfilePath } from './package-files/pnpmfile.js'
+import { isBuiltinPath, isImportsPath, isLocalPath, splitExternalPath } from './package-files/paths.js'
 import { PlaywrightConfigExpander } from './playwright-config-expander.js'
 import { loadOxcParser, parseWithOxc } from '../oxc-parser.js'
 
@@ -267,6 +268,17 @@ export class Parser {
   ): Promise<{
     files: File[]
     errors: string[]
+    /**
+     * The names of the packages the parsed files import by bare specifier
+     * (`checkly/constructs` counts as `checkly`), sorted. Includes packages
+     * that resolve to workspace members and the bare targets of
+     * package.json `imports` mappings. `import type` and `export type`
+     * declarations are not collected by the parser and so are not listed;
+     * neither are imports in files
+     * that are bundled without being parsed (`include` matches), dynamic
+     * `import()` calls, or `require.resolve()`.
+     */
+    importedPackages: string[]
   }> {
     // The result includes the config file itself; the expander seeds it, so it
     // goes through the same root-spelling reconciliation as everything else.
@@ -281,6 +293,16 @@ export class Parser {
     const missingFiles = new Set<string>()
     const resultFileSet = new Set<string>()
     const neighbors = new NeighborDependencyCollector()
+    const importedPackages = new Set<string>()
+    const notePackageImport = (specifier: string): void => {
+      if (isLocalPath(specifier) || isImportsPath(specifier) || isBuiltinPath(specifier)) {
+        return
+      }
+      const { name } = splitExternalPath(specifier)
+      if (name !== '') {
+        importedPackages.add(name)
+      }
+    }
     for (const filePath of files) {
       if (resultFileSet.has(filePath)) {
         continue
@@ -304,10 +326,21 @@ export class Parser {
         }
 
         dependencies = module.dependencies
+        // Raw specifiers rather than the resolver's external list, so a
+        // package that resolves to a workspace member still counts.
+        for (const { importPath } of dependencies) {
+          notePackageImport(importPath)
+        }
       }
 
       if (ops & FILEOP_RESOLVE) {
         const resolvedDependencies = await this.resolveDependencies(filePath, dependencies)
+
+        // Adds the bare targets of package.json `imports` mappings, which
+        // the raw `#` specifiers above do not name.
+        for (const { importPath } of resolvedDependencies.external) {
+          notePackageImport(importPath)
+        }
 
         for (const dep of resolvedDependencies.missing) {
           missingFiles.add(dep.filePath)
@@ -353,6 +386,7 @@ export class Parser {
     return {
       files: outputFiles,
       errors: Array.from(errors),
+      importedPackages: Array.from(importedPackages).sort(),
     }
   }
 

@@ -314,6 +314,7 @@ export default class Test extends AuthCommand {
       embeddedPackagesMaterializer: Session.getEmbeddedPackagesMaterializer(),
       packageManager: Session.packageManager,
       packagePrune: checklyConfig.bundle?.packages?.prune,
+      defaultPrune: checklyConfig.bundle?.packages?.defaultPrune,
       runnerRegistries: checklyConfig.runner?.registries,
     })
 

@@ -508,6 +508,33 @@ export function resolveManifestPrune (
   return { mode: 'remove', classes }
 }
 
+/**
+ * Adds a removal the CLI applies on its own to what the user's prune
+ * resolved for one manifest. With no user prune the pattern forms a
+ * removal of its own across every dependency class. In 'remove' mode the
+ * pattern is prepended to each class's list, so a user exclusion such as
+ * `'!checkly'` spares the name the same way a `!` entry subtracts from
+ * earlier entries; a class the user removes wholesale (`true`) already
+ * covers it. A manifest in 'keep' mode is returned unchanged
+ * (the same object): the user's keep set alone decides its dependencies.
+ */
+export function withDefaultRemovals (
+  resolved: ResolvedManifestPrune | undefined,
+  pattern: PackageNamePattern,
+): ResolvedManifestPrune | undefined {
+  if (resolved?.mode === 'keep') {
+    return resolved
+  }
+  const classes: { [K in DependencyClass]?: true | PackageNamePattern[] } = {}
+  for (const dependencyClass of DEPENDENCY_CLASSES) {
+    const existing = resolved?.classes[dependencyClass]
+    classes[dependencyClass] = existing === true
+      ? true
+      : [pattern, ...existing ?? []]
+  }
+  return { mode: 'remove', classes }
+}
+
 type ScopedPruneEntry = Exclude<NormalizedPruneEntry, { kind: 'global' }>
 
 /** Formats a member pattern back to its config spelling. */
