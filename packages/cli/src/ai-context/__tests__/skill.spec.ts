@@ -26,4 +26,17 @@ describe('skill.md frontmatter', () => {
     const fields = await readFrontmatter()
     expect(fields.get('allowed-tools')).toBe('Bash(npx checkly whoami)')
   })
+
+  it('keeps the description within the 1024 character skill limit', async () => {
+    const fields = await readFrontmatter()
+    const description = fields.get('description')
+    expect(description).toBeDefined()
+    expect(description!.length).toBeLessThanOrEqual(1024)
+  })
+
+  it('describes routing to the Checkly MCP server in the description', async () => {
+    // Chat apps without a shell must still pick the skill up.
+    const fields = await readFrontmatter()
+    expect(fields.get('description')).toMatch(/Checkly MCP server/)
+  })
 })
