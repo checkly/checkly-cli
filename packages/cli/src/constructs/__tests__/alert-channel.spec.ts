@@ -179,6 +179,16 @@ describe('AlertChannel', () => {
       expect(channel).toMatchObject({ sendErrorRegression: true, sendErrorGroupRegression: true })
     })
 
+    it('reads and writes the first name of a field through its new name', () => {
+      Session.project = new Project('project-id', { name: 'Test Project' })
+      const channel = new EmailAlertChannel('email', { address: 'ops@example.com', sendErrorCreated: true })
+      channel.sendErrorGroupCreated = false
+      expect(channel.sendErrorCreated).toBe(false)
+      channel.sendErrorResolved = true
+      expect(channel.sendErrorGroupResolved).toBe(true)
+      expect(channel.synthesize()).toMatchObject({ sendErrorGroupCreated: false, sendErrorGroupResolved: true })
+    })
+
     it('sends no Errors flags for SMS and phone call channels, which have none', () => {
       Session.project = new Project('project-id', { name: 'Test Project' })
       const sms = new SmsAlertChannel('sms', { phoneNumber: '+1' })

@@ -126,11 +126,14 @@ export interface ErrorsNotificationProps {
   sendErrorGroupResolved?: boolean
 }
 
-const ERRORS_NOTIFICATION_PROP_NAMES = [
-  'sendErrorCreated', 'sendErrorGroupCreated',
-  'sendErrorRegression', 'sendErrorGroupRegression',
-  'sendErrorResolved', 'sendErrorGroupResolved',
-] as const satisfies readonly (keyof ErrorsNotificationProps)[]
+// Each Errors notification prop with its first name.
+const ERRORS_NOTIFICATION_RENAMES = [
+  ['sendErrorCreated', 'sendErrorGroupCreated'],
+  ['sendErrorRegression', 'sendErrorGroupRegression'],
+  ['sendErrorResolved', 'sendErrorGroupResolved'],
+] as const satisfies readonly (readonly [keyof ErrorsNotificationProps, keyof ErrorsNotificationProps])[]
+
+type ErrorsNotificationProp = typeof ERRORS_NOTIFICATION_RENAMES[number][0]
 
 /**
  * Creates a reference to an existing Alert Channel.
@@ -205,15 +208,40 @@ export abstract class AlertChannel extends Construct {
   sendErrorCreated?: boolean
   sendErrorRegression?: boolean
   sendErrorResolved?: boolean
-  /** @deprecated Use {@link AlertChannel.sendErrorCreated}, which holds the same value. */
-  sendErrorGroupCreated?: boolean
-  /** @deprecated Use {@link AlertChannel.sendErrorRegression}, which holds the same value. */
-  sendErrorGroupRegression?: boolean
-  /** @deprecated Use {@link AlertChannel.sendErrorResolved}, which holds the same value. */
-  sendErrorGroupResolved?: boolean
 
-  // The Errors notification props the code sets, under the names it uses.
-  readonly #errorsPropsSet: string[]
+  // The name the code gave each Errors notification prop it set, for its
+  // diagnostics.
+  readonly #errorsPropNames = new Map<ErrorsNotificationProp, string>()
+
+  /** @deprecated Use {@link AlertChannel.sendErrorCreated}, which holds the same value. */
+  get sendErrorGroupCreated (): boolean | undefined {
+    return this.sendErrorCreated
+  }
+
+  set sendErrorGroupCreated (value: boolean | undefined) {
+    this.sendErrorCreated = value
+    this.#errorsPropNames.set('sendErrorCreated', 'sendErrorGroupCreated')
+  }
+
+  /** @deprecated Use {@link AlertChannel.sendErrorRegression}, which holds the same value. */
+  get sendErrorGroupRegression (): boolean | undefined {
+    return this.sendErrorRegression
+  }
+
+  set sendErrorGroupRegression (value: boolean | undefined) {
+    this.sendErrorRegression = value
+    this.#errorsPropNames.set('sendErrorRegression', 'sendErrorGroupRegression')
+  }
+
+  /** @deprecated Use {@link AlertChannel.sendErrorResolved}, which holds the same value. */
+  get sendErrorGroupResolved (): boolean | undefined {
+    return this.sendErrorResolved
+  }
+
+  set sendErrorGroupResolved (value: boolean | undefined) {
+    this.sendErrorResolved = value
+    this.#errorsPropNames.set('sendErrorResolved', 'sendErrorGroupResolved')
+  }
 
   static readonly __checklyType = 'alert-channel'
 
@@ -231,13 +259,11 @@ export abstract class AlertChannel extends Construct {
     this.sslExpiry = props.sslExpiry
     this.sslExpiryThreshold = props.sslExpiryThreshold
     // The new name wins when both are set.
-    this.sendErrorCreated = props.sendErrorCreated ?? props.sendErrorGroupCreated
-    this.sendErrorRegression = props.sendErrorRegression ?? props.sendErrorGroupRegression
-    this.sendErrorResolved = props.sendErrorResolved ?? props.sendErrorGroupResolved
-    this.sendErrorGroupCreated = this.sendErrorCreated
-    this.sendErrorGroupRegression = this.sendErrorRegression
-    this.sendErrorGroupResolved = this.sendErrorResolved
-    this.#errorsPropsSet = ERRORS_NOTIFICATION_PROP_NAMES.filter(name => props[name] !== undefined)
+    for (const [prop, firstName] of ERRORS_NOTIFICATION_RENAMES) {
+      const name = props[prop] !== undefined ? prop : firstName
+      this[prop] = props[name]
+      this.#errorsPropNames.set(prop, name)
+    }
   }
 
   /**
@@ -328,11 +354,13 @@ export abstract class AlertChannel extends Construct {
     if (this.supportsErrorsNotifications()) {
       return
     }
-    for (const property of this.#errorsPropsSet) {
-      diagnostics.add(new UnsupportedPropertyDiagnostic(
-        property,
-        new Error('This alert channel type does not receive Errors notifications.'),
-      ))
+    for (const [prop] of ERRORS_NOTIFICATION_RENAMES) {
+      if (this[prop] !== undefined) {
+        diagnostics.add(new UnsupportedPropertyDiagnostic(
+          this.#errorsPropNames.get(prop) ?? prop,
+          new Error('This alert channel type does not receive Errors notifications.'),
+        ))
+      }
     }
   }
 

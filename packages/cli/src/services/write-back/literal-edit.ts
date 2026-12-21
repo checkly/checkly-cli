@@ -46,11 +46,10 @@ export interface LiteralEdit {
   /** Absent on a literal edit; a `HelperEdit` (`helper-edit.ts`) sets it. */
   helper?: undefined
   /**
-   * Sibling keys of the property that make the edit wrong: `doubleCheck`
-   * beside `retryStrategy`, or the first name of a renamed prop beside its
-   * new name.
+   * The first name of a renamed prop. Code that still sets it gets the new
+   * value there, so the code keeps the name it uses.
    */
-  unless?: string[]
+  renamedFrom?: string
 }
 
 export interface AppliedEdit extends LiteralEdit {

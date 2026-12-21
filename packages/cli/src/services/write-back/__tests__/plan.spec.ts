@@ -1758,7 +1758,7 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
     expect(text).toContain('new EmailAlertChannel(\'email\', { address: \'x@b.c\', sendRecovery: false, sendErrorResolved: true })')
   })
 
-  it('writes an Errors flag under its new name, and leaves code that sets its first name to be changed by hand', async () => {
+  it('writes an Errors flag under its new name, and under its first name where the code sets that one', async () => {
     await declare('errors-flags.ts', `import { EmailAlertChannel } from 'checkly/constructs'
 
 new EmailAlertChannel('fresh', { address: 'a@b.c' })
@@ -1779,11 +1779,11 @@ new EmailAlertChannel('first', { address: 'a@b.c', sendErrorGroupCreated: true }
     })
     expect(plan.applied.map(line => [line.logicalId, line.property, line.rendered])).toEqual([
       ['fresh', 'sendErrorCreated', 'false'],
+      ['first', 'sendErrorGroupCreated', 'false'],
     ])
-    expect(plan.skipped.map(describeSkip)).toEqual([
-      'alert-channel first sendErrorCreated: sendErrorGroupCreated is set in the code; replace it with sendErrorCreated by hand',
-    ])
+    expect(plan.skipped).toEqual([])
     expect(plan.files[0].text).toContain('new EmailAlertChannel(\'fresh\', { address: \'a@b.c\', sendErrorCreated: false })')
+    expect(plan.files[0].text).toContain('new EmailAlertChannel(\'first\', { address: \'a@b.c\', sendErrorGroupCreated: false })')
   })
 
   it('writes private locations, dashboards, maintenance windows and status pages', async () => {

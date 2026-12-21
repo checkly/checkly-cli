@@ -304,6 +304,8 @@ export interface Rule {
   reads?: string[][]
   /** Sibling keys of the property that make the edit wrong (`doubleCheck` beside `retryStrategy`). */
   unless?: string[]
+  /** The first name of a renamed prop: code that still sets it is edited there (`LiteralEdit.renamedFrom`). */
+  renamedFrom?: string
   /**
    * Respells the deployed value the way the construct takes it, before it is
    * written: a check's intent is stored and reported as two outcome lists,
@@ -641,10 +643,10 @@ const ERRORS_NOTIFICATION_PROP_KEYS = ERRORS_NOTIFICATION_PROPS.map(([, prop]) =
 // The keys of every alert channel except SMS and phone call.
 const ERRORS_ALERT_CHANNEL_KEYS = [...ALERT_CHANNEL_KEYS, ...ERRORS_NOTIFICATION_PROP_KEYS]
 // The API reports the Errors flags under their first names, and the code
-// spells them with the new ones. Code that still sets a first name is left to
-// be changed by hand, as `doubleCheck` is beside `retryStrategy`.
+// spells them with the new ones. Code that still sets a first name gets the
+// value under that name.
 const ERRORS_NOTIFICATION_RULES: Rule[] = ERRORS_NOTIFICATION_PROPS.map(([key, prop]) => (
-  { pointer: [key], target: [prop], unless: [key] }
+  { pointer: [key], target: [prop], renamedFrom: key }
 )) satisfies { target: [keyof ErrorsNotificationProps] }[]
 const TYPE_RULE = refusing(['type'], 'the channel type is the construct\'s class; change the class by hand')
 const ALERT_CHANNEL_RULES: Rule[] = [
@@ -1997,6 +1999,7 @@ interface Found {
   value: unknown
   helper?: Rule['helper']
   unless?: string[]
+  renamedFrom?: string
   literalAlternative?: unknown
 }
 
@@ -2045,6 +2048,7 @@ function valueFor (
     value: rule.reshape === undefined ? raw : rule.reshape(raw),
     helper: rule.helper,
     unless: rule.unless,
+    renamedFrom: rule.renamedFrom,
   }
   switch (rule.helper?.kind) {
     case 'frequency':
@@ -2103,9 +2107,9 @@ interface PendingReference {
 
 /** The edit for a found value: a literal one, or the helper one the rule asks for. */
 function editFor (path: string[], found: Found): SourceEdit | PendingReference {
-  const { value, helper, unless, literalAlternative } = found
+  const { value, helper, unless, renamedFrom, literalAlternative } = found
   if (helper === undefined) {
-    return unless === undefined ? { path, value } : { path, value, unless }
+    return renamedFrom === undefined ? { path, value } : { path, value, renamedFrom }
   }
   switch (helper.kind) {
     case 'reference':
