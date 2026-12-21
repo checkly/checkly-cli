@@ -3,7 +3,8 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 Also read `AGENTS.md` for shared agent conventions that apply across coding
-assistants, especially CLI command shape and output consistency rules.
+assistants, especially CLI command shape and output consistency rules, and the
+`## Evidence` comment every PR gets before review.
 
 ## Build and Development
 

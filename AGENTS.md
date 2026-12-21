@@ -104,3 +104,28 @@ exit-code table, lives in `docs/output-contract.md`.
   and any generated follow-up commands shown to users.
 - Run focused lint, focused Vitest, `prepare:dist`, `prepack`, and a help-output
   smoke test for the new command when feasible.
+
+## Evidence Comment on Pull Requests
+
+`[ship]` and `[show]` PRs are approved automatically, so a reviewer may never
+run your change. Before asking for review, post one PR conversation comment
+titled `## Evidence` that shows what you checked. After every push that changes
+behaviour, edit it or post a new one that names the new head.
+
+- First line: the head SHA it was verified at, machine/OS/arch, and Node and
+  pnpm versions.
+- Each command you ran, with its result in numbers, for example `pnpm lint`:
+  clean; `pnpm -r run test -- --run`: 1234/1234 passed in `checkly`, 56/56 in
+  `create-checkly`. Use the commands from `CLAUDE.md`: the CLI's tests need
+  `pnpm pack` first (`pnpm --filter checkly test` does it), and a single file
+  runs with `pnpm --filter checkly exec vitest --run <file>`.
+- When the change touches packaging or dependencies, a smoke test: `pnpm pack`
+  the CLI, install the tarball into an empty project, and run a few commands.
+- `Not tested`: what you did not run and why, for example the e2e suites need
+  `CHECKLY_ACCOUNT_ID`/`CHECKLY_API_KEY`, or Windows is covered only by CI's
+  Windows jobs.
+- `Review`: have an independent reviewer agent read the diff, not your own
+  conclusions. List each round, what it asked for, what you fixed, and any
+  finding left open with the reason. Say which reviewers you did not run.
+- Mark assumptions as assumptions. Do not report CI results that have not
+  finished.
