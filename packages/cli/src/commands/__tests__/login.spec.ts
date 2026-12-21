@@ -195,12 +195,16 @@ beforeEach(() => {
     vi.mocked(mock).mockReset()
   }
   config.data.store = {} as any
-  vi.mocked(DeviceFlow).mockImplementation(() => deviceFlow as any)
+  vi.mocked(DeviceFlow).mockImplementation(function () {
+    return deviceFlow as any
+  })
   vi.mocked(detectPackageManager).mockResolvedValue({
     execCommand: (args: string[]) => ({ unsafeDisplayCommand: ['pnpm', ...args].join(' ') }),
   } as any)
   vi.mocked(getChecklyConfigFile).mockResolvedValue(undefined)
-  vi.mocked(AuthContext).mockImplementation(() => authContext as any)
+  vi.mocked(AuthContext).mockImplementation(function () {
+    return authContext as any
+  })
   deviceFlow.requestAuthorization.mockResolvedValue({ ...authorization, expiresAt: Date.now() + 900_000 })
   deviceFlow.pollForTokens.mockResolvedValue({ accessToken: 'at', idToken: 'idt' })
   vi.mocked(credentialsFromTokens).mockResolvedValue({ name: 'Ada Lovelace', key: 'cak_1' })
