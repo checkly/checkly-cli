@@ -1,5 +1,6 @@
+import { pathToFileURL } from 'node:url'
+
 import { BunDetector, DenoDetector } from '../services/check-parser/package-files/package-manager.js'
-import { pathToPosix } from '../services/util.js'
 import { FileLoader, FileLoaderOptions } from './loader.js'
 import { FileMatch } from './match.js'
 
@@ -32,7 +33,9 @@ export class NativeFileLoader extends FileLoader {
   }
 
   async loadFile<T = unknown> (filePath: string): Promise<T> {
-    const moduleExports = await import(pathToPosix(filePath))
+    // A file URL keeps the drive letter on Windows, so a file on another drive
+    // than the CLI still loads.
+    const moduleExports = await import(pathToFileURL(filePath).href)
     return moduleExports
   }
 }
