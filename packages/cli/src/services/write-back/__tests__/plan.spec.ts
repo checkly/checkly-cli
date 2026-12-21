@@ -1737,7 +1737,7 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
     expect(plan.applied.map(line => [line.logicalId, line.property, line.previous, line.rendered])).toEqual([
       ['email', 'address', '\'a@b.c\'', '\'x@b.c\''],
       ['email', 'sendRecovery', undefined, 'false'],
-      ['email', 'sendErrorGroupResolved', undefined, 'true'],
+      ['email', 'sendErrorResolved', undefined, 'true'],
       ['slack', 'channel', '\'#ops\'', '\'#alerts\''],
       ['slackapp', 'slackChannels', '[\'C1\']', '[\'C1\', \'C2\']'],
       ['webhook', 'method', '\'POST\'', '\'PUT\''],
@@ -1755,7 +1755,35 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
     const text = plan.files[0].text
     expect(text).toContain('new SmsAlertChannel(\'sms\', { phoneNumber: \'+2\', name: \'Sms\' })')
     expect(text).toContain('new PhoneCallAlertChannel(\'call\', { phoneNumber: \'+2\', name: \'Call\' })')
-    expect(text).toContain('new EmailAlertChannel(\'email\', { address: \'x@b.c\', sendRecovery: false, sendErrorGroupResolved: true })')
+    expect(text).toContain('new EmailAlertChannel(\'email\', { address: \'x@b.c\', sendRecovery: false, sendErrorResolved: true })')
+  })
+
+  it('writes an Errors flag under its new name, and leaves code that sets its first name to be changed by hand', async () => {
+    await declare('errors-flags.ts', `import { EmailAlertChannel } from 'checkly/constructs'
+
+new EmailAlertChannel('fresh', { address: 'a@b.c' })
+new EmailAlertChannel('first', { address: 'a@b.c', sendErrorGroupCreated: true })
+`, () => {
+      new EmailAlertChannel('fresh', { address: 'a@b.c' })
+      new EmailAlertChannel('first', { address: 'a@b.c', sendErrorGroupCreated: true })
+    })
+    const channel = (logicalId: string, changes: DiffChange[], top = {}) =>
+      entry('alert-channel', logicalId, { config: { address: 'a@b.c' }, ...top }, changes, ALERT_CHANNEL_REDACTIONS)
+    const plan = await planWriteBack({
+      diff: [
+        channel('fresh', [remote('/sendErrorGroupCreated', null, false)], { sendErrorGroupCreated: false }),
+        channel('first', [remote('/sendErrorGroupCreated', true, false)], { sendErrorGroupCreated: false }),
+      ],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied.map(line => [line.logicalId, line.property, line.rendered])).toEqual([
+      ['fresh', 'sendErrorCreated', 'false'],
+    ])
+    expect(plan.skipped.map(describeSkip)).toEqual([
+      'alert-channel first sendErrorCreated: sendErrorGroupCreated is set in the code; replace it with sendErrorCreated by hand',
+    ])
+    expect(plan.files[0].text).toContain('new EmailAlertChannel(\'fresh\', { address: \'a@b.c\', sendErrorCreated: false })')
   })
 
   it('writes private locations, dashboards, maintenance windows and status pages', async () => {

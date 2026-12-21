@@ -33,6 +33,13 @@ export interface AlertChannelResource {
   sendErrorGroupResolved?: boolean | null
 }
 
+/** The Errors flags as the API reports them, and the construct props they are written as. */
+export const ERRORS_NOTIFICATION_PROPS = [
+  ['sendErrorGroupCreated', 'sendErrorCreated'],
+  ['sendErrorGroupRegression', 'sendErrorRegression'],
+  ['sendErrorGroupResolved', 'sendErrorResolved'],
+] as const
+
 /**
  * The props every alert channel shares. One is left out when it holds the
  * construct's default, unless the code being rendered spells it out
@@ -76,11 +83,12 @@ export function buildAlertChannelProps (
   }
 
   // The Errors flags have no fixed default (null means Checkly's default),
-  // so only a stored value is included.
-  for (const key of ['sendErrorGroupCreated', 'sendErrorGroupRegression', 'sendErrorGroupResolved'] as const) {
+  // so only a stored value is included. The API reports them under their
+  // first names; the code spells them with the new ones.
+  for (const [key, prop] of ERRORS_NOTIFICATION_PROPS) {
     const value = resource[key]
     if (value !== undefined && value !== null) {
-      builder.boolean(key, value)
+      builder.boolean(prop, value)
     }
   }
 }

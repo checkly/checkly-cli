@@ -108,8 +108,6 @@ export type AssertionBuilderName = keyof typeof ASSERTION_CODEGENS
 export const ASSERTION_BUILDERS: readonly string[] = Object.keys(ASSERTION_CODEGENS)
 
 interface HelperEditBase extends Omit<LiteralEdit, 'helper'> {
-  /** Sibling keys of the property that make the edit wrong (`doubleCheck` beside `retryStrategy`). */
-  unless?: string[]
   /**
    * A plain value to write instead of the expression when the node being
    * replaced is itself a plain literal: a whole-minute `frequency` stays a

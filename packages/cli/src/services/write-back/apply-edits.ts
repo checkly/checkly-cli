@@ -161,10 +161,10 @@ export function applyEdits (
         skip(edit, resolution.reason)
         continue
       }
-      // A sibling the helper's property replaces (`doubleCheck` beside a
-      // retry strategy) means the code says something else about it; a
-      // spread could carry one too.
-      const unless = helper?.unless ?? []
+      // A sibling the property replaces (`doubleCheck` beside a retry
+      // strategy, the first name of a renamed prop) means the code says
+      // something else about it; a spread could carry one too.
+      const unless = edit.unless ?? []
       const siblings = resolution.parent.type === 'ObjectExpression' ? resolution.parent.properties : []
       const conflict = unless.length === 0
         ? undefined
