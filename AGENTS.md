@@ -109,10 +109,11 @@ exit-code table, lives in `docs/output-contract.md`.
 
 `[ship]` and `[show]` PRs are approved automatically, so a reviewer may never
 run your change. Before asking for review, post one PR conversation comment
-titled `## Evidence` that shows what you checked. After every push that changes
-behaviour, edit it or post a new one that names the new head.
+that starts with `## Evidence` and shows what you checked. Post it from the PR
+author's account or a teammate's, not from a bot account. After every push that
+changes behaviour, edit it or post a new one that names the new head.
 
-- First line: the head SHA it was verified at, machine/OS/arch, and Node and
+- Line after the heading: the head SHA it was verified at, machine/OS/arch, and Node and
   pnpm versions.
 - Each command you ran, with its result in numbers, for example `pnpm lint`:
   clean; `pnpm -r run test -- --run`: 1234/1234 passed in `checkly`, 56/56 in
@@ -124,8 +125,8 @@ behaviour, edit it or post a new one that names the new head.
 - `Not tested`: what you did not run and why, for example the e2e suites need
   `CHECKLY_ACCOUNT_ID`/`CHECKLY_API_KEY`, or Windows is covered only by CI's
   Windows jobs.
-- `Review`: have an independent reviewer agent read the diff, not your own
-  conclusions. List each round, what it asked for, what you fixed, and any
+- A line starting with `Review:`: have an independent reviewer agent read the
+  diff, not your own conclusions. List each round, what it asked for, what you fixed, and any
   finding left open with the reason. Say which reviewers you did not run.
 - Mark assumptions as assumptions. Do not report CI results that have not
   finished.
