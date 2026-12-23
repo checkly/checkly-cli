@@ -4,6 +4,7 @@
   "version": "0.0.1",
   "scripts": {
     "check:native-cpu": "node scripts/check-native-cpu-features.mjs",
+    "check:skill-install": "node scripts/check-skill-install.mjs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "prepack": "pnpm -r run prepack",
@@ -24,6 +25,7 @@
     "rimraf": "^6.1.5",
     "semver": "7.8.6",
     "simple-git-hooks": "^2.14.0",
+    "skills": "1.12.1",
     "typescript-eslint": "^8.75.0",
     "yaml": "2.9.1"
   },
