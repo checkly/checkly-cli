@@ -215,6 +215,9 @@ importers:
       simple-git-hooks:
         specifier: ^2.14.0
         version: 2.14.0
+      skills:
+        specifier: 1.12.1
+        version: 1.12.1
       typescript-eslint:
         specifier: ^8.75.0
         version: 8.75.0(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
@@ -2543,6 +2546,9 @@ packages:
     resolution: {integrity: sha512-JYc0DPlpGWB40kH5g07gGTrYuMqV653k3uBKY6uITPWds3M0ov3GaWGp9lbE3Bzngx8+XkfzgvASb9vk9JDFXQ==}
     engines: {node: '>=14.16'}
 
+  nostics@1.4.0:
+    resolution: {integrity: sha512-WjXHOuNuzY3MPKOoCT2zL1Sa3cS2mOUe4o8F94JvBOH2cGfyNItbQmCb2pNHIxoodd5O+vtmmHq7PoSZVGgCHA==}
+
   npm-run-path@4.0.1:
     resolution: {integrity: sha512-S48WzZW777zhNIrn7gxOlISNAqi9ZC/uQFnRdbeIHhZhCA6UqpkOT8T1G7BvfdgP4Er8gF4sUbaS0i7QvIfCWw==}
     engines: {node: '>=8'}
@@ -2839,6 +2845,11 @@ packages:
 
   sisteransi@1.0.5:
     resolution: {integrity: sha512-bLGGlR1QxBcynn2d5YmDX4MGjlZvy2MRBDRNHLJ8VI6l6+9FUiyTFNJ0IveOSP0bcXgVDPRcfGqA0pjaqUpfVg==}
+
+  skills@1.12.1:
+    resolution: {integrity: sha512-m0OKHHFiRXwI5D3TpzeBT8Fvt8fVumEcyLIS05gvN5IVDQ3f2zfbfPxPeBQDRC+7jHNnPks9+1N5P5HHWG+a9Q==}
+    engines: {node: '>=22.20.0'}
+    hasBin: true
 
   slice-ansi@7.1.2:
     resolution: {integrity: sha512-iOBWFgUX7caIZiuutICxVgX1SdxwAVFFKwt1EvMYYec/NWO5meOJ6K5uQxhrYBdQJne4KxiqZc+KptFOWFSI9w==}
@@ -5384,6 +5395,8 @@ snapshots:
 
   normalize-url@8.1.1: {}
 
+  nostics@1.4.0: {}
+
   npm-run-path@4.0.1:
     dependencies:
       path-key: 3.1.1
@@ -5713,6 +5726,12 @@ snapshots:
   simple-git-hooks@2.14.0: {}
 
   sisteransi@1.0.5: {}
+
+  skills@1.12.1:
+    dependencies:
+      nostics: 1.4.0
+      tar: 8.1.8
+      yaml: 2.9.1
 
   slice-ansi@7.1.2:
     dependencies:
