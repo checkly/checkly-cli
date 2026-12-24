@@ -611,11 +611,12 @@ export class Parser {
   static getRequireStringArg (node: any): string | null {
     if (node.arguments[0].type === 'Literal') {
       return node.arguments[0].value
-    } else if (node.arguments[0].type === 'TemplateLiteral') {
+    } else if (node.arguments[0].type === 'TemplateLiteral' && node.arguments[0].expressions.length === 0) {
       return node.arguments[0].quasis[0].value.cooked
     } else {
     /*
-    * It might be that `require` is called with a variable - `require(myPackage)`.
+    * It might be that `require` is called with a variable - `require(myPackage)`,
+    * or with a path that contains one - `require(`./locales/${name}`)`.
     * Unfortunately supporting that case would be complicated.
     * We just skip the dependency and hope that the check still works.
     */
