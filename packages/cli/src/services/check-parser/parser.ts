@@ -255,7 +255,7 @@ export class Parser {
       return FILEOP_RESOLVE | FILEOP_PARSE
     }
 
-    if (isTSExtension(extension)) {
+    if (isTSExtension(extension) || extension === '.jsx') {
       return FILEOP_RESOLVE | FILEOP_PARSE
     }
 
@@ -501,7 +501,8 @@ export class Parser {
           allowAwaitOutsideFunction: true,
         })
         walk.simple(ast, Parser.jsNodeVisitor(dependencies))
-      } else if (isTSExtension(extension)) {
+      } else if (isTSExtension(extension) || extension === '.jsx') {
+        // The TypeScript parser also reads JSX, which acorn does not.
         const ast = (tsParse ?? oxcTsParse)(filePath, contents)
         // The TypeScript AST is a superset of the ESTree acorn-walk expects.
         walk.simple(ast as acorn.Node, Parser.tsNodeVisitor(dependencies), tsWalkBase)

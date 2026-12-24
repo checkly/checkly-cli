@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { PlaywrightConfig } from '../../playwright-config.js'
+import { Parser } from '../parser.js'
 import { PlaywrightConfigExpander } from '../playwright-config-expander.js'
 
 const sandboxes: string[] = []
@@ -20,6 +21,33 @@ async function makeSandbox (): Promise<string> {
 }
 
 describe('PlaywrightConfigExpander', () => {
+  it('should discover test files with every extension Playwright runs', async () => {
+    const root = await makeSandbox()
+    const tests = ['js', 'ts', 'mjs', 'mts', 'cjs', 'cts', 'jsx', 'tsx'].map(ext => path.join(root, `a.spec.${ext}`))
+    for (const file of [...tests, path.join(root, 'a.spec.md')]) {
+      await fs.writeFile(file, '')
+    }
+
+    const config = new PlaywrightConfig(path.join(root, 'playwright.config.ts'), {})
+    const files = await new PlaywrightConfigExpander().findTestFiles(config, { bundleRoot: root })
+
+    expect(files.sort()).toEqual([...tests, path.join(root, 'playwright.config.ts')].sort())
+  })
+
+  it.each(['jsx', 'tsx'])('should include what a .%s test imports', async ext => {
+    const root = await makeSandbox()
+    await fs.writeFile(path.join(root, 'playwright.config.ts'), 'export default {}')
+    await fs.writeFile(path.join(root, 'helper.js'), 'export const title = 1')
+    await fs.writeFile(path.join(root, `a.spec.${ext}`), 'import { title } from "./helper.js"\nconst a = <p>{title}</p>')
+
+    const config = new PlaywrightConfig(path.join(root, 'playwright.config.ts'), {})
+    const { files, errors } = await new Parser({ restricted: false }).getFilesAndDependencies(config)
+
+    expect(errors).toEqual([])
+    expect(files.map(({ filePath }) => path.posix.basename(filePath)))
+      .toEqual(expect.arrayContaining([`a.spec.${ext}`, 'helper.js']))
+  })
+
   it('should discover test files through a symlinked testDir', async () => {
     const outer = await makeSandbox()
     const root = path.join(outer, 'proj')

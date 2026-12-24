@@ -17,6 +17,9 @@ export interface FindTestFilesOptions {
   bundleRoot?: string
 }
 
+/** The extensions Playwright runs tests from. */
+const TEST_FILE_PATTERN = '**/*.{js,ts,mjs,mts,cjs,cts,jsx,tsx}'
+
 export class PlaywrightConfigExpander {
   /**
    * Keyed by config instance rather than config path: two instances can share a
@@ -28,7 +31,7 @@ export class PlaywrightConfigExpander {
   private async collectFiles (cache: Map<string, string[]>, testDir: string, ignoredFiles: string[]) {
     let files = cache.get(testDir)
     if (!files) {
-      files = await findFilesWithPattern(testDir, '**/*.{js,ts,mjs}', ignoredFiles)
+      files = await findFilesWithPattern(testDir, TEST_FILE_PATTERN, ignoredFiles)
       cache.set(testDir, files)
     }
     return files
