@@ -9,6 +9,7 @@ import { glob } from 'glob'
 import { ChecklyConfig, PlaywrightSlimmedProp } from './checkly-config-loader.js'
 import JSON5 from 'json5'
 import { existsSync } from 'fs'
+import { LOGICAL_ID_PATTERN } from '../constants.js'
 
 export interface GitInformation {
   /** Absent when the repository has no commits yet but a repo URL is known. */
@@ -361,19 +362,28 @@ export async function findFilesWithPattern (
   return files.sort()
 }
 
+/** Replaces the characters a logical ID may not contain, such as spaces. */
+function toLogicalId (directoryName: string): string {
+  if (LOGICAL_ID_PATTERN.test(directoryName)) {
+    return directoryName
+  }
+  return directoryName.replace(/[^A-Za-z0-9_\-/#.]+/g, '-').replace(/^-+|-+$/g, '') || 'checkly-project'
+}
+
 export function getDefaultChecklyConfig (
   directoryName: string,
   playwrightConfigPath: string,
   playwrightCheck: PlaywrightSlimmedProp | null = null,
 ): ChecklyConfig {
+  const logicalId = toLogicalId(directoryName)
   const check = playwrightCheck || {
-    logicalId: directoryName,
+    logicalId,
     name: directoryName,
     frequency: 10,
     locations: ['us-east-1'],
   }
   return {
-    logicalId: directoryName,
+    logicalId,
     projectName: directoryName,
     checks: {
       playwrightConfigPath,
