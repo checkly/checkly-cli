@@ -25,7 +25,7 @@ export default class ParsePlaywrightConfigCommand extends Command {
 
     const playwrightConfig = new PlaywrightConfig(
       playwrightConfigFile,
-      await Session.loadFile(playwrightConfigFile),
+      await Session.loadPlaywrightConfig(playwrightConfigFile),
     )
 
     const parser = new Parser({

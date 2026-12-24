@@ -253,6 +253,30 @@ export class Session {
   }
 
   /**
+   * Loads a Playwright config. Playwright compiles JavaScript configs too, so
+   * one may use `import` in a `"type": "commonjs"` package, or import a
+   * TypeScript file, neither of which Node can load by itself.
+   */
+  static async loadPlaywrightConfig<T = unknown> (filePath: string): Promise<T> {
+    try {
+      return await this.loadFile<T>(filePath)
+    } catch (err: any) {
+      const { cause } = err
+      const isUnsupportedByNode = cause instanceof SyntaxError || cause?.code === 'ERR_MODULE_NOT_FOUND'
+      if (path.extname(filePath) !== '.js' || !isUnsupportedByNode) {
+        throw err
+      }
+      try {
+        const moduleExports = await new JitiFileLoader().loadFile<any>(filePath)
+        return moduleExports?.default ?? moduleExports
+      } catch (compileError) {
+        debug(`Failed to compile Playwright config ${filePath}: ${compileError}`)
+        throw err
+      }
+    }
+  }
+
+  /**
    * Notes the user files on the stack of a construct being created,
    * innermost first, so that once the file being loaded has finished
    * loading, `loadFile` can look for the construct among their exports.
