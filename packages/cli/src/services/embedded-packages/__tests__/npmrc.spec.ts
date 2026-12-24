@@ -54,12 +54,19 @@ describe('environment variables in values', () => {
     ['${HOST:-b}', {}, 'https://b/'],
     ['${HOST:-b}', { HOST: '' }, 'https://b/'],
     ['${HOST-b.example-1}', {}, 'https://b.example-1/'],
+    ['${MY-HOST}', { 'MY-HOST': 'a', 'MY': 'c' }, 'https://a/'],
     ['c${HOST-b}', { HOST: '' }, 'https://c/'],
     ['c${HOST?}', {}, 'https://c/'],
     ['c${HOST?}', { HOST: 'a' }, 'https://ca/'],
   ])('resolves %s with %o', (host, env, url) => {
     const config = parseNpmrc(`registry=https://${host}/`)
     expect(resolveRegistry(config, 'some-package', env)).toMatchObject({ usable: true, url })
+  })
+
+  it('does not support a variable as the default', () => {
+    const config = parseNpmrc('registry=https://${HOST:-${OTHER}}/')
+    expect(() => resolveRegistry(config, 'some-package', { HOST: 'a', OTHER: 'b' })).toThrow(NpmrcEnvVarError)
+    expect(() => resolveRegistry(config, 'some-package', { OTHER: 'b' })).toThrow(NpmrcEnvVarError)
   })
 })
 

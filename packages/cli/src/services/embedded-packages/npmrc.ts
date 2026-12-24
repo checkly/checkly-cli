@@ -95,7 +95,7 @@ export function parseNpmrc (content: string): NpmrcConfig {
     } else {
       // An unquoted value ends at a comment. npm does not need the space before
       // it, but without one, as in `https://host/#x`, it may well be a mistake.
-      value = value.replace(/(^|\s+)[;#].*$/, '')
+      value = value.replace(/(^|\s)[;#].*$/, '').trimEnd()
     }
     if (key !== '') {
       config.set(key, value)
@@ -306,9 +306,13 @@ export function defaultNpmrcPaths (options: NpmrcPathsOptions): NpmrcFile[] {
 
 function expandValue (key: string, value: string, env: NodeJS.ProcessEnv): string {
   return value.replace(/\$\{([^}]+)\}/g, (_, expression: string) => {
+    // A name may itself contain a hyphen.
+    if (env[expression] !== undefined) {
+      return env[expression]
+    }
     // What to use for a variable that is not set: pnpm has `${NAME-default}`, and
     // `${NAME:-default}` for an empty variable too; npm has `${NAME?}` for nothing.
-    const [, varName, colon, fallback] = /^([^:?-]+)(?:(:?)-(.*)|\?)$/.exec(expression) ?? [undefined, expression]
+    const [, varName, colon, fallback] = /^([^:?-]+)(?:(:?)-([^${}]*)|\?)$/.exec(expression) ?? [undefined, expression]
     const envValue = env[varName]
     if (envValue === undefined || (envValue === '' && colon)) {
       if (varName !== expression) {
