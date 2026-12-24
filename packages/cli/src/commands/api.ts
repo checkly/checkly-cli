@@ -212,7 +212,7 @@ export default class Api extends AuthCommand {
 
   private applyJq (json: string, filter: string): Promise<void> {
     return new Promise((resolve, reject) => {
-      const child = execFile('jq', [filter], { encoding: 'utf-8' }, (error, stdout, stderr) => {
+      const child = execFile('jq', [filter], { encoding: 'utf-8', maxBuffer: Infinity }, (error, stdout, stderr) => {
         if (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
             reject(new Error(
@@ -232,6 +232,9 @@ export default class Api extends AuthCommand {
         }
         resolve()
       })
+      // jq stops reading when it rejects the filter, which fails the write
+      // with EPIPE. The callback above reports why jq stopped.
+      child.stdin?.on?.('error', () => {})
       child.stdin?.write(json)
       child.stdin?.end()
     })
