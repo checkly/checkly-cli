@@ -72,7 +72,7 @@ export class PlaywrightProjectBundler {
     const filePath = path.resolve(dir, playwrightConfig)
 
     // No need of loading everything if there is no lockfile
-    const pwtConfig = await Session.loadFile(filePath)
+    const pwtConfig = await Session.loadPlaywrightConfig(filePath)
 
     const pwConfigParsed = new PlaywrightConfig(filePath, pwtConfig)
 
