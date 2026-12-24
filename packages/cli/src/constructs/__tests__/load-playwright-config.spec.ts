@@ -1,41 +1,54 @@
 import fs from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { Session } from '../session.js'
+import { FixtureSandbox } from '../../testing/fixture-sandbox.js'
 
-describe('Session.loadPlaywrightConfig()', () => {
-  let directory: string
+// Runs the CLI, as Vitest would compile the configs that Node cannot load.
+describe('Session.loadPlaywrightConfig()', { timeout: 45_000 }, () => {
+  let sandbox: FixtureSandbox
 
-  beforeEach(async () => {
-    directory = await fs.mkdtemp(path.join(tmpdir(), 'load-playwright-config-'))
-    await fs.writeFile(path.join(directory, 'dir.ts'), 'export const testDir: string = "./e2e"')
+  beforeAll(async () => {
+    sandbox = await FixtureSandbox.create({ template: 'playwright' })
+    await fs.mkdir(sandbox.abspath('e2e'), { recursive: true })
+    await fs.writeFile(sandbox.abspath('e2e', 'a.spec.js'), '')
+    await fs.writeFile(sandbox.abspath('dir.js'), 'export const testDir = "./e2e"')
+  }, 180_000)
+
+  afterAll(async () => {
+    await sandbox?.destroy()
   })
 
-  afterEach(() => fs.rm(directory, { recursive: true, force: true }))
-
-  async function load (type: string, content: string, fileName = 'playwright.config.js') {
-    await fs.writeFile(path.join(directory, 'package.json'), JSON.stringify({ type }))
-    await fs.writeFile(path.join(directory, fileName), content)
-    return await Session.loadPlaywrightConfig(path.join(directory, fileName))
+  async function parse (type: string, config: string) {
+    const packageJson = JSON.parse(await fs.readFile(sandbox.abspath('package.json'), 'utf8'))
+    await fs.writeFile(sandbox.abspath('package.json'), JSON.stringify({ ...packageJson, type }))
+    await fs.writeFile(sandbox.abspath('playwright.config.js'), config)
+    return await sandbox.run('pnpm', [
+      'checkly', 'debug', 'parse-playwright-config', '--file', sandbox.abspath('playwright.config.js'),
+    ], { reject: false })
   }
 
   it.each([
     ['commonjs', 'module.exports = { testDir: "./e2e" }'],
     ['module', 'export default { testDir: "./e2e" }'],
     ['commonjs', 'export default { testDir: "./e2e" }'],
-    ['commonjs', 'import { testDir } from "./dir"\nexport default { testDir }'],
-  ])('loads a JavaScript config in a "%s" package: %s', async (type, content) => {
-    expect(await load(type, content)).toEqual({ testDir: './e2e' })
+    ['commonjs', 'import { testDir } from "./dir.js"\nexport default { testDir }'],
+  ])('loads a JavaScript config in a "%s" package: %s', async (type, config) => {
+    const { exitCode, stdout } = await parse(type, config)
+
+    expect(exitCode).toBe(0)
+    expect(stdout).toContain('a.spec.js')
   })
 
-  it('reports a syntax error in the config', async () => {
-    await expect(load('commonjs', 'export default { testDir: }')).rejects.toThrow('Error loading file')
-  })
+  it.each([
+    ['a syntax error', 'export default { testDir: }', 'playwright.config.js'],
+    ['an error the config throws', 'throw new Error("MISSING ENV"); export default {}', 'MISSING ENV'],
+    ['a missing import', 'import "./missing.js"; export default {}', 'missing.js'],
+  ])('reports %s', async (_, config, message) => {
+    const { exitCode, stderr } = await parse('commonjs', config)
 
-  it('reports a missing import of the config', async () => {
-    await expect(load('module', 'import "./missing.js"')).rejects.toThrow('missing.js')
+    expect(exitCode).not.toBe(0)
+    expect(stderr).toContain(message)
+    expect(stderr).not.toContain('outside a module')
   })
 })

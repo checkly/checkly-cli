@@ -254,25 +254,25 @@ export class Session {
 
   /**
    * Loads a Playwright config. Playwright compiles JavaScript configs too, so
-   * one may use `import` in a `"type": "commonjs"` package, or import a
-   * TypeScript file, neither of which Node can load by itself.
+   * one may use `import` in a `"type": "commonjs"` package, which Node refuses.
    */
   static async loadPlaywrightConfig<T = unknown> (filePath: string): Promise<T> {
     try {
       return await this.loadFile<T>(filePath)
     } catch (err: any) {
-      const { cause } = err
-      const isUnsupportedByNode = cause instanceof SyntaxError || cause?.code === 'ERR_MODULE_NOT_FOUND'
-      if (path.extname(filePath) !== '.js' || !isUnsupportedByNode) {
+      // Node refuses such a file before running any of it, so it is not run twice.
+      const isModuleSyntaxError = err.cause instanceof SyntaxError
+        && /Cannot use import statement|Unexpected token 'export'/.test(err.cause.message)
+      if (path.extname(filePath) !== '.js' || !isModuleSyntaxError) {
         throw err
       }
-      try {
-        const moduleExports = await new JitiFileLoader().loadFile<any>(filePath)
-        return moduleExports?.default ?? moduleExports
-      } catch (compileError) {
-        debug(`Failed to compile Playwright config ${filePath}: ${compileError}`)
-        throw err
-      }
+    }
+
+    try {
+      const moduleExports = await new JitiFileLoader().loadFile<any>(filePath)
+      return moduleExports?.default ?? moduleExports
+    } catch (err: any) {
+      throw new Error(`Error loading file '${filePath}'\n${err.stack}`, { cause: err })
     }
   }
 
