@@ -37,4 +37,11 @@ describe('require() with a computed path', () => {
       'require(`./helper`)',
     ].join('\n'))).toEqual(['helper.js'])
   })
+
+  it('still bundles what the known part of the path leads to', async () => {
+    await fs.writeFile(path.join(root, 'locales', 'index.js'), 'require("./en.json")')
+
+    expect(await parse('check.js', 'require(`./locales/${name}`); require(`./helper${extension}`)'))
+      .toEqual(expect.arrayContaining(['index.js', 'helper.js']))
+  })
 })

@@ -529,7 +529,7 @@ export class Parser {
       CallExpression (node: Node) {
         if (!Parser.isRequireExpression(node)) return
         const requireStringArg = Parser.getRequireStringArg(node)
-        Parser.registerDependency(requireStringArg, 'require', dependencies)
+        Parser.registerDependency(requireStringArg, 'require', dependencies, Parser.isPartialString(node.arguments[0]))
       },
       ImportDeclaration (node: any) {
         if (node.source.type !== 'Literal') return
@@ -554,7 +554,7 @@ export class Parser {
       CallExpression (node: Node) {
         if (!Parser.isRequireExpression(node)) return
         const requireStringArg = Parser.getRequireStringArg(node)
-        Parser.registerDependency(requireStringArg, 'require', dependencies)
+        Parser.registerDependency(requireStringArg, 'require', dependencies, Parser.isPartialString(node.arguments[0]))
       },
       ImportDeclaration (node: any) {
         // `import type` is erased when the check is transpiled, so the file never runs.
@@ -611,12 +611,11 @@ export class Parser {
   static getRequireStringArg (node: any): string | null {
     if (node.arguments[0].type === 'Literal') {
       return node.arguments[0].value
-    } else if (node.arguments[0].type === 'TemplateLiteral' && node.arguments[0].expressions.length === 0) {
+    } else if (node.arguments[0].type === 'TemplateLiteral') {
       return node.arguments[0].quasis[0].value.cooked
     } else {
     /*
-    * It might be that `require` is called with a variable - `require(myPackage)`,
-    * or with a path that contains one - `require(`./locales/${name}`)`.
+    * It might be that `require` is called with a variable - `require(myPackage)`.
     * Unfortunately supporting that case would be complicated.
     * We just skip the dependency and hope that the check still works.
     */
@@ -624,10 +623,16 @@ export class Parser {
     }
   }
 
+  /** Whether a string continues with something only known at runtime. */
+  static isPartialString (node: any): boolean {
+    return node.type === 'TemplateLiteral' && node.expressions.length > 0
+  }
+
   static registerDependency (
     importPath: string | null,
     source: RawDependencySource,
     dependencies: RawDependencyCollector,
+    partial = false,
   ) {
     if (!importPath) {
       // If there's no importPath, don't register a dependency.
@@ -637,6 +642,7 @@ export class Parser {
     dependencies.add({
       importPath,
       source,
+      ...(partial && { partial }),
     })
   }
 }
