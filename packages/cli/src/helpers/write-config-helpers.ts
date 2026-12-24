@@ -5,16 +5,32 @@ import { namedTypes as n } from 'ast-types'
 
 export function findPropertyByName (ast: any, name: string): recast.types.namedTypes.Property | undefined {
   let node
+  let quoted
   recast.visit(ast, {
     visitProperty (path: any) {
-      // A quoted key is a literal, which has a value instead of a name.
-      if ((path.node.key.name ?? path.node.key.value) === name) {
+      if (path.node.key.name === name) {
         node = path.node
+      } else if (path.node.key.value === name) {
+        quoted = path.node
       }
       return false
     },
   })
-  return node
+  return node ?? quoted
+}
+
+/** The value itself for `value as T`, `value satisfies T`, `<T>value`, `value!` and `(value)`. */
+function unwrap (node: any): any {
+  switch (node?.type) {
+    case 'TSAsExpression':
+    case 'TSSatisfiesExpression':
+    case 'TSTypeAssertion':
+    case 'TSNonNullExpression':
+    case 'ParenthesizedExpression':
+      return unwrap(node.expression)
+    default:
+      return node
+  }
 }
 
 export function addOrReplaceItem (ast: any, node: any, name: string) {
@@ -22,11 +38,12 @@ export function addOrReplaceItem (ast: any, node: any, name: string) {
   if (item) {
     item.value = node.value
   } else {
-    ast.properties.push(node)
+    unwrap(ast).properties.push(node)
   }
 }
 
-export function addItemToArray (ast: any, node: any, name: string) {
+export function addItemToArray (target: any, node: any, name: string) {
+  const ast = unwrap(target)
   if (!n.ObjectExpression.check(ast)) {
     throw new Error('AST node is not an ObjectExpression')
   }
@@ -34,9 +51,10 @@ export function addItemToArray (ast: any, node: any, name: string) {
   const item = findPropertyByName(ast, name)
 
   if (item) {
-    if (n.ArrayExpression.check(item.value)) {
-      item.value.elements = item.value.elements || []
-      item.value.elements.push(node)
+    const array = unwrap(item.value)
+    if (n.ArrayExpression.check(array)) {
+      array.elements = array.elements || []
+      array.elements.push(node)
     } else {
       throw new Error(`Property "${name}" exists but is not an array`)
     }

@@ -35,7 +35,37 @@ describe('editing the Checkly config', () => {
     expect(edit(source.replaceAll('\n', '\r\n'))).toBe(source.replace(before, after))
   })
 
-  it('reports where the config has a syntax error', () => {
-    expect(() => edit('export default {{{')).toThrow('Unexpected token (1:16)')
+  it.each([
+    ['satisfies', '{ a: 1 } satisfies Checks'],
+    ['as', '{ a: 1 } as Checks'],
+    ['a type assertion', '<Checks>{ a: 1 }'],
+    ['parentheses', '({ a: 1 } as Checks)'],
+  ])('adds options to checks with %s', (_, checks) => {
+    const code = edit(`export default { checks: ${checks} }\n`)
+    expect(code.replace(/\s+/g, ' ')).toContain(checks.replace('a: 1', 'a: 1, timeout: 5, tags: ["new"]'))
+  })
+
+  it.each([
+    ['JavaScript', ''],
+    ['TypeScript', 'const x = 1 as number\n'],
+  ])('keeps the code around a new option in %s', (_, start) => {
+    const lines = ['a: (1 + 2) * 3,', 'b: (c ?? \'d\').split(\',\'),', 'e: !(f && g),', 'h: x => ({ y: x }),']
+    const code = edit(`${start}export default {\n  checks: {\n    ${lines.join('\n    ')}\n  },\n}\n`)
+    expect(code).toContain('timeout: 5')
+    for (const line of lines) {
+      expect(code).toContain(line)
+    }
+  })
+
+  it('prefers the unquoted key when both exist', () => {
+    const source = `const config = {\n  ${CHECKS}\n}\nexport const owners = { 'checks': 'everyone' }\n`
+    expect(edit(source)).toBe(source.replace(CHECKS, EDITED))
+  })
+
+  it.each([
+    ['JavaScript', 'export default {\n  a: 1 b: 2,\n}\n', '(2:7)'],
+    ['TypeScript', 'import type { A } from \'a\'\nexport default {\n  a: 1 b: 2,\n}\n', '(3:7)'],
+  ])('reports where a %s config has a syntax error', (_, source, position) => {
+    expect(() => edit(source)).toThrow(position)
   })
 })
