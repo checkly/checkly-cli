@@ -754,7 +754,7 @@ export class PackageFilesResolver {
               resolved.local.push({
                 kind: 'workspace-neighbor',
                 neighbor,
-                importPath: specifier,
+                importPath,
                 sourceFile: resolvedFile,
               })
               found = true
@@ -954,7 +954,7 @@ export class PackageFilesResolver {
               }
             } else {
               // Bare targets are external packages (or workspace neighbors).
-              await resolveWorkspaceOrExternal(target.path, source)
+              await resolveWorkspaceOrExternal(target.path, source, importPath)
             }
           }
         }
@@ -962,7 +962,7 @@ export class PackageFilesResolver {
         continue resolve
       }
 
-      await resolveWorkspaceOrExternal(importPath, source, partial)
+      await resolveWorkspaceOrExternal(importPath, source, importPath, partial)
     }
 
     const requiredNeighbors = new Set<Package>()

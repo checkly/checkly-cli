@@ -5,6 +5,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { PlaywrightConfig } from '../../playwright-config.js'
+import { Err } from '../package-files/result.js'
+import { Package, Workspace } from '../package-files/workspace.js'
 import { Parser } from '../parser.js'
 
 describe('dynamic imports', () => {
@@ -26,9 +28,9 @@ describe('dynamic imports', () => {
     await fs.writeFile(path.join(dir, file), content)
   }
 
-  async function bundledFiles () {
+  async function bundledFiles (workspace?: Workspace) {
     const config = new PlaywrightConfig(path.join(dir, 'playwright.config.ts'), {})
-    const { files, errors } = await new Parser({ restricted: false }).getFilesAndDependencies(config)
+    const { files, errors } = await new Parser({ restricted: false, workspace }).getFilesAndDependencies(config)
     expect(errors).toEqual([])
     return files.map(({ filePath }) => path.basename(filePath))
   }
@@ -79,6 +81,35 @@ describe('dynamic imports', () => {
     await write('local.ts', `import './secrets'`)
 
     await expect(bundledFiles()).rejects.toThrow('secrets')
+  })
+
+  describe('of a workspace package behind an alias', () => {
+    let workspace: Workspace
+
+    beforeEach(async () => {
+      await fs.mkdir(path.join(dir, 'shared'))
+      await write('package.json', JSON.stringify({ name: 'root', imports: { '#shared': '@org/shared' } }))
+      await write('shared/package.json', JSON.stringify({ name: '@org/shared', main: './main.js' }))
+      await write('shared/main.js', `require('./generated')`)
+      workspace = new Workspace({
+        root: new Package({ name: 'root', path: dir }),
+        packages: [new Package({ name: '@org/shared', path: path.join(dir, 'shared') })],
+        lockfile: Err(new Error('no lockfile')),
+        configFile: Err(new Error('no config file')),
+      })
+    })
+
+    it('ignores what is missing in the package', async () => {
+      await write('a.spec.ts', `if (process.env.LOCAL) await import('#shared')`)
+
+      expect(await bundledFiles(workspace)).toContain('main.js')
+    })
+
+    it('reports what is missing if the package is also required', async () => {
+      await write('a.spec.ts', `require('#shared'); import('@org/shared')`)
+
+      await expect(bundledFiles(workspace)).rejects.toThrow('generated')
+    })
   })
 
   it('leaves dynamic imports of browser checks alone', async () => {
