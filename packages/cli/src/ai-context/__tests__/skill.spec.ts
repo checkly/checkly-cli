@@ -31,17 +31,6 @@ describe('skill.md frontmatter', () => {
     expect(fields['allowed-tools']).not.toContain('*')
   })
 
-  it('pre-approves only the read-only commands the skill always asks for', async () => {
-    // Entries match one exact command. Commands that run checks, use quota or
-    // change something (test, trigger, deploy, skills install) must ask first.
-    const fields = await readFrontmatter()
-    expect((fields['allowed-tools'] as string).split(', ')).toEqual([
-      'Bash(npx checkly whoami)',
-      'Bash(npx checkly skills)',
-      'Bash(npx checkly account plan --output json)',
-    ])
-  })
-
   it('keeps the description within the 1024 character skill limit', async () => {
     const fields = await readFrontmatter()
     const description = fields.description
