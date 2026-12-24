@@ -224,7 +224,7 @@ export type RawDependency = {
   source: RawDependencySource
   /**
    * The file may do without this dependency, e.g. an `import()` in a branch
-   * that only runs locally. It is bundled when found and ignored otherwise.
+   * that only runs locally.
    */
   optional?: boolean
 }
@@ -760,14 +760,7 @@ export class PackageFilesResolver {
     }
 
     resolve:
-    for (const { importPath, source, optional } of dependencies) {
-      // Restricted checks fail on packages the runtime does not have, which an
-      // optional dependency must not cause.
-      if (optional && this.restricted) {
-        debug('Skipping optional dependency %s', importPath)
-        continue resolve
-      }
-
+    for (const { importPath, source } of dependencies) {
       if (isBuiltinPath(importPath)) {
         debug('Found built-in %s', importPath)
         resolved.external.push({
@@ -805,12 +798,10 @@ export class PackageFilesResolver {
           }
         }
         debug('Failed to find local file %s', importPath)
-        if (!optional) {
-          resolved.missing.push({
-            importPath,
-            filePath: relativeDepPath,
-          })
-        }
+        resolved.missing.push({
+          importPath,
+          filePath: relativeDepPath,
+        })
         continue resolve
       }
 
@@ -933,12 +924,10 @@ export class PackageFilesResolver {
                 }
               } else {
                 debug('Failed to find subpath imports file %s', relativeDepPath)
-                if (!optional) {
-                  resolved.missing.push({
-                    importPath,
-                    filePath: relativeDepPath,
-                  })
-                }
+                resolved.missing.push({
+                  importPath,
+                  filePath: relativeDepPath,
+                })
               }
             } else {
               // Bare targets are external packages (or workspace neighbors).

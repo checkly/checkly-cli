@@ -59,6 +59,28 @@ describe('dynamic imports', () => {
     expect(await bundledFiles()).toEqual(['a.spec.ts', 'package.json', 'playwright.config.ts'])
   })
 
+  it.each([
+    ['a missing import', `import './secrets'`],
+    ['a syntax error', 'const = 1'],
+  ])('bundles a dynamically imported file with %s', async (_, content) => {
+    await write('a.spec.ts', `if (process.env.LOCAL) await import('./local')`)
+    await write('local.ts', `import './broken'`)
+    await write('broken.ts', content)
+
+    expect(await bundledFiles()).toEqual(expect.arrayContaining(['local.ts', 'broken.ts']))
+  })
+
+  it.each([
+    [`await import('./local'); import './local'`, ''],
+    [`await import('./local')`, `import './local'`],
+  ])('reports missing files of a file that is also imported statically: %s, %s', async (first, second) => {
+    await write('a.spec.ts', first)
+    await write('b.spec.ts', second)
+    await write('local.ts', `import './secrets'`)
+
+    await expect(bundledFiles()).rejects.toThrow('secrets')
+  })
+
   it('leaves dynamic imports of browser checks alone', async () => {
     await write('a.check.ts', `if (process.env.LOCAL) { await import('some-package'); await import('./helper') }`)
 
