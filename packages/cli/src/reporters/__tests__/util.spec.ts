@@ -66,6 +66,13 @@ describe('formatCheckResult()', () => {
       expect(stripAnsi(formatCheckResult(apiCheckResult)))
         .toMatchSnapshot('api-check-result-assertions-format')
     })
+    it.each([undefined, null])('formats the logs of an API Check result when the others are %s', missing => {
+      const line = { time: 1, level: 'INFO', msg: 'the only line' }
+      for (const phase of ['setup', 'request', 'teardown']) {
+        const logs = { setup: missing, request: missing, teardown: missing, [phase]: [line] }
+        expect(stripAnsi(formatCheckResult({ ...apiCheckResult, logs }))).toContain('the only line')
+      }
+    })
     it('formats an API Check result with setup & teardown logs', () => {
       const basicApiCheckResult = { ...apiCheckResult }
       basicApiCheckResult.checkRunData.assertions = []
