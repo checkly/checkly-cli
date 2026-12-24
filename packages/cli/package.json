@@ -27,8 +27,10 @@
     "prepare:dist": "tsc --build",
     "prepare": "pnpm run clean && pnpm run prepare:dist && pnpm run prepare:ai-context",
     "test": "pnpm pack && pnpm run test:types && vitest --run",
+    "test:ci": "pnpm pack --ignore-scripts && pnpm run test:types && vitest --run",
     "test:types": "tsc -p tsconfig.type-tests.json --noEmit",
     "test:e2e": "pnpm pack && cross-env NODE_CONFIG_DIR=./e2e/config vitest --run -c ./vitest.config.e2e.mts",
+    "test:e2e:ci": "pnpm pack --ignore-scripts && cross-env NODE_CONFIG_DIR=./e2e/config vitest --run -c ./vitest.config.e2e.mts",
     "test:e2e:local": "cross-env CHECKLY_BASE_URL=http://localhost:3000  CHECKLY_ENV=local pnpm run test:e2e",
     "watch": "tsc --watch"
   },
