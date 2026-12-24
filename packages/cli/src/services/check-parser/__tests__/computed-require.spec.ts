@@ -25,7 +25,7 @@ describe('require() with a computed path', () => {
       supportedNpmModules: [],
       checkUnsupportedModules: true,
     }).parse(entrypoint)
-    return dependencies.map(({ filePath }) => path.posix.basename(filePath))
+    return dependencies.map(({ filePath }) => path.basename(filePath))
   }
 
   it.each(['check.js', 'check.ts'])('does not report a part of the path as missing in %s', async fileName => {
