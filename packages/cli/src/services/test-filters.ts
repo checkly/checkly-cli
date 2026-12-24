@@ -7,9 +7,20 @@ export function filterByCheckNamePattern (checkNamePattern = '', checkName: stri
 
 export function filterByFileNamePattern (filePatterns: Array<string> = [], path: string | undefined) {
   return !!filePatterns.find(filePattern => {
-    const re = new RegExp(filePattern)
-    return re.test(path as any) || isPathOf(filePattern, path)
+    return isPathOf(filePattern, path) || fileNameRegExp(filePattern)?.test(path as any)
   })
+}
+
+/** Nothing for a path such as `src/[user-id]/a.check.ts`, which is no valid regular expression. */
+function fileNameRegExp (filePattern: string): RegExp | undefined {
+  try {
+    return new RegExp(filePattern)
+  } catch (err) {
+    if (/[\\/]/.test(filePattern)) {
+      return undefined
+    }
+    throw err
+  }
 }
 
 /**
