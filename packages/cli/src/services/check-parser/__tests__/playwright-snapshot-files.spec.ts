@@ -77,6 +77,16 @@ describe('PlaywrightConfigExpander snapshots', () => {
     expect(found).not.toContain('tests/sub/unused.ts')
   })
 
+  it.each([
+    [undefined, 'tests/a.spec.ts-snapshots/generated-linux.ts'],
+    ['{testFileDir}/__shots__/{arg}{ext}', 'tests/__shots__/generated.js'],
+  ])('finds snapshots of generated code with the template %s', async (snapshotPathTemplate, snapshot) => {
+    const template = snapshotPathTemplate && `{testDir}/${snapshotPathTemplate}`
+    const config = { testDir: 'tests', snapshotPathTemplate: template }
+
+    expect(await findFiles(config, ['tests/a.spec.ts', snapshot])).toContain(snapshot)
+  })
+
   it('warns about snapshots outside the bundle root', async () => {
     const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
     const outside = path.join(path.dirname(root), `${path.basename(root)}-outside`)

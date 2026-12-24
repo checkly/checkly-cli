@@ -58,9 +58,10 @@ export class PlaywrightConfigExpander {
         found.add(file)
         const snapshotGlobs = project.getSnapshotPath(file).map(snapshotPath => pathToPosix(snapshotPath))
         const snapshots = await findFilesWithPattern(project.testDir, snapshotGlobs, ignoredFiles)
+        const codeDirs = [path.dirname(file), project.testDir, project.configDir]
         for (const snapshot of snapshots) {
           // A template such as `{testFileDir}/{arg}{ext}` also matches the code next to the tests.
-          if (SOURCE_FILE.test(snapshot)) {
+          if (SOURCE_FILE.test(snapshot) && codeDirs.includes(path.dirname(snapshot))) {
             continue
           }
           if (snapshot.startsWith(project.snapshotDir + path.sep)) {
