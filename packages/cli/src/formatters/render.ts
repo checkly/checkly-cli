@@ -63,7 +63,8 @@ export function timeAgo (dateStr: string): string {
   const now = Date.now()
   const then = new Date(dateStr).getTime()
   const diffMs = now - then
-  const diffSec = Math.floor(diffMs / 1000)
+  // Not negative when the local clock is behind the server's.
+  const diffSec = Math.max(0, Math.floor(diffMs / 1000))
 
   if (diffSec < 60) return `${diffSec}s ago`
   const diffMin = Math.floor(diffSec / 60)
@@ -105,16 +106,21 @@ export function resolveResultStatus (
   return chalk.green(label)
 }
 
+/** The start of the text, without cutting a character such as an emoji in half. */
+export function sliceText (text: string, length: number): string {
+  return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, '')
+}
+
 export function truncateError (msg: string, maxLen: number): string {
   const clean = stripAnsi(msg).replace(/\n/g, ' ').replace(/\s+/g, ' ').trim()
   if (clean.length <= maxLen) return clean
-  return clean.substring(0, maxLen - 1) + '…'
+  return sliceText(clean, maxLen - 1) + '…'
 }
 
 export function truncateSingleLine (text: string, max: number): string {
   const singleLine = text.replace(/\s+/g, ' ').trim()
   if (singleLine.length <= max) return singleLine
-  return singleLine.slice(0, max - 3) + '...'
+  return sliceText(singleLine, max - 3) + '...'
 }
 
 // --- Typed field/column definitions ---
