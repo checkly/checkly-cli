@@ -106,7 +106,7 @@ export function resolveResultStatus (
   return chalk.green(label)
 }
 
-/** The start of the text, without cutting a character such as an emoji in half. */
+/** The start of the text, without leaving half of a surrogate pair (as in emoji) at the end. */
 export function sliceText (text: string, length: number): string {
   return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, '')
 }
