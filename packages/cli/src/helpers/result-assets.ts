@@ -106,7 +106,8 @@ export async function fetchAssetManifest (
   // The API only knows patterns, so it does not find `shot[1].png` by its own
   // name. A `?` stands for any character, including the special one.
   const name = filters?.name?.replace(/^#|[[\]]/g, '?')
-  if (manifest.assets.length > 0 || name === filters?.name) {
+  const isPattern = /[*?]/.test(filters?.name ?? '')
+  if (manifest.assets.length > 0 || isPattern || name === filters?.name) {
     return manifest
   }
   return requestAssetManifest(source, { ...filters, name })

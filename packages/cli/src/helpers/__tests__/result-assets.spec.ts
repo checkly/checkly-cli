@@ -39,6 +39,20 @@ describe('selecting an asset by name', () => {
     expect(api.assetManifests.getForCheckResult).toHaveBeenCalledTimes(1)
   })
 
+  it('does not ask again for a pattern that finds nothing', async () => {
+    expect(await find('shot[3]*')).toEqual([])
+    expect(api.assetManifests.getForCheckResult).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks for a full name when two folders contain the same file name', () => {
+    const duplicates = ['a/s[1].png', 'b/s[1].png'].map(entryName => (
+      { ...assets[0], name: 's[1].png', archive: { entryName } } as AssetManifestEntry
+    ))
+    expect(filterAssetsBySelector(duplicates, 's[1].png')).toEqual(duplicates)
+    expect(() => selectAssets(duplicates, { asset: 's[1].png' })).toThrow('matches multiple assets')
+    expect(selectAssets(duplicates, { asset: 'b/s[1].png' })).toEqual([duplicates[1]])
+  })
+
   it('finds nothing for an unknown name', async () => {
     expect(await find('shot[3].png')).toEqual([])
     expect(await find('unknown.png')).toEqual([])
