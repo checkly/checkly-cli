@@ -206,6 +206,7 @@ export default class Api extends AuthCommand {
     }
 
     if (response.status >= 400) {
+      await flushStdout()
       this.exit(1)
     }
   }
@@ -241,6 +242,14 @@ export default class Api extends AuthCommand {
 function writeBody (data: Buffer): Promise<void> {
   return new Promise((resolve, reject) => {
     process.stdout.write(data, error => error ? reject(error) : resolve())
+  })
+}
+
+// Exiting drops whatever a pipe has not taken yet, and it only holds so much.
+// A write calls back once all earlier output is through, or has failed.
+function flushStdout (): Promise<void> {
+  return new Promise(resolve => {
+    process.stdout.write('', () => resolve())
   })
 }
 
