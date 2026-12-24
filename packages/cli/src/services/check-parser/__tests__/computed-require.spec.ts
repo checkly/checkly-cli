@@ -38,6 +38,12 @@ describe('require() with a computed path', () => {
     ].join('\n'))).toEqual(['helper.js'])
   })
 
+  it('does not report a part of an alias as missing', async () => {
+    await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ imports: { '#locales/*': './locales/*.json' } }))
+
+    expect(await parse('check.js', 'require(`#locales/${name}`); require(`./helper`)')).toEqual(['helper.js'])
+  })
+
   it('still bundles what the known part of the path leads to', async () => {
     await fs.writeFile(path.join(root, 'locales', 'index.js'), 'require("./en.json")')
 
