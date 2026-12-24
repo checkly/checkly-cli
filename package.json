@@ -11,6 +11,7 @@
     "prepare": "pnpm exec simple-git-hooks",
     "sync:skills": "rimraf skills && cp -r packages/cli/dist/ai-context/public-skills/. skills",
     "test": "pnpm -r run test",
+    "test:ci": "pnpm -r run test:ci",
     "test:e2e": "pnpm -r run test:e2e",
     "test:scripts": "node --test 'scripts/*.test.mjs'"
   },
