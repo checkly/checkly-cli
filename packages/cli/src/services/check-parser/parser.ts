@@ -531,6 +531,9 @@ export class Parser {
         const requireStringArg = Parser.getRequireStringArg(node)
         Parser.registerDependency(requireStringArg, 'require', dependencies)
       },
+      ImportExpression (node: any) {
+        Parser.registerDependency(Parser.getStringValue(node.source), 'import', dependencies, true)
+      },
       ImportDeclaration (node: any) {
         if (node.source.type !== 'Literal') return
         Parser.registerDependency(node.source.value, 'import', dependencies)
@@ -555,6 +558,17 @@ export class Parser {
         if (!Parser.isRequireExpression(node)) return
         const requireStringArg = Parser.getRequireStringArg(node)
         Parser.registerDependency(requireStringArg, 'require', dependencies)
+      },
+      ImportExpression (node: any) {
+        Parser.registerDependency(Parser.getStringValue(node.source), 'import', dependencies, true)
+      },
+      // `import x = require('y')`
+      TSImportEqualsDeclaration (node: any) {
+        if (node.importKind === 'type') return
+        if (node.moduleReference.type !== 'TSExternalModuleReference') return
+        Parser.registerDependency(
+          Parser.getStringValue(node.moduleReference.expression), 'require', dependencies, true,
+        )
       },
       ImportDeclaration (node: any) {
         // `import type` is erased when the check is transpiled, so the file never runs.
@@ -623,10 +637,22 @@ export class Parser {
     }
   }
 
+  /** The value of a plain string, or null for anything only known at runtime. */
+  static getStringValue (node: any): string | null {
+    if (node.type === 'Literal' && typeof node.value === 'string') {
+      return node.value
+    }
+    if (node.type === 'TemplateLiteral' && node.expressions.length === 0) {
+      return node.quasis[0].value.cooked
+    }
+    return null
+  }
+
   static registerDependency (
     importPath: string | null,
     source: RawDependencySource,
     dependencies: RawDependencyCollector,
+    optional?: boolean,
   ) {
     if (!importPath) {
       // If there's no importPath, don't register a dependency.
@@ -636,6 +662,7 @@ export class Parser {
     dependencies.add({
       importPath,
       source,
+      ...(optional && { optional }),
     })
   }
 }

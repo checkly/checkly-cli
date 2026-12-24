@@ -222,6 +222,11 @@ export type RawDependencySource = 'require' | 'import'
 export type RawDependency = {
   importPath: string
   source: RawDependencySource
+  /**
+   * The file may do without this dependency, e.g. an `import()` in a branch
+   * that only runs locally. It is bundled when found and ignored otherwise.
+   */
+  optional?: boolean
 }
 
 type WorkspaceRootPackageJsonFileLocalDependency = {
@@ -755,7 +760,14 @@ export class PackageFilesResolver {
     }
 
     resolve:
-    for (const { importPath, source } of dependencies) {
+    for (const { importPath, source, optional } of dependencies) {
+      // Restricted checks fail on packages the runtime does not have, which an
+      // optional dependency must not cause.
+      if (optional && this.restricted) {
+        debug('Skipping optional dependency %s', importPath)
+        continue resolve
+      }
+
       if (isBuiltinPath(importPath)) {
         debug('Found built-in %s', importPath)
         resolved.external.push({
@@ -793,10 +805,12 @@ export class PackageFilesResolver {
           }
         }
         debug('Failed to find local file %s', importPath)
-        resolved.missing.push({
-          importPath,
-          filePath: relativeDepPath,
-        })
+        if (!optional) {
+          resolved.missing.push({
+            importPath,
+            filePath: relativeDepPath,
+          })
+        }
         continue resolve
       }
 
@@ -919,10 +933,12 @@ export class PackageFilesResolver {
                 }
               } else {
                 debug('Failed to find subpath imports file %s', relativeDepPath)
-                resolved.missing.push({
-                  importPath,
-                  filePath: relativeDepPath,
-                })
+                if (!optional) {
+                  resolved.missing.push({
+                    importPath,
+                    filePath: relativeDepPath,
+                  })
+                }
               }
             } else {
               // Bare targets are external packages (or workspace neighbors).
