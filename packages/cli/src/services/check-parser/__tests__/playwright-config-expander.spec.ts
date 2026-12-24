@@ -57,6 +57,7 @@ describe('PlaywrightConfigExpander', () => {
     await fs.mkdir(path.join(root, 'src'))
     await fs.writeFile(path.join(root, 'a.spec.ts'), '')
     await fs.writeFile(path.join(root, 'src', 'button.test.tsx'), '')
+    await fs.writeFile(path.join(root, 'src', 'format.test.ts'), '')
 
     const config = new PlaywrightConfig(path.join(root, 'playwright.config.ts'), options)
     const files = await new PlaywrightConfigExpander().findTestFiles(config, { bundleRoot: root })
