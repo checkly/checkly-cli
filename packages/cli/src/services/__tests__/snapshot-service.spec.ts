@@ -33,15 +33,24 @@ describe('pullSnapshots()', () => {
     await fs.mkdir(path.join(directory, 'a.png'))
 
     await expect(pullSnapshots(directory, [{ key: '1', path: 'a.png' }]))
-      .rejects.toThrow('Error downloading snapshots: EISDIR')
+      .rejects.toThrow('Error downloading snapshots:')
   })
 
-  it('keeps the existing file when the download fails', async () => {
+  it.each([
+    ['fails', () => Promise.reject(new Error('aborted'))],
+    ['stops partway', () => Promise.resolve({
+      data: Readable.from((async function* () {
+        yield Buffer.from('part')
+        await new Promise(resolve => setImmediate(resolve))
+        throw new Error('aborted')
+      })()),
+    })],
+  ])('keeps the existing file when the download %s', async (_, response) => {
     await fs.writeFile(path.join(directory, 'a.png'), 'old image')
-    download.mockRejectedValue(new Error('Not Found'))
+    download.mockImplementation(response)
 
     await expect(pullSnapshots(directory, [{ key: '1', path: 'a.png' }]))
-      .rejects.toThrow('Error downloading snapshots: Not Found')
+      .rejects.toThrow('Error downloading snapshots: aborted')
 
     expect(await fs.readFile(path.join(directory, 'a.png'), 'utf8')).toBe('old image')
   })

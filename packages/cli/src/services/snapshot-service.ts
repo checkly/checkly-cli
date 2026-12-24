@@ -1,7 +1,7 @@
 import * as fsAsync from 'node:fs/promises'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import * as stream from 'node:stream/promises'
+import { buffer } from 'node:stream/consumers'
 
 import PQueue from 'p-queue'
 
@@ -69,7 +69,8 @@ export async function pullSnapshots (basePath: string, snapshots?: Snapshot[] | 
       }
       await fsAsync.mkdir(path.dirname(fullPath), { recursive: true })
       const { data: contentStream } = await checklyStorage.download(snapshot.key)
-      await stream.pipeline(contentStream, fs.createWriteStream(fullPath))
+      // Downloaded in full first, so that a download that fails partway leaves the existing file alone.
+      await fsAsync.writeFile(fullPath, await buffer(contentStream))
     }
   } catch (err: any) {
     throw new Error(`Error downloading snapshots: ${err.message}`, { cause: err })
