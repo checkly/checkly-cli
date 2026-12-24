@@ -576,7 +576,7 @@ export class Parser {
         Parser.registerDependency(requireStringArg, 'require', dependencies)
       },
       ImportExpression (node: any) {
-        Parser.registerDependency(Parser.getStringValue(node.source), 'import', dependencies, true)
+        Parser.registerDependency(Parser.getStringValue(node.source), 'import', dependencies, { optional: true })
       },
       ImportDeclaration (node: any) {
         if (node.source.type !== 'Literal') return
@@ -604,14 +604,14 @@ export class Parser {
         Parser.registerDependency(requireStringArg, 'require', dependencies)
       },
       ImportExpression (node: any) {
-        Parser.registerDependency(Parser.getStringValue(node.source), 'import', dependencies, true)
+        Parser.registerDependency(Parser.getStringValue(node.source), 'import', dependencies, { optional: true })
       },
       // `import x = require('y')`
       TSImportEqualsDeclaration (node: any) {
         if (node.importKind === 'type') return
         if (node.moduleReference.type !== 'TSExternalModuleReference') return
         Parser.registerDependency(
-          Parser.getStringValue(node.moduleReference.expression), 'require', dependencies, true,
+          Parser.getStringValue(node.moduleReference.expression), 'require', dependencies, { optional: true },
         )
       },
       ImportDeclaration (node: any) {
@@ -696,7 +696,7 @@ export class Parser {
     importPath: string | null,
     source: RawDependencySource,
     dependencies: RawDependencyCollector,
-    optional?: boolean,
+    options: Omit<RawDependency, 'importPath' | 'source'> = {},
   ) {
     if (!importPath) {
       // If there's no importPath, don't register a dependency.
@@ -706,7 +706,7 @@ export class Parser {
     dependencies.add({
       importPath,
       source,
-      ...(optional && { optional }),
+      ...options,
     })
   }
 }
