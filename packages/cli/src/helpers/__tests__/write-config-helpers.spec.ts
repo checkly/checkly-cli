@@ -27,12 +27,9 @@ describe('editing the Checkly config', () => {
     ['as', `const config = {\n  ${CHECKS}\n} as const // end\n\nexport default config\n`],
     ['type annotations', `import type { A } from 'a'\n\nconst f = (x: number): A<string> => x!\n`
     + `const s = 'é 🎉' as string\n\nexport default defineConfig<A>({\n  name: f(1),\n  ${CHECKS}\n})\n`],
-    ['a quoted key', `export default defineConfig({\n  ${CHECKS.replace('checks', '\'checks\'')}\n})\n`],
   ])('changes only the given options with %s', (_, source) => {
-    const before = source.includes('\'checks\'') ? CHECKS.replace('checks', '\'checks\'') : CHECKS
-    const after = source.includes('\'checks\'') ? EDITED.replace('checks', '\'checks\'') : EDITED
-    expect(edit(source)).toBe(source.replace(before, after))
-    expect(edit(source.replaceAll('\n', '\r\n'))).toBe(source.replace(before, after))
+    expect(edit(source)).toBe(source.replace(CHECKS, EDITED))
+    expect(edit(source.replaceAll('\n', '\r\n'))).toBe(source.replace(CHECKS, EDITED))
   })
 
   it.each([
@@ -55,11 +52,6 @@ describe('editing the Checkly config', () => {
     for (const line of lines) {
       expect(code).toContain(line)
     }
-  })
-
-  it('prefers the unquoted key when both exist', () => {
-    const source = `const config = {\n  ${CHECKS}\n}\nexport const owners = { 'checks': 'everyone' }\n`
-    expect(edit(source)).toBe(source.replace(CHECKS, EDITED))
   })
 
   it.each([

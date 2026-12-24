@@ -5,18 +5,15 @@ import { namedTypes as n } from 'ast-types'
 
 export function findPropertyByName (ast: any, name: string): recast.types.namedTypes.Property | undefined {
   let node
-  let quoted
   recast.visit(ast, {
     visitProperty (path: any) {
       if (path.node.key.name === name) {
         node = path.node
-      } else if (path.node.key.value === name) {
-        quoted = path.node
       }
       return false
     },
   })
-  return node ?? quoted
+  return node
 }
 
 /** The value itself for `value as T`, `value satisfies T`, `<T>value`, `value!` and `(value)`. */
