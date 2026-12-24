@@ -18,6 +18,7 @@ import {
   renderDetailFields,
   renderAdaptiveTable,
   renderCommandHints,
+  sliceText,
 } from './render.js'
 
 export { formatFrequency, formatCheckType } from './render.js'
@@ -344,7 +345,7 @@ function buildErrorGroupColumns (format: OutputFormat): ColumnDef<ErrorGroup>[] 
         header: 'Error',
         value: eg => {
           const msg = stripAnsi(eg.cleanedErrorMessage).replace(/\n/g, ' ').replace(/\s+/g, ' ').trim()
-          return msg.length > 80 ? msg.substring(0, 79) + '…' : msg
+          return msg.length > 80 ? sliceText(msg, 79) + '…' : msg
         },
       },
       { header: 'First Seen', value: eg => eg.firstSeen },
