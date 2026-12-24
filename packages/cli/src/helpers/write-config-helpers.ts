@@ -7,7 +7,8 @@ export function findPropertyByName (ast: any, name: string): recast.types.namedT
   let node
   recast.visit(ast, {
     visitProperty (path: any) {
-      if (path.node.key.name === name) {
+      // A quoted key is a literal, which has a value instead of a name.
+      if ((path.node.key.name ?? path.node.key.value) === name) {
         node = path.node
       }
       return false
