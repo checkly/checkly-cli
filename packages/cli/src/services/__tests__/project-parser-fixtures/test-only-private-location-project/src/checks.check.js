@@ -19,6 +19,6 @@ new ApiCheck('deployed-check', {
 new ApiCheck('test-only-check', {
   name: 'Test-only check',
   testOnly: true,
-  privateLocations,
+  privateLocations: [...privateLocations, 'test-only-location'],
   request: { method: 'GET', url: 'https://example.com' },
 })
