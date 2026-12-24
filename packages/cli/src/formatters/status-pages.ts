@@ -178,10 +178,13 @@ export function formatCursorPaginationInfo (count: number, nextId: string | null
   return chalk.dim(`${base}`)
 }
 
-export function formatCursorNavigationHints (nextId: string | null): string {
+export function formatCursorNavigationHints (
+  nextId: string | null,
+  listCommand = 'checkly status-pages list',
+): string {
   if (!nextId) return ''
   return renderCommandHints([
-    { label: 'Next page', command: `checkly status-pages list --cursor ${nextId}` },
+    { label: 'Next page', command: `${listCommand} --cursor ${nextId}` },
   ], { gap: 4 })
 }
 
