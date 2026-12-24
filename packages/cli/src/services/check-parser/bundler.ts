@@ -669,6 +669,12 @@ export class Bundler {
   #workspaceContext?: WorkspaceBundleContext
   #files = new Map<string, File>()
   /**
+   * Archive paths by source path. Every Playwright check registers the
+   * project's whole file list, so without this the same paths are computed
+   * again for each check.
+   */
+  #archivePaths = new Map<string, string>()
+  /**
    * Archive paths of manifests a finalize-time rewrite replaced — package
    * pruning (`bundle.packages.prune`) or the patch filtering. Unlike a
    * synthesized member manifest, a rewritten manifest has an on-disk original,
@@ -802,12 +808,26 @@ export class Bundler {
     return this.#files.size === 0
   }
 
+  #archivePath (file: File): string {
+    // A file that carries its own archive path can share its source path with
+    // others, so it must not go through the lookup.
+    if (file.physical && file.archivePath !== undefined) {
+      return file.archivePath
+    }
+    let result = this.#archivePaths.get(file.filePath)
+    if (result === undefined) {
+      result = archivePath(file, this.#stripPrefix)
+      this.#archivePaths.set(file.filePath, result)
+    }
+    return result
+  }
+
   registerFiles (...files: File[]): void {
     for (const newFile of files) {
       // Keyed by archive path, not source path: one source file can be archived
       // at more than one path (a package reached through two symlinks), and
       // keying by source would silently drop all but one of them.
-      const key = archivePath(newFile, this.#stripPrefix)
+      const key = this.#archivePath(newFile)
 
       const existingFile = this.#files.get(key)
       if (existingFile) {
