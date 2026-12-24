@@ -737,7 +737,12 @@ export class PackageFilesResolver {
     // when one provides the files, otherwise record it as an external
     // dependency. Shared by ordinary specifiers and by bare targets produced
     // by a package.json `imports` mapping.
-    const resolveWorkspaceOrExternal = async (specifier: string, source: RawDependencySource, partial?: boolean) => {
+    const resolveWorkspaceOrExternal = async (
+      specifier: string,
+      source: RawDependencySource,
+      importPath = specifier,
+      partial?: boolean,
+    ) => {
       if (this.workspace) {
         const { name, path: exportPath } = splitExternalPath(specifier)
         const neighbor = this.workspace.memberByName(name)
