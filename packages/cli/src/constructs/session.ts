@@ -7,6 +7,7 @@ import { CheckConfigDefaults } from '../services/checkly-config-loader.js'
 import { type EngineDetectionResult } from '../services/engine-detector.js'
 import { Parser } from '../services/check-parser/parser.js'
 import { Construct } from './construct.js'
+import { sessionAccount } from './session-account.js'
 import { PrivateLocationApi } from '../rest/private-locations.js'
 import type { Account } from '../rest/accounts.js'
 import {
@@ -129,7 +130,14 @@ export class Session {
    * The authenticated account, for constructs that validate against it.
    * Undefined when the command does not authenticate.
    */
-  static account?: Account
+  static get account (): Account | undefined {
+    return sessionAccount.current
+  }
+
+  static set account (account: Account | undefined) {
+    sessionAccount.current = account
+  }
+
   static privateLocations: PrivateLocationApi[]
   static parsers = new Map<string, Parser>()
   static playwrightProjectBundler?: PlaywrightProjectBundler
