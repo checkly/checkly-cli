@@ -221,12 +221,12 @@ export type RawDependencySource = 'require' | 'import'
 
 export type RawDependency = {
   importPath: string
-  source: RawDependencySource
   /**
    * Only the start of the path is known, as in `require(`./locales/${name}`)`.
    * What it leads to is bundled, but nothing can be said if that is nothing.
    */
   partial?: boolean
+  source: RawDependencySource
 }
 
 type WorkspaceRootPackageJsonFileLocalDependency = {
