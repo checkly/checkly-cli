@@ -1,6 +1,8 @@
 import { existsSync, realpathSync } from 'node:fs'
 import * as path from 'node:path'
 
+import { escape } from 'glob'
+
 /**
  * Resolves a config-relative path and canonicalizes it through any symlinks.
  *
@@ -45,34 +47,73 @@ function parseBrowsers (config: any) {
   return browsers
 }
 
+/** The name as Playwright writes it in snapshot paths, e.g. `Mobile-Chrome` for `Mobile Chrome`. */
+function sanitizeProjectName (name = '') {
+  // eslint-disable-next-line no-control-regex
+  return name.replace(/[\x00-\x2C\x2E-\x2F\x3A-\x40\x5B-\x60\x7B-\x7F]+/g, '-')
+}
+
+/** Stand-ins for the wildcards, as they cannot be part of a path. */
+const ANY = '\0'
+const ANY_DIRECTORY = '\0\0'
+
+/**
+ * Globs that match the snapshots of a test file. The replacements are the ones
+ * Playwright makes, except for the parts only known once a test runs.
+ */
 function buildSnapshotTemplates (config: PlaywrightConfig | PlaywrightProject, filePath: string) {
   const fileRelativePath = path.relative(config.testDir, filePath)
   const parsed = path.parse(fileRelativePath)
+  const projectName = sanitizeProjectName(config.projectName)
   return Array.from(config.snapshotTemplates).map(template => {
-    return template
+    const snapshotPath = template
+      // A snapshot name can contain directories: `toHaveScreenshot(['menu', 'open.png'])`. Only
+      // followed in a directory of the test file, as others may hold more than snapshots.
+      .replace(/(\{.?testFile(?:Path|Name|BaseName)\}.*\/)(\{arg\})/, `$1${ANY_DIRECTORY}/$2`)
       .replace(/\{(.)?testDir\}/g, '$1' + config.testDir)
       .replace(/\{(.)?snapshotDir\}/g, '$1' + config.snapshotDir)
       .replace(/\{(.)?testFileDir\}/g, '$1' + parsed.dir)
       .replace(/\{(.)?platform\}/g, '$1' + config.platform)
-      .replace(/\{(.)?projectName\}/g, config.projectName)
-      .replace(/\{(.)?testName\}/g, '$1' + '*')
+      .replace(/\{(.)?projectName\}/g, projectName ? '$1' + projectName : '')
+      .replace(/\{(.)?testName\}/g, '$1' + ANY)
+      .replace(/\{(.)?testFileBaseName\}/g, '$1' + parsed.name)
       .replace(/\{(.)?testFileName\}/g, '$1' + parsed.base)
       .replace(/\{(.)?testFilePath\}/g, '$1' + fileRelativePath)
-      .replace(/\{(.)?arg\}/g, '$1' + '*')
-      .replace(/\{(.)?ext\}/g, '$1' + '.*')
+      .replace(/\{(.)?arg\}/g, '$1' + ANY)
+      .replace(/\{(.)?snapshotSuffix\}/g, '$1' + config.platform)
+      .replace(/\{(.)?ext\}/g, '$1.' + ANY)
+    // Escaped so that a directory such as `[id]` matches only itself; with brackets
+    // rather than backslashes, which are path separators on Windows.
+    return escape(path.resolve(config.configDir, snapshotPath), { windowsPathsNoEscape: true })
+      .replaceAll(ANY_DIRECTORY, '**')
+      .replaceAll(ANY, '*')
   })
 }
 
 const DEFAULT_SNAPSHOT_TEMPLATE = '{snapshotDir}/{testFilePath}-snapshots/{arg}{ext}'
 
+/** The paths snapshots can have. The `expect` templates only apply to screenshots and ARIA snapshots. */
+function collectSnapshotTemplates (snapshotPathTemplate: string | undefined, expect: any) {
+  return new Set<string>([
+    snapshotPathTemplate || DEFAULT_SNAPSHOT_TEMPLATE,
+    expect?.toHaveScreenshot?.pathTemplate,
+    expect?.toMatchAriaSnapshot?.pathTemplate,
+  ].filter(Boolean))
+}
+
 export class PlaywrightConfig {
-  projectName: string
+  projectName?: string
   configFilePath: string
+  configDir: string
   platform: string
   testDir: string
   snapshotDir: string
+  /** Whether `snapshotDir` was set, rather than derived from `testDir`. */
+  hasSnapshotDir: boolean
   testMatch: Set<string | RegExp>
   testIgnore: Array<string | RegExp>
+  snapshotPathTemplate?: string
+  expect: any
   snapshotTemplates: Set<string>
   browsers: Set<string>
   projects?: PlaywrightProject[]
@@ -92,13 +133,13 @@ export class PlaywrightConfig {
 
   constructor (filePath: string, playwrightConfig: any) {
     const dir = path.dirname(filePath)
-    this.projectName = ''
+    this.projectName = playwrightConfig.name
     this.platform = 'linux'
     this.referencedPaths = new Map<string, string>()
     this.testDir = this.reference(dir, playwrightConfig.testDir ?? '.')
-    this.snapshotDir = playwrightConfig.snapshotDir ? this.reference(dir, playwrightConfig.snapshotDir) : this.testDir
+    this.hasSnapshotDir = Boolean(playwrightConfig.snapshotDir)
+    this.snapshotDir = this.hasSnapshotDir ? this.reference(dir, playwrightConfig.snapshotDir) : this.testDir
     this.files = new Set<string>()
-    this.snapshotTemplates = new Set<string>()
     const testMatch = playwrightConfig.testMatch ?? ['**/*.@(spec|test).?(c|m)[jt]s?(x)']
     this.testMatch = new Set<string | RegExp>(Array.isArray(testMatch) ? testMatch : [testMatch])
     this.testIgnore = [playwrightConfig.testIgnore ?? []].flat()
@@ -108,6 +149,8 @@ export class PlaywrightConfig {
     // through a symlink would otherwise be archived beneath a carried link,
     // which forces the link out of the archive.
     this.configFilePath = this.reference(dir, path.basename(filePath))
+    // Not that of `configFilePath`, as the file itself may be a symlink.
+    this.configDir = canonicalize(dir)
     if (playwrightConfig.tsconfig) {
       this.files.add(this.reference(dir, playwrightConfig.tsconfig))
     }
@@ -117,20 +160,9 @@ export class PlaywrightConfig {
       }
     }
 
-    if (playwrightConfig.snapshotPathTemplate) {
-      this.snapshotTemplates.add(playwrightConfig.snapshotPathTemplate)
-    }
-
-    const expect = playwrightConfig.expect
-    if (expect?.toHaveScreenshot?.pathTemplate) {
-      this.snapshotTemplates.add(expect.toHaveScreenshot.pathTemplate)
-    }
-    if (expect?.toMatchAriaSnapshot?.pathTemplate) {
-      this.snapshotTemplates.add(expect.toMatchAriaSnapshot.pathTemplate)
-    }
-    if (this.snapshotTemplates.size === 0) {
-      this.snapshotTemplates.add(DEFAULT_SNAPSHOT_TEMPLATE)
-    }
+    this.snapshotPathTemplate = playwrightConfig.snapshotPathTemplate
+    this.expect = playwrightConfig.expect
+    this.snapshotTemplates = collectSnapshotTemplates(this.snapshotPathTemplate, this.expect)
 
     this.browsers = parseBrowsers(playwrightConfig)
 
@@ -163,20 +195,18 @@ export class PlaywrightConfig {
 }
 
 export class PlaywrightProject {
-  projectName: string
+  projectName?: string
+  configDir: string
   platform: string
   testDir: string
   snapshotDir: string
   testMatch: Set<string | RegExp>
   testIgnore: Array<string | RegExp>
-  expect: any
   snapshotTemplates: Set<string>
   browsers: Set<string>
-  // playwrightConfig is the enclosing PlaywrightConfig instance; typed loosely
-  // because this constructor also probes raw-config fields on it that the class
-  // does not carry (a long-standing quirk this change leaves as-is).
-  constructor (dir: string, playwrightConfig: any, playwrightProject: any) {
-    this.projectName = playwrightProject.name
+  constructor (dir: string, playwrightConfig: PlaywrightConfig, playwrightProject: any) {
+    this.projectName = playwrightProject.name ?? playwrightConfig.projectName
+    this.configDir = playwrightConfig.configDir
     this.platform = 'linux'
     // Project-specific paths are recorded on the parent config, which is where
     // the bundler collects the spellings from.
@@ -185,28 +215,16 @@ export class PlaywrightProject {
       : playwrightConfig.testDir
     this.snapshotDir = playwrightProject.snapshotDir
       ? playwrightConfig.reference(dir, playwrightProject.snapshotDir)
-      : (playwrightConfig.snapshotDir ?? this.testDir)
-    this.snapshotTemplates = new Set<string>()
+      : (playwrightConfig.hasSnapshotDir ? playwrightConfig.snapshotDir : this.testDir)
     const testMatch = playwrightProject.testMatch ?? Array.from(playwrightConfig.testMatch)
     this.testMatch = new Set<string | RegExp>(Array.isArray(testMatch) ? testMatch : [testMatch])
     this.testIgnore = [playwrightProject.testIgnore ?? playwrightConfig.testIgnore].flat()
 
-    const snapshotPathTemplate = playwrightProject.snapshotPathTemplate ?? playwrightConfig.snapshotPathTemplate
-    if (snapshotPathTemplate) {
-      this.snapshotTemplates.add(snapshotPathTemplate)
-    }
-
-    // Check if the project overrides the global expect field
-    const expect = playwrightProject.expect ?? playwrightConfig.expect
-    if (expect?.toHaveScreenshot?.pathTemplate) {
-      this.snapshotTemplates.add(expect.toHaveScreenshot.pathTemplate)
-    }
-    if (expect?.toMatchAriaSnapshot?.pathTemplate) {
-      this.snapshotTemplates.add(expect.toMatchAriaSnapshot.pathTemplate)
-    }
-    if (this.snapshotTemplates.size === 0) {
-      this.snapshotTemplates.add(DEFAULT_SNAPSHOT_TEMPLATE)
-    }
+    this.snapshotTemplates = collectSnapshotTemplates(
+      playwrightProject.snapshotPathTemplate ?? playwrightConfig.snapshotPathTemplate,
+      // Check if the project overrides the global expect field
+      playwrightProject.expect ?? playwrightConfig.expect,
+    )
 
     this.browsers = parseBrowsers(playwrightProject)
   }

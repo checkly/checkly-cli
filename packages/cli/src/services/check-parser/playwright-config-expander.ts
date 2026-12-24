@@ -7,6 +7,8 @@ import { minimatch } from 'minimatch'
 import { findFilesWithPattern, pathToPosix } from '../util.js'
 import { PlaywrightConfig } from '../playwright-config.js'
 
+const SOURCE_FILE = /\.[cm]?[jt]sx?$/
+
 export interface FindTestFilesOptions {
   /**
    * The directory the code bundle is rooted at. When given, discovered paths
@@ -43,6 +45,7 @@ export class PlaywrightConfigExpander {
     // If projects is definited, ignore root settings
     const projects = playwrightConfig.projects ?? [playwrightConfig]
     const found = new Set<string>()
+    const snapshotsAnywhere = new Set<string>()
     // The config file itself travels with the bundle, and its (canonical) path
     // needs the same root-spelling reconciliation as everything else here.
     found.add(playwrightConfig.configFilePath)
@@ -59,12 +62,52 @@ export class PlaywrightConfigExpander {
         found.add(file)
         const snapshotGlobs = project.getSnapshotPath(file).map(snapshotPath => pathToPosix(snapshotPath))
         const snapshots = await findFilesWithPattern(project.testDir, snapshotGlobs, ignoredFiles)
-        if (snapshots.length) {
-          snapshots.forEach(file => found.add(file))
+        const codeDirs = [path.dirname(file), project.testDir, project.configDir]
+        for (const snapshot of snapshots) {
+          // A template such as `{testFileDir}/{arg}{ext}` also matches the code next to the tests.
+          if (SOURCE_FILE.test(snapshot) && codeDirs.includes(path.dirname(snapshot))) {
+            continue
+          }
+          if (snapshot.startsWith(project.snapshotDir + path.sep)) {
+            found.add(snapshot)
+          } else {
+            snapshotsAnywhere.add(snapshot)
+          }
         }
       }
     }
-    return await this.#reconcile(Array.from(found), playwrightConfig, options)
+    return Array.from(new Set([
+      ...await this.#reconcile(Array.from(found), playwrightConfig, options),
+      ...await this.#reconcileSnapshots(Array.from(snapshotsAnywhere), playwrightConfig, options),
+    ]))
+  }
+
+  /** A path template can point outside the bundle root. The tests can still run without those snapshots. */
+  async #reconcileSnapshots (
+    snapshots: string[],
+    playwrightConfig: PlaywrightConfig,
+    options: FindTestFilesOptions,
+  ): Promise<string[]> {
+    try {
+      return await this.#reconcile(snapshots, playwrightConfig, options)
+    } catch {
+      // At least one is outside. Find out which.
+    }
+    const files: string[] = []
+    const outside: string[] = []
+    for (const snapshot of snapshots) {
+      try {
+        files.push(...await this.#reconcile([snapshot], playwrightConfig, options))
+      } catch {
+        outside.push(snapshot)
+      }
+    }
+    if (outside.length > 0) {
+      process.stderr.write(
+        `Warning: skipping ${outside.length} snapshot(s) outside the project's bundle root, e.g. ${outside[0]}\n`,
+      )
+    }
+    return files
   }
 
   /**
