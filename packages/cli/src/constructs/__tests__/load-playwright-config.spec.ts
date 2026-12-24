@@ -42,7 +42,7 @@ describe('Session.loadPlaywrightConfig()', { timeout: 45_000 }, () => {
 
   it.each([
     ['a syntax error', 'export default { testDir: }', 'playwright.config.js'],
-    ['an error the config throws', 'throw new Error("MISSING ENV"); export default {}', 'MISSING ENV'],
+    ['an error the config throws', 'throw new Error("MISSING ENV"); export default {}', 'Error: MISSING ENV'],
     ['a missing import', 'import "./missing.js"; export default {}', 'missing.js'],
   ])('reports %s', async (_, config, message) => {
     const { exitCode, stderr } = await parse('commonjs', config)

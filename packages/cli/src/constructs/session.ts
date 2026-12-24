@@ -260,7 +260,7 @@ export class Session {
     try {
       return await this.loadFile<T>(filePath)
     } catch (err: any) {
-      // Node refuses such a file before running any of it, so it is not run twice.
+      // Node refuses a file with such syntax before running any of it.
       const isModuleSyntaxError = err.cause instanceof SyntaxError
         && /Cannot use import statement|Unexpected token 'export'/.test(err.cause.message)
       if (path.extname(filePath) !== '.js' || !isModuleSyntaxError) {
