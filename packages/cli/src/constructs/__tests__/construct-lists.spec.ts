@@ -192,6 +192,18 @@ describe('lists of constructs', () => {
     expect(await properties(check)).toEqual([])
   })
 
+  it.each(owners.filter(([name]) => !name.startsWith('CheckGroup')))(
+    'does not relate a test-only %s, which is never deployed, to its channels and locations',
+    (_name, create) => {
+      create({
+        testOnly: true,
+        privateLocations: [new PrivateLocation('location', { name: 'Location', slugName: 'location' })],
+        alertChannels: [new EmailAlertChannel('email', { address: 'test@example.com' })],
+      })
+      expect(relations()).toEqual([])
+    },
+  )
+
   it('reports a service of a StatusPage card', async () => {
     const service = new StatusPageService('service', { name: 'Service' })
     const otherPage = new StatusPageV3('other', { name: 'Other', url: 'other' })

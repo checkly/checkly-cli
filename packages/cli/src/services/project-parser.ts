@@ -428,6 +428,11 @@ async function loadAllPrivateLocationsSlugNames (
         throw new Error(`${resource.constructor.name} '${resource.logicalId}' is using a private-location '${sn}' not found in your account. Please, review your configuration and try again.`)
       }
 
+      // a test-only check is never deployed, so nothing may refer to it
+      if (resource instanceof Check && resource.testOnly) {
+        return
+      }
+
       // only create the non member private-location if it wasn't already added
       const privateLocationAlreadyCreated = Object.values(project.data['private-location']).find(pl => pl.physicalId === privateLocation.id)
       let privateLocationLogicalId: string
