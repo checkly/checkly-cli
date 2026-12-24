@@ -2,6 +2,7 @@ import * as path from 'path'
 import * as fs from 'fs/promises'
 import * as fsSync from 'fs'
 import { execFileSync } from 'child_process'
+import { createHash } from 'node:crypto'
 import gitRepoInfo from 'git-repo-info'
 import { parse } from 'dotenv'
 
@@ -362,12 +363,17 @@ export async function findFilesWithPattern (
   return files.sort()
 }
 
-/** Replaces the characters a logical ID may not contain, such as spaces. */
+/**
+ * Replaces the characters a logical ID may not contain, such as spaces. A hash
+ * of the name keeps folders apart that would otherwise get the same ID, since
+ * deploying one project would then replace the other.
+ */
 function toLogicalId (directoryName: string): string {
   if (LOGICAL_ID_PATTERN.test(directoryName)) {
     return directoryName
   }
-  return directoryName.replace(/[^A-Za-z0-9_\-/#.]+/g, '-').replace(/^-+|-+$/g, '') || 'checkly-project'
+  const readable = directoryName.replace(/[^A-Za-z0-9_\-/#.]+/g, '-').replace(/^-+|-+$/g, '') || 'checkly-project'
+  return `${readable.slice(0, 200)}-${createHash('sha256').update(directoryName).digest('hex').slice(0, 8)}`
 }
 
 export function getDefaultChecklyConfig (
