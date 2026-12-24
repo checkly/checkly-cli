@@ -1,4 +1,4 @@
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import * as path from 'node:path'
 
 /**
@@ -22,6 +22,16 @@ function canonicalize (absolute: string) {
   } catch {
     return absolute
   }
+}
+
+/** `./global-setup` for `global-setup.ts` or `global-setup/index.ts`, which Playwright finds too. */
+function withExtension (dir: string, file: string) {
+  if (existsSync(path.resolve(dir, file)) && path.extname(file) !== '') {
+    return file
+  }
+  const candidates = ['', path.sep + 'index'].flatMap(suffix =>
+    ['.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs'].map(extension => file + suffix + extension))
+  return candidates.find(candidate => existsSync(path.resolve(dir, candidate))) ?? file
 }
 
 function parseBrowsers (config: any) {
@@ -103,9 +113,9 @@ export class PlaywrightConfig {
         continue
       }
       if (Array.isArray(definition)) {
-        definition.forEach((file: string) => this.files.add(this.reference(dir, file)))
+        definition.forEach((file: string) => this.files.add(this.reference(dir, withExtension(dir, file))))
       } else {
-        this.files.add(this.reference(dir, definition))
+        this.files.add(this.reference(dir, withExtension(dir, definition)))
       }
     }
 
