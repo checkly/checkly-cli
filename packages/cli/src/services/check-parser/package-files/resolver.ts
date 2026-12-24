@@ -222,6 +222,11 @@ export type RawDependencySource = 'require' | 'import'
 export type RawDependency = {
   importPath: string
   source: RawDependencySource
+  /**
+   * The file may do without this dependency, e.g. an `import()` in a branch
+   * that only runs locally.
+   */
+  optional?: boolean
 }
 
 type WorkspaceRootPackageJsonFileLocalDependency = {
