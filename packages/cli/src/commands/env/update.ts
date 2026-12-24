@@ -1,7 +1,7 @@
 import * as api from '../../rest/api.js'
 import { Flags, Args } from '@oclif/core'
 import { AuthCommand } from '../authCommand.js'
-import { prompt } from '../../helpers/prompts.js'
+import { promptForEnvValue } from '../../helpers/env-value.js'
 
 export default class EnvUpdate extends AuthCommand {
   static hidden = false
@@ -40,11 +40,11 @@ export default class EnvUpdate extends AuthCommand {
     const { locked, secret } = flags
 
     const envVariableName = args.key
-    const envValue = args.value ?? (await prompt({
-      type: 'password',
-      name: 'value',
-      message: `What is the value of ${envVariableName}?`,
-    })).value
+    const envValue = args.value ?? await promptForEnvValue(envVariableName)
+    if (envValue === undefined) {
+      this.error(`No value received for "${envVariableName}". `
+        + 'Pass it as an argument, or pipe it in with a trailing newline.')
+    }
     try {
       await api.environmentVariables.update(envVariableName, envValue, locked, secret)
       this.style.shortSuccess(secret
