@@ -68,10 +68,8 @@ export async function pullSnapshots (basePath: string, snapshots?: Snapshot[] | 
         throw new Error(`Detected invalid snapshot file ${fullPath}`)
       }
       await fsAsync.mkdir(path.dirname(fullPath), { recursive: true })
-      const fileStream = fs.createWriteStream(fullPath)
       const { data: contentStream } = await checklyStorage.download(snapshot.key)
-      contentStream.pipe(fileStream)
-      await stream.finished(contentStream)
+      await stream.pipeline(contentStream, fs.createWriteStream(fullPath))
     }
   } catch (err: any) {
     throw new Error(`Error downloading snapshots: ${err.message}`, { cause: err })
