@@ -48,6 +48,36 @@ describe('PlaywrightConfigExpander', () => {
       .toEqual(expect.arrayContaining([`a.spec.${ext}`, 'helper.js']))
   })
 
+  it.each([
+    ['config', { testIgnore: '**/src/**' }],
+    ['config with a project', { testIgnore: [/src/], projects: [{ name: 'one' }] }],
+    ['project', { projects: [{ name: 'one', testIgnore: ['src/**'] }] }],
+  ])('should leave out tests that the testIgnore of the %s excludes', async (_, options) => {
+    const root = await makeSandbox()
+    await fs.mkdir(path.join(root, 'src'))
+    await fs.writeFile(path.join(root, 'a.spec.ts'), '')
+    await fs.writeFile(path.join(root, 'src', 'button.test.tsx'), '')
+
+    const config = new PlaywrightConfig(path.join(root, 'playwright.config.ts'), options)
+    const files = await new PlaywrightConfigExpander().findTestFiles(config, { bundleRoot: root })
+
+    expect(files).toEqual([path.join(root, 'playwright.config.ts'), path.join(root, 'a.spec.ts')])
+  })
+
+  it('should include the components and style sheets a test imports', async () => {
+    const root = await makeSandbox()
+    await fs.writeFile(path.join(root, 'playwright.config.ts'), 'export default {}')
+    await fs.writeFile(path.join(root, 'a.spec.tsx'), `import { Button } from './button.jsx'`)
+    await fs.writeFile(path.join(root, 'button.jsx'), `import './button.css'`)
+    await fs.writeFile(path.join(root, 'button.css'), '')
+
+    const config = new PlaywrightConfig(path.join(root, 'playwright.config.ts'), {})
+    const { files } = await new Parser({ restricted: false }).getFilesAndDependencies(config)
+
+    expect(files.map(({ filePath }) => path.posix.basename(filePath)))
+      .toEqual(expect.arrayContaining(['a.spec.tsx', 'button.jsx', 'button.css']))
+  })
+
   it('should discover test files through a symlinked testDir', async () => {
     const outer = await makeSandbox()
     const root = path.join(outer, 'proj')

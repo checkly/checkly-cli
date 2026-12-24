@@ -17,7 +17,7 @@ export interface FindTestFilesOptions {
   bundleRoot?: string
 }
 
-/** The extensions Playwright runs tests from. */
+/** The extensions Playwright runs tests from by default, except for unusual ones like `.mtsx`. */
 const TEST_FILE_PATTERN = '**/*.{js,ts,mjs,mts,cjs,cts,jsx,tsx}'
 
 export class PlaywrightConfigExpander {
@@ -51,8 +51,9 @@ export class PlaywrightConfigExpander {
       // Cache the files by test dir
       const files = await this.collectFiles(cachedFiles, project.testDir, ignoredFiles)
       const matcher = this.createFileMatcher(Array.from(project.testMatch))
+      const isIgnored = this.createFileMatcher(project.testIgnore)
       for (const file of files) {
-        if (!matcher(file)) {
+        if (!matcher(file) || isIgnored(file)) {
           continue
         }
         found.add(file)
