@@ -70,6 +70,7 @@ function buildSnapshotTemplates (config: PlaywrightConfig | PlaywrightProject, f
       .replace(/\{(.)?testFileName\}/g, '$1' + parsed.base)
       .replace(/\{(.)?testFilePath\}/g, '$1' + fileRelativePath)
       .replace(/\{(.)?arg\}/g, '$1' + ANY)
+      .replace(/\{(.)?snapshotSuffix\}/g, '$1' + config.platform)
       .replace(/\{(.)?ext\}/g, '$1.' + ANY)
     // Escaped so that a directory such as `[id]` matches only itself; with brackets
     // rather than backslashes, which are path separators on Windows.
@@ -91,12 +92,14 @@ function collectSnapshotTemplates (snapshotPathTemplate: string | undefined, exp
 }
 
 export class PlaywrightConfig {
-  projectName: string
+  projectName?: string
   configFilePath: string
   configDir: string
   platform: string
   testDir: string
   snapshotDir: string
+  /** Whether `snapshotDir` was set, rather than derived from `testDir`. */
+  hasSnapshotDir: boolean
   testMatch: Set<string | RegExp>
   snapshotPathTemplate?: string
   expect: any
@@ -119,11 +122,12 @@ export class PlaywrightConfig {
 
   constructor (filePath: string, playwrightConfig: any) {
     const dir = path.dirname(filePath)
-    this.projectName = ''
+    this.projectName = playwrightConfig.name
     this.platform = 'linux'
     this.referencedPaths = new Map<string, string>()
     this.testDir = this.reference(dir, playwrightConfig.testDir ?? '.')
-    this.snapshotDir = playwrightConfig.snapshotDir ? this.reference(dir, playwrightConfig.snapshotDir) : this.testDir
+    this.hasSnapshotDir = Boolean(playwrightConfig.snapshotDir)
+    this.snapshotDir = this.hasSnapshotDir ? this.reference(dir, playwrightConfig.snapshotDir) : this.testDir
     this.files = new Set<string>()
     const testMatch = playwrightConfig.testMatch ?? ['**/*.@(spec|test).?(c|m)[jt]s?(x)']
     this.testMatch = new Set<string | RegExp>(Array.isArray(testMatch) ? testMatch : [testMatch])
@@ -133,7 +137,8 @@ export class PlaywrightConfig {
     // through a symlink would otherwise be archived beneath a carried link,
     // which forces the link out of the archive.
     this.configFilePath = this.reference(dir, path.basename(filePath))
-    this.configDir = path.dirname(this.configFilePath)
+    // Not that of `configFilePath`, as the file itself may be a symlink.
+    this.configDir = canonicalize(dir)
     const fileDefinitions = ['tsconfig', 'globalSetup', 'globalTeardown']
     for (const fileDefinition of fileDefinitions) {
       const definition = playwrightConfig[fileDefinition]
@@ -191,7 +196,7 @@ export class PlaywrightProject {
   snapshotTemplates: Set<string>
   browsers: Set<string>
   constructor (dir: string, playwrightConfig: PlaywrightConfig, playwrightProject: any) {
-    this.projectName = playwrightProject.name
+    this.projectName = playwrightProject.name ?? playwrightConfig.projectName
     this.configDir = playwrightConfig.configDir
     this.platform = 'linux'
     // Project-specific paths are recorded on the parent config, which is where
@@ -201,7 +206,7 @@ export class PlaywrightProject {
       : playwrightConfig.testDir
     this.snapshotDir = playwrightProject.snapshotDir
       ? playwrightConfig.reference(dir, playwrightProject.snapshotDir)
-      : (playwrightConfig.snapshotDir ?? this.testDir)
+      : (playwrightConfig.hasSnapshotDir ? playwrightConfig.snapshotDir : this.testDir)
     const testMatch = playwrightProject.testMatch ?? Array.from(playwrightConfig.testMatch)
     this.testMatch = new Set<string | RegExp>(Array.isArray(testMatch) ? testMatch : [testMatch])
 

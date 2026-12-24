@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PlaywrightConfig } from '../../playwright-config.js'
 import { PlaywrightConfigExpander } from '../playwright-config-expander.js'
@@ -50,6 +50,47 @@ describe('PlaywrightConfigExpander snapshots', () => {
 
     expect(found).toContain(snapshot)
     expect(found).not.toContain('snapshots/other/a.spec.ts/a.png')
+  })
+
+  it('finds snapshots in the test directory of a project', async () => {
+    const files = ['e2e/a.spec.ts', 'e2e/a.spec.ts-snapshots/a.png']
+
+    expect(await findFiles({ projects: [{ name: 'one', testDir: 'e2e' }] }, files)).toEqual(expect.arrayContaining(files))
+  })
+
+  it('resolves templates next to a config file that is a symlink', async () => {
+    const files = ['a.spec.ts', 'snapshots/a.spec.ts/a.png']
+    await fs.mkdir(path.join(root, 'shared'))
+    await fs.writeFile(path.join(root, 'shared', 'base.ts'), '')
+    await fs.symlink(path.join(root, 'shared', 'base.ts'), path.join(root, 'playwright.config.ts'))
+
+    expect(await findFiles({ snapshotPathTemplate: 'snapshots/{testFilePath}/{arg}{ext}' }, files))
+      .toEqual(expect.arrayContaining(files))
+  })
+
+  it('does not take the code next to a test for a snapshot', async () => {
+    const found = await findFiles({ testDir: 'tests', snapshotPathTemplate: '{testDir}/{testFileDir}/{arg}{ext}' }, [
+      'tests/sub/a.spec.ts', 'tests/sub/a.png', 'tests/sub/unused.ts',
+    ])
+
+    expect(found).toContain('tests/sub/a.png')
+    expect(found).not.toContain('tests/sub/unused.ts')
+  })
+
+  it('warns about snapshots outside the bundle root', async () => {
+    const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    const outside = path.join(path.dirname(root), `${path.basename(root)}-outside`)
+    try {
+      await fs.mkdir(outside)
+      await fs.writeFile(path.join(outside, 'a.png'), '')
+      const snapshotPathTemplate = `../${path.basename(outside)}/{arg}{ext}`
+
+      expect(await findFiles({ snapshotPathTemplate }, ['a.spec.ts'])).toContain('a.spec.ts')
+      expect(write).toHaveBeenCalledWith(expect.stringContaining('skipping 1 snapshot(s)'))
+    } finally {
+      write.mockRestore()
+      await fs.rm(outside, { recursive: true, force: true })
+    }
   })
 
   const template = 'snapshots/{testFileBaseName}/{arg}{ext}'
