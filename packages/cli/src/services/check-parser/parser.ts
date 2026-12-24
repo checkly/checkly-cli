@@ -529,7 +529,7 @@ export class Parser {
       CallExpression (node: Node) {
         if (!Parser.isRequireExpression(node)) return
         const requireStringArg = Parser.getRequireStringArg(node)
-        Parser.registerDependency(requireStringArg, 'require', dependencies, Parser.isPartialString(node.arguments[0]))
+        Parser.registerDependency(requireStringArg, 'require', dependencies, Parser.isPartialRequire(node))
       },
       ImportDeclaration (node: any) {
         if (node.source.type !== 'Literal') return
@@ -554,7 +554,7 @@ export class Parser {
       CallExpression (node: Node) {
         if (!Parser.isRequireExpression(node)) return
         const requireStringArg = Parser.getRequireStringArg(node)
-        Parser.registerDependency(requireStringArg, 'require', dependencies, Parser.isPartialString(node.arguments[0]))
+        Parser.registerDependency(requireStringArg, 'require', dependencies, Parser.isPartialRequire(node))
       },
       ImportDeclaration (node: any) {
         // `import type` is erased when the check is transpiled, so the file never runs.
@@ -623,9 +623,10 @@ export class Parser {
     }
   }
 
-  /** Whether a string continues with something only known at runtime. */
-  static isPartialString (node: any): boolean {
-    return node.type === 'TemplateLiteral' && node.expressions.length > 0
+  /** Whether the path continues with something only known at runtime. */
+  static isPartialRequire (node: any): boolean {
+    const [arg] = node.arguments
+    return arg.type === 'TemplateLiteral' && arg.expressions.length > 0
   }
 
   static registerDependency (
