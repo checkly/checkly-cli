@@ -1,3 +1,5 @@
+import { pathToPosix } from './util.js'
+
 export function filterByCheckNamePattern (checkNamePattern = '', checkName: string) {
   const re = new RegExp(checkNamePattern)
   return re.test(checkName)
@@ -6,8 +8,18 @@ export function filterByCheckNamePattern (checkNamePattern = '', checkName: stri
 export function filterByFileNamePattern (filePatterns: Array<string> = [], path: string | undefined) {
   return !!filePatterns.find(filePattern => {
     const re = new RegExp(filePattern)
-    return re.test(path as any)
+    return re.test(path as any) || isPathOf(filePattern, path)
   })
+}
+
+/**
+ * Whether the pattern, read as a plain path, is the file or a directory it is
+ * in. As a regular expression, `./a.check.ts` or `[id]/a.check.ts` does not
+ * match the file of that name.
+ */
+function isPathOf (filePattern: string, path: string | undefined): boolean {
+  const plainPath = pathToPosix(filePattern).replace(/\/$/, '')
+  return path === plainPath || !!path?.startsWith(`${plainPath}/`)
 }
 
 /** The files a check can be selected by with `checkly test <file>`. */
