@@ -4,8 +4,7 @@ import type { FixtureSandbox, RunOptions } from '../src/testing/fixture-sandbox.
 import { checklyEnv } from './run-checkly'
 
 export async function runTest (fixt: FixtureSandbox, args: string[], options?: RunOptions) {
-  const result = await fixt.run('pnpm', [
-    'checkly',
+  const result = await fixt.runCheckly([
     'test',
     ...args,
   ], {

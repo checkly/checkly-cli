@@ -137,7 +137,7 @@ describe('test', { timeout: 45000 }, () => {
       expect.assertions(5)
       const startedAt = Date.now()
       try {
-        await fixt.run('pnpm', ['checkly', 'test', '--max-failures=1', '--reporter=json'], {
+        await fixt.runCheckly(['test', '--max-failures=1', '--reporter=json'], {
           timeout: 140_000,
           env: checklyEnv(),
         })

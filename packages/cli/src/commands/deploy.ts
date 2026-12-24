@@ -1,4 +1,3 @@
-import { setTimeout } from 'node:timers/promises'
 import * as fs from 'fs/promises'
 import * as api from '../rest/api.js'
 import { Flags } from '@oclif/core'
@@ -1066,7 +1065,6 @@ export default class Deploy extends AuthCommand {
           sources,
         }))
       }
-      await setTimeout(500)
       // The checks Checkly marked with whether it scheduled them; none from an
       // API that predates the marks.
       const markedChecks = data.diff.filter(entry => entry.scheduled !== undefined)

@@ -18,7 +18,7 @@ import { ParseProjectOutput } from '../../commands/debug/parse-project.js'
 const PARSE_TIMEOUT = 180_000
 
 async function parseProject (fixt: FixtureSandbox, ...args: string[]): Promise<ParseProjectOutput> {
-  const result = await fixt.run('pnpm', ['checkly', 'debug', 'parse-project', ...args]).catch(err => err)
+  const result = await fixt.runCheckly(['debug', 'parse-project', ...args]).catch(err => err)
   // The command reports an error it caught as `{ errors }` on stdout and
   // still exits 0, so a payload-less output is a failure too.
   const output = result.exitCode === 0 ? JSON.parse(result.stdout) : undefined

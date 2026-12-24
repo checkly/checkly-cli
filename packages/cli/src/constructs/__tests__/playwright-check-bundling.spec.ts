@@ -426,8 +426,8 @@ describe('PlaywrightCheck', () => {
     it('should bundle members selectively and keep the workspace links resolvable', async () => {
       // DEBUG is scoped to the bundling namespaces so the lockfile-prune
       // skip assertion below can observe the (debug-only) prune activity.
-      const result = await fixt.run('pnpm', [
-        'checkly', 'debug', 'parse-project', '--config', 'packages/c/checkly.config.ts',
+      const result = await fixt.runCheckly([
+        'debug', 'parse-project', '--config', 'packages/c/checkly.config.ts',
       ], { env: { DEBUG: 'checkly:cli:services:check-parser:*' } })
       expect(result.exitCode).toBe(0)
       const output: ParseProjectOutput = JSON.parse(result.stdout)

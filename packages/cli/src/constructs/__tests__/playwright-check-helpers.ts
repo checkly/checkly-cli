@@ -16,8 +16,7 @@ export async function parseProjectWithOptions (
   options: RunOptions,
   ...args: string[]
 ): Promise<ParseProjectOutput & { stderr: string }> {
-  const result = await fixt.run('pnpm', [
-    'checkly',
+  const result = await fixt.runCheckly([
     'debug',
     'parse-project',
     ...args,

@@ -56,7 +56,7 @@ export function runCheckly (
 ) {
   const { apiKey, accountId, cliVersion, promptsInjection, ...runOptions } = options ?? {}
 
-  return fixt.run('pnpm', ['checkly', ...args], {
+  return fixt.runCheckly(args, {
     timeout: 30_000,
     extendEnv: false,
     ...runOptions,

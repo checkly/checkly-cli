@@ -30,7 +30,7 @@ describe('test --retries with a small --timeout', () => {
   it('lets a retrying check finish and shows the retry count', async () => {
     expect.assertions(4)
     try {
-      await fixt.run('pnpm', ['checkly', 'test', '--retries=3', '--timeout=30'], {
+      await fixt.runCheckly(['test', '--retries=3', '--timeout=30'], {
         timeout: 170_000,
         env: checklyEnv(),
       })

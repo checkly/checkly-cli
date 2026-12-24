@@ -190,6 +190,23 @@ export class FixtureSandbox {
     return result
   }
 
+  /**
+   * Runs the installed CLI with node, without the package manager in between,
+   * which takes a few hundred milliseconds of every launch. Use
+   * `run('pnpm', ['checkly', ...])` to cover the way users start the CLI.
+   */
+  async runCheckly (args: string[], options?: RunOptions) {
+    return await this.run(process.execPath, [this.abspath('node_modules/checkly/bin/run.cjs'), ...args], {
+      ...options,
+      env: {
+        // pnpm sets this for the commands it runs, and the CLI reads it to
+        // detect the package manager.
+        npm_config_user_agent: 'pnpm/0.0.0',
+        ...options?.env,
+      },
+    })
+  }
+
   abspath (...to: string[]): string {
     return path.join(this.#root, ...to.flatMap(segment => segment.split('/')))
   }
