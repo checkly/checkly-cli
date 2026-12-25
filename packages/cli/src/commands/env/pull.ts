@@ -71,6 +71,9 @@ export default class EnvPull extends AuthCommand {
           return
         }
         await fs.writeFile(filepath, fileContent)
+      } else {
+        this.style.longError('Your environment variables could not be written.', err)
+        this.exit(1)
       }
     }
     this.log(`Success! Environment variables written to ${filename}.`)
