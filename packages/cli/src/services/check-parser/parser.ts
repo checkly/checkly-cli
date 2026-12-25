@@ -374,17 +374,17 @@ export class Parser {
       await visit(filePath, true)
     }
 
+    // Snapshots are data, even if they contain code.
+    for (const snapshot of await this.#configExpander.findSnapshots(playwrightConfig, expandOptions)) {
+      optionalFiles.add(snapshot)
+    }
+
     // What is left are files that the tests may do without, so nothing about
     // them is an error.
     for (const filePath of optionalFiles) {
       if (!errors.has(filePath)) {
         await visit(filePath, false)
       }
-    }
-
-    // Not walked with the other files: snapshots are data, even if they contain code.
-    for (const snapshot of await this.#configExpander.findSnapshots(playwrightConfig, expandOptions)) {
-      resultFileSet.add(snapshot)
     }
 
     if (missingFiles.size) {

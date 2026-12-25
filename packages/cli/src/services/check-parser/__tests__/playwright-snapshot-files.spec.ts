@@ -100,6 +100,24 @@ describe('PlaywrightConfigExpander snapshots', () => {
     expect(files.map(({ filePath }) => filePath)).toContain(snapshot)
   })
 
+  // Such as a server that a test starts by its path.
+  it('bundles what code next to a test imports', async () => {
+    await fs.mkdir(path.join(root, 'tests'))
+    await fs.writeFile(path.join(root, 'tests', 'a.spec.ts'), '')
+    await fs.writeFile(path.join(root, 'tests', 'server.js'), `require('../app')`)
+    await fs.writeFile(path.join(root, 'app.js'), '')
+    await fs.writeFile(path.join(root, 'package.json'), '{}')
+    await fs.writeFile(path.join(root, 'playwright.config.ts'), '')
+
+    const { files } = await new Parser({ restricted: false }).getFilesAndDependencies(
+      new PlaywrightConfig(path.join(root, 'playwright.config.ts'), {
+        testDir: 'tests', snapshotPathTemplate: '{testDir}/{arg}{ext}',
+      }),
+    )
+
+    expect(files.map(({ filePath }) => path.basename(filePath))).toEqual(expect.arrayContaining(['server.js', 'app.js']))
+  })
+
   it.each([
     [undefined, 'tests/a.spec.ts-snapshots/generated-linux.ts'],
     ['{testFileDir}/__shots__/{arg}{ext}', 'tests/__shots__/generated.js'],
