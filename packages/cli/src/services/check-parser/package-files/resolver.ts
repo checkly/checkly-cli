@@ -956,7 +956,7 @@ export class PackageFilesResolver {
               }
             } else {
               // Bare targets are external packages (or workspace neighbors).
-              await resolveWorkspaceOrExternal(target.path, source)
+              await resolveWorkspaceOrExternal(target.path, source, partial)
             }
           }
         }
