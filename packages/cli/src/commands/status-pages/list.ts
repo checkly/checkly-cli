@@ -10,6 +10,8 @@ import {
   formatCursorNavigationHints,
 } from '../../formatters/status-pages.js'
 
+const DEFAULT_LIMIT = 25
+
 export default class StatusPagesList extends AuthCommand {
   static hidden = false
   static readOnly = true
@@ -20,7 +22,7 @@ export default class StatusPagesList extends AuthCommand {
     limit: Flags.integer({
       char: 'l',
       description: 'Number of status pages to return (1-100).',
-      default: 25,
+      default: DEFAULT_LIMIT,
     }),
     cursor: Flags.string({
       description: 'Cursor for next page (from previous output).',
@@ -85,7 +87,10 @@ export default class StatusPagesList extends AuthCommand {
         output.push('Hint: use --compact for one row per status page.')
       }
 
-      const navHints = formatCursorNavigationHints(nextId)
+      const listCommand = 'checkly status-pages list'
+        + (flags.limit === DEFAULT_LIMIT ? '' : ` --limit ${flags.limit}`)
+        + (flags.compact ? ' --compact' : '')
+      const navHints = formatCursorNavigationHints(nextId, listCommand)
       if (navHints) {
         output.push('')
         output.push(navHints)

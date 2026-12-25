@@ -101,16 +101,21 @@ export function formatPaginationInfo (pagination: PaginationInfo): string {
 
 // --- Navigation hints (terminal only) ---
 
-export function formatNavigationHints (pagination: PaginationInfo, activeFilters: string[]): string {
+/** `listCommand` is the shell-quoted invocation that reproduces the current page's flags. */
+export function formatNavigationHints (
+  pagination: PaginationInfo,
+  activeFilters: string[],
+  listCommand = 'checkly checks list',
+): string {
   const { page, limit, total } = pagination
   const totalPages = Math.ceil(total / limit)
   const hints: CommandHint[] = []
 
   if (page < totalPages) {
-    hints.push({ label: 'Next page', command: `checkly checks list --page ${page + 1}` })
+    hints.push({ label: 'Next page', command: `${listCommand} --page ${page + 1}` })
   }
   if (page > 1) {
-    hints.push({ label: 'Prev page', command: `checkly checks list --page ${page - 1}` })
+    hints.push({ label: 'Prev page', command: `${listCommand} --page ${page - 1}` })
   }
   hints.push({ label: 'View check', command: 'checkly checks get <id>' })
   if (activeFilters.length === 0) {
