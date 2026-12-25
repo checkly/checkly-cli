@@ -35,6 +35,39 @@ describe('parseNpmrc()', () => {
   it('strips matching quotes around values', () => {
     expect(parseNpmrc(`registry="https://example.com/"`).get('registry')).toBe('https://example.com/')
   })
+
+  it.each([
+    ['https://example.com/ # comment', 'https://example.com/'],
+    ['https://example.com/ ; comment', 'https://example.com/'],
+    ['https://example.com/#fragment # comment', 'https://example.com/#fragment'],
+    ['"secret ;token"', 'secret ;token'],
+    ['# comment', ''],
+  ])('leaves a comment out of the value %s', (value, expected) => {
+    expect(parseNpmrc(`key=${value}`).get('key')).toBe(expected)
+  })
+})
+
+describe('environment variables in values', () => {
+  it.each([
+    ['${HOST}', { HOST: 'a' }, 'https://a/'],
+    ['${HOST:-b}', { HOST: 'a' }, 'https://a/'],
+    ['${HOST:-b}', {}, 'https://b/'],
+    ['${HOST:-b}', { HOST: '' }, 'https://b/'],
+    ['${HOST-b.example-1}', {}, 'https://b.example-1/'],
+    ['${MY-HOST}', { 'MY-HOST': 'a', 'MY': 'c' }, 'https://a/'],
+    ['c${HOST-b}', { HOST: '' }, 'https://c/'],
+    ['c${HOST?}', {}, 'https://c/'],
+    ['c${HOST?}', { HOST: 'a' }, 'https://ca/'],
+  ])('resolves %s with %o', (host, env, url) => {
+    const config = parseNpmrc(`registry=https://${host}/`)
+    expect(resolveRegistry(config, 'some-package', env)).toMatchObject({ usable: true, url })
+  })
+
+  it('does not support a variable as the default', () => {
+    const config = parseNpmrc('registry=https://${HOST:-${OTHER}}/')
+    expect(() => resolveRegistry(config, 'some-package', { HOST: 'a', OTHER: 'b' })).toThrow(NpmrcEnvVarError)
+    expect(() => resolveRegistry(config, 'some-package', { OTHER: 'b' })).toThrow(NpmrcEnvVarError)
+  })
 })
 
 describe('loadNpmrcConfig()', () => {
