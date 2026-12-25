@@ -206,13 +206,14 @@ export default class Api extends AuthCommand {
     }
 
     if (response.status >= 400) {
+      await flushStdout()
       this.exit(1)
     }
   }
 
   private applyJq (json: string, filter: string): Promise<void> {
     return new Promise((resolve, reject) => {
-      const child = execFile('jq', [filter], { encoding: 'utf-8' }, (error, stdout, stderr) => {
+      const child = execFile('jq', [filter], { encoding: 'utf-8', maxBuffer: Infinity }, (error, stdout, stderr) => {
         if (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
             reject(new Error(
@@ -232,6 +233,9 @@ export default class Api extends AuthCommand {
         }
         resolve()
       })
+      // jq stops reading when it rejects the filter, which fails the write
+      // with EPIPE. The callback above reports why jq stopped.
+      child.stdin?.on?.('error', () => {})
       child.stdin?.write(json)
       child.stdin?.end()
     })
@@ -241,6 +245,14 @@ export default class Api extends AuthCommand {
 function writeBody (data: Buffer): Promise<void> {
   return new Promise((resolve, reject) => {
     process.stdout.write(data, error => error ? reject(error) : resolve())
+  })
+}
+
+// Exiting drops whatever a pipe has not taken yet, and it only holds so much.
+// A write calls back once all earlier output is through, or has failed.
+function flushStdout (): Promise<void> {
+  return new Promise(resolve => {
+    process.stdout.write('', () => resolve())
   })
 }
 
