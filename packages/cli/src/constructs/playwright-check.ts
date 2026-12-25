@@ -239,7 +239,7 @@ export class PlaywrightCheck extends RuntimeCheck {
 
   protected async validateHeadlessMode (diagnostics: Diagnostics): Promise<void> {
     try {
-      const playwrightConfig = await Session.loadFile<any>(this.playwrightConfigPath)
+      const playwrightConfig = await Session.loadPlaywrightConfig<any>(this.playwrightConfigPath)
 
       if (playwrightConfig?.use?.headless === false) {
         diagnostics.add(new InvalidPropertyValueDiagnostic(
@@ -288,7 +288,7 @@ export class PlaywrightCheck extends RuntimeCheck {
     }
 
     try {
-      const playwrightConfig = await Session.loadFile(this.playwrightConfigPath)
+      const playwrightConfig = await Session.loadPlaywrightConfig(this.playwrightConfigPath)
 
       if (playwrightConfig && typeof playwrightConfig === 'object' && 'webServer' in playwrightConfig) {
         diagnostics.add(new WarningDiagnostic({

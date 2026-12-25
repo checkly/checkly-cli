@@ -221,6 +221,11 @@ export type RawDependencySource = 'require' | 'import'
 
 export type RawDependency = {
   importPath: string
+  /**
+   * Only the start of the path is known, as in `require(`./locales/${name}`)`.
+   * What it leads to is bundled, but nothing can be said if that is nothing.
+   */
+  partial?: boolean
   source: RawDependencySource
   /**
    * The file may do without this dependency, e.g. an `import()` in a branch
@@ -722,7 +727,7 @@ export class PackageFilesResolver {
     // when one provides the files, otherwise record it as an external
     // dependency. Shared by ordinary specifiers and by bare targets produced
     // by a package.json `imports` mapping.
-    const resolveWorkspaceOrExternal = async (specifier: string, source: RawDependencySource) => {
+    const resolveWorkspaceOrExternal = async (specifier: string, source: RawDependencySource, partial?: boolean) => {
       if (this.workspace) {
         const { name, path: exportPath } = splitExternalPath(specifier)
         const neighbor = this.workspace.memberByName(name)
@@ -753,6 +758,10 @@ export class PackageFilesResolver {
         }
       }
 
+      if (partial) {
+        return
+      }
+
       debug(`Found external dependency %s`, specifier)
       resolved.external.push({
         importPath: specifier,
@@ -760,7 +769,7 @@ export class PackageFilesResolver {
     }
 
     resolve:
-    for (const { importPath, source } of dependencies) {
+    for (const { importPath, source, partial } of dependencies) {
       if (isBuiltinPath(importPath)) {
         debug('Found built-in %s', importPath)
         resolved.external.push({
@@ -798,6 +807,9 @@ export class PackageFilesResolver {
           }
         }
         debug('Failed to find local file %s', importPath)
+        if (partial) {
+          continue resolve
+        }
         resolved.missing.push({
           importPath,
           filePath: relativeDepPath,
@@ -924,14 +936,16 @@ export class PackageFilesResolver {
                 }
               } else {
                 debug('Failed to find subpath imports file %s', relativeDepPath)
-                resolved.missing.push({
-                  importPath,
-                  filePath: relativeDepPath,
-                })
+                if (!partial) {
+                  resolved.missing.push({
+                    importPath,
+                    filePath: relativeDepPath,
+                  })
+                }
               }
             } else {
               // Bare targets are external packages (or workspace neighbors).
-              await resolveWorkspaceOrExternal(target.path, source)
+              await resolveWorkspaceOrExternal(target.path, source, partial)
             }
           }
         }
@@ -939,7 +953,7 @@ export class PackageFilesResolver {
         continue resolve
       }
 
-      await resolveWorkspaceOrExternal(importPath, source)
+      await resolveWorkspaceOrExternal(importPath, source, partial)
     }
 
     const requiredNeighbors = new Set<Package>()

@@ -140,6 +140,23 @@ describe('TypeScript dependency parsing', () => {
     expect(actual.module.dependencies).toEqual(expected.module.dependencies)
   })
 
+  it('finds dependencies whose value has a type assertion', () => {
+    const { module, error } = Parser.parseDependencies('assertions.ts', `
+      const a = require('./as') as Data
+      const b = require('./satisfies') satisfies Data
+      const c = require('./non-null')!
+      const d = <Data>require('./angle-brackets')
+      const e = (require('./nested') as unknown as Data).items!.map(item => item)
+      ;(target as any).value = require('./assigned')
+      let f: typeof import('./type-only')
+    `)
+
+    expect(error).toBeUndefined()
+    expect(module.dependencies.map(({ importPath }) => importPath)).toEqual([
+      './as', './satisfies', './non-null', './angle-brackets', './nested', './assigned',
+    ])
+  })
+
   it('fails a syntax error like typescript-estree', () => {
     expect(Parser.parseDependencies('broken.ts', syntaxError).error).toBeDefined()
     expect(Parser.parseDependencies('broken.ts', syntaxError, estree).error).toBeDefined()

@@ -40,8 +40,8 @@ export async function prepareRunLocation (
     return preparePrivateRunLocation(cliFlags.privateRunLocation, api, accountId)
   } else if (configOptions.runLocation && configOptions.privateRunLocation) {
     throw new Error('Both runLocation and privateRunLocation fields were set in your Checkly config file.'
-      + ` Please only specify one run location. The configured locations were' +
-        ' "${configOptions.runLocation}" and "${configOptions.privateRunLocation}"`)
+      + ' Please only specify one run location. The configured locations were'
+      + ` "${configOptions.runLocation}" and "${configOptions.privateRunLocation}".`)
   } else if (configOptions.runLocation) {
     rejectRetiredRunLocation(configOptions.runLocation, 'config')
     return { type: 'PUBLIC', region: configOptions.runLocation }
