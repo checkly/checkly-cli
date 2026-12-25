@@ -55,6 +55,18 @@ describe('pw-test --create-check', () => {
     expect(await fs.readFile(file('checkly.config.mjs'), 'utf8')).toBe(CONFIG)
   })
 
+  it('extends the existing config when --config names a missing file', async () => {
+    await fs.writeFile(file('checkly.config.mjs'), CONFIG)
+    await fs.writeFile(file('playwright.config.mjs'), 'export default {}')
+
+    await createCheck(file('stagin.config.mjs'))
+
+    const updated = await fs.readFile(file('checkly.config.mjs'), 'utf8')
+    expect(updated).toContain('logicalId: \'p\'')
+    expect(updated).toContain('playwright-check-project-chromium')
+    expect((await fs.readdir(directory)).sort()).toEqual(['checkly.config.mjs', 'playwright.config.mjs', 'sub'])
+  })
+
   it('adds the check to the default config without --config', async () => {
     await fs.writeFile(file('checkly.config.mjs'), CONFIG)
     await fs.writeFile(file('playwright.config.mjs'), 'export default {}')

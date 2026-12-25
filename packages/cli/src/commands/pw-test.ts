@@ -446,7 +446,9 @@ export default class PwTestCommand extends AuthCommand {
   ) {
     const baseName = path.basename(dir)
 
-    const configFile = await getChecklyConfigFile(dir, configFilenames)
+    // Without the file that --config names, an existing default config is still
+    // extended: the config generated below would replace it.
+    const configFile = await getChecklyConfigFile(dir, configFilenames) ?? await getChecklyConfigFile(dir)
     if (!configFile) {
       this.style.shortWarning('No Checkly config file found')
       this.style.shortInfo('Creating a checkly config file.')
