@@ -7,8 +7,6 @@ import { minimatch } from 'minimatch'
 import { findFilesWithPattern, pathToPosix } from '../util.js'
 import { PlaywrightConfig } from '../playwright-config.js'
 
-const SOURCE_FILE = /\.[cm]?[jt]sx?$/
-
 export interface FindTestFilesOptions {
   /**
    * The directory the code bundle is rooted at. When given, discovered paths
@@ -19,13 +17,19 @@ export interface FindTestFilesOptions {
   bundleRoot?: string
 }
 
+interface FoundFiles {
+  /** The config, the files it names, and the tests. */
+  testFiles: string[]
+  snapshots: string[]
+}
+
 export class PlaywrightConfigExpander {
   /**
    * Keyed by config instance rather than config path: two instances can share a
    * canonical path while differing in the spellings they were reached through,
    * and the result depends on those spellings via the reconciliation fallback.
    */
-  #cache = new WeakMap<PlaywrightConfig, Map<string, Promise<string[]>>>()
+  #cache = new WeakMap<PlaywrightConfig, Map<string, Promise<FoundFiles>>>()
 
   private async collectFiles (cache: Map<string, string[]>, testDir: string, ignoredFiles: string[]) {
     let files = cache.get(testDir)
@@ -36,13 +40,13 @@ export class PlaywrightConfigExpander {
     return files
   }
 
-  async #findTestFiles (playwrightConfig: PlaywrightConfig, options: FindTestFilesOptions): Promise<string[]> {
+  async #findFiles (playwrightConfig: PlaywrightConfig, options: FindTestFilesOptions): Promise<FoundFiles> {
     const ignoredFiles = ['**/node_modules/**', '.git/**']
     const cachedFiles = new Map<string, string[]>()
     // If projects is definited, ignore root settings
     const projects = playwrightConfig.projects ?? [playwrightConfig]
     const found = new Set<string>()
-    const snapshotsAnywhere = new Set<string>()
+    const foundSnapshots = new Set<string>()
     // The config file itself travels with the bundle, and its (canonical) path
     // needs the same root-spelling reconciliation as everything else here.
     found.add(playwrightConfig.configFilePath)
@@ -58,27 +62,16 @@ export class PlaywrightConfigExpander {
         found.add(file)
         const snapshotGlobs = project.getSnapshotPath(file).map(snapshotPath => pathToPosix(snapshotPath))
         const snapshots = await findFilesWithPattern(project.testDir, snapshotGlobs, ignoredFiles)
-        const codeDirs = [path.dirname(file), project.testDir, project.configDir]
-        for (const snapshot of snapshots) {
-          // A template such as `{testFileDir}/{arg}{ext}` also matches the code next to the tests.
-          if (SOURCE_FILE.test(snapshot) && codeDirs.includes(path.dirname(snapshot))) {
-            continue
-          }
-          if (snapshot.startsWith(project.snapshotDir + path.sep)) {
-            found.add(snapshot)
-          } else {
-            snapshotsAnywhere.add(snapshot)
-          }
-        }
+        snapshots.forEach(snapshot => foundSnapshots.add(snapshot))
       }
     }
-    return Array.from(new Set([
-      ...await this.#reconcile(Array.from(found), playwrightConfig, options),
-      ...await this.#reconcileSnapshots(Array.from(snapshotsAnywhere), playwrightConfig, options),
-    ]))
+    return {
+      testFiles: await this.#reconcile(Array.from(found), playwrightConfig, options),
+      snapshots: await this.#reconcileSnapshots(Array.from(foundSnapshots), playwrightConfig, options),
+    }
   }
 
-  /** A path template can point outside the bundle root. The tests can still run without those snapshots. */
+  /** Snapshots can be outside the bundle root. The tests can still run without them. */
   async #reconcileSnapshots (
     snapshots: string[],
     playwrightConfig: PlaywrightConfig,
@@ -187,9 +180,18 @@ export class PlaywrightConfigExpander {
   }
 
   async findTestFiles (playwrightConfig: PlaywrightConfig, options: FindTestFilesOptions = {}): Promise<string[]> {
+    return (await this.#findFilesOnce(playwrightConfig, options)).testFiles
+  }
+
+  /** The snapshots of the tests. They can be generated code, which is not part of the project. */
+  async findSnapshots (playwrightConfig: PlaywrightConfig, options: FindTestFilesOptions = {}): Promise<string[]> {
+    return (await this.#findFilesOnce(playwrightConfig, options)).snapshots
+  }
+
+  async #findFilesOnce (playwrightConfig: PlaywrightConfig, options: FindTestFilesOptions): Promise<FoundFiles> {
     let byRoot = this.#cache.get(playwrightConfig)
     if (byRoot === undefined) {
-      byRoot = new Map<string, Promise<string[]>>()
+      byRoot = new Map<string, Promise<FoundFiles>>()
       this.#cache.set(playwrightConfig, byRoot)
     }
 
@@ -201,7 +203,7 @@ export class PlaywrightConfigExpander {
     // Cache the in-flight promise (not the resolved value) so that many checks
     // sharing one Playwright config walk the filesystem once instead of once
     // per check when they bundle concurrently.
-    const promise = this.#findTestFiles(playwrightConfig, options)
+    const promise = this.#findFiles(playwrightConfig, options)
     byRoot.set(cacheKey, promise)
     return await promise
   }
