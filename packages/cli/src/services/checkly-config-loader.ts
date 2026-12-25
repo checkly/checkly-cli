@@ -405,18 +405,19 @@ function isString (obj: any) {
   return (Object.prototype.toString.call(obj) === '[object String]')
 }
 
-export async function getChecklyConfigFile (): Promise<{ checklyConfig: string, fileName: string } | undefined> {
-  const filenames = [
+export async function getChecklyConfigFile (
+  dir: string = process.cwd(),
+  filenames: string[] = [
     'checkly.config.ts',
     'checkly.config.mts',
     'checkly.config.cts',
     'checkly.config.js',
     'checkly.config.mjs',
     'checkly.config.cjs',
-  ]
+  ],
+): Promise<{ checklyConfig: string, fileName: string } | undefined> {
   let config
   for (const configFile of filenames) {
-    const dir = path.resolve(path.dirname(configFile))
     const configFilePath = path.resolve(dir, configFile)
     try {
       await fs.access(configFilePath, fs.constants.R_OK)
