@@ -44,7 +44,7 @@ class EnvironmentVariables extends RestResource {
    */
   async delete (environmentVariableKey: string) {
     try {
-      return await this.api.delete(`/v1/variables/${environmentVariableKey}`)
+      return await this.api.delete(`/v1/variables/${encodeURIComponent(environmentVariableKey)}`)
     } catch (err: any) {
       if (err instanceof NotFoundError) {
         throw new EnvironmentVariableNotFoundError(environmentVariableKey)
@@ -74,7 +74,7 @@ class EnvironmentVariables extends RestResource {
    */
   async get (environmentVariableKey: string) {
     try {
-      return await this.api.get<EnvironmentVariable>(`/v1/variables/${environmentVariableKey}`)
+      return await this.api.get<EnvironmentVariable>(`/v1/variables/${encodeURIComponent(environmentVariableKey)}`)
     } catch (err: any) {
       if (err instanceof NotFoundError) {
         throw new EnvironmentVariableNotFoundError(environmentVariableKey)
@@ -90,7 +90,7 @@ class EnvironmentVariables extends RestResource {
   // update environment variable with default locked value false
   async update (environmentVariableKey: string, environmentVariableValue: string, locked = false, secret = false) {
     try {
-      return await this.api.put(`/v1/variables/${environmentVariableKey}`, { value: environmentVariableValue, locked, secret })
+      return await this.api.put(`/v1/variables/${encodeURIComponent(environmentVariableKey)}`, { value: environmentVariableValue, locked, secret })
     } catch (err: any) {
       if (err instanceof NotFoundError) {
         throw new EnvironmentVariableNotFoundError(environmentVariableKey)
