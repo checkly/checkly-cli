@@ -16,7 +16,7 @@ import { valueForCheckGroupReference } from '../../constructs/check-group-codege
 import { CheckGroupV2, type CheckGroupV2Props } from '../../constructs/check-group-v2.js'
 import { Construct } from '../../constructs/construct.js'
 import type { AlertChannelProps, ErrorsNotificationProps } from '../../constructs/alert-channel.js'
-import { valueForAlertChannelReference } from '../../constructs/alert-channel-codegen.js'
+import { ERRORS_NOTIFICATION_PROPS, valueForAlertChannelReference } from '../../constructs/alert-channel-codegen.js'
 import { valueForPrivateLocationReference } from '../../constructs/private-location-codegen.js'
 import { Session } from '../../constructs/session.js'
 import { Dashboard, type DashboardProps } from '../../constructs/dashboard.js'
@@ -304,6 +304,8 @@ export interface Rule {
   reads?: string[][]
   /** Sibling keys of the property that make the edit wrong (`doubleCheck` beside `retryStrategy`). */
   unless?: string[]
+  /** The first name of a renamed prop: code that still sets it is edited there (`LiteralEdit.renamedFrom`). */
+  renamedFrom?: string
   /**
    * Respells the deployed value the way the construct takes it, before it is
    * written: a check's intent is stored and reported as two outcome lists,
@@ -635,14 +637,21 @@ const config = (keys: readonly string[]): Rule[] => keys.map(key => ({ pointer: 
 const ALERT_CHANNEL_KEYS = [
   'sendRecovery', 'sendFailure', 'sendDegraded', 'sslExpiry', 'sslExpiryThreshold',
 ] as const satisfies readonly (keyof AlertChannelProps)[]
-const ERRORS_NOTIFICATION_KEYS = [
-  'sendErrorGroupCreated', 'sendErrorGroupRegression', 'sendErrorGroupResolved',
-] as const satisfies readonly (keyof ErrorsNotificationProps)[]
+// The Errors flags as the API reports them, and as the code spells them.
+const ERRORS_NOTIFICATION_KEYS = ERRORS_NOTIFICATION_PROPS.map(([key]) => key)
+const ERRORS_NOTIFICATION_PROP_KEYS = ERRORS_NOTIFICATION_PROPS.map(([, prop]) => prop)
 // The keys of every alert channel except SMS and phone call.
-const ERRORS_ALERT_CHANNEL_KEYS = [...ALERT_CHANNEL_KEYS, ...ERRORS_NOTIFICATION_KEYS] as const
+const ERRORS_ALERT_CHANNEL_KEYS = [...ALERT_CHANNEL_KEYS, ...ERRORS_NOTIFICATION_PROP_KEYS]
+// The API reports the Errors flags under their first names, and the code
+// spells them with the new ones. Code that still sets a first name gets the
+// value under that name.
+const ERRORS_NOTIFICATION_RULES: Rule[] = ERRORS_NOTIFICATION_PROPS.map(([key, prop]) => (
+  { pointer: [key], target: [prop], renamedFrom: key }
+)) satisfies { target: [keyof ErrorsNotificationProps] }[]
 const TYPE_RULE = refusing(['type'], 'the channel type is the construct\'s class; change the class by hand')
 const ALERT_CHANNEL_RULES: Rule[] = [
-  ...ERRORS_ALERT_CHANNEL_KEYS.map(key => identity(key)),
+  ...ALERT_CHANNEL_KEYS.map(key => identity(key)),
+  ...ERRORS_NOTIFICATION_RULES,
   TYPE_RULE,
 ]
 // SMS and phone call channels never receive Errors notifications, so their
@@ -930,6 +939,8 @@ type GroupMemberKey = 'frequency' | 'browserChecks' | 'multiStepChecks'
 // inherited from the project config.
 /** What every check class leaves out. */
 type CheckLeftOut = LocalOnlyKey | NotWrittenKey
+/** The first name of an Errors flag; a remote change is written under the new name. */
+type DeprecatedErrorsKey = typeof ERRORS_NOTIFICATION_KEYS[number]
 /** Packed into the Telegram channel's template and URL by the construct. */
 type TelegramDerivedKey = 'chatId' | 'apiKey' | 'messageThreadId' | 'payload'
 /** Sent by the incident.io channel as an authorization header. */
@@ -978,19 +989,19 @@ const _everyPropIsListed: [
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const _everyResourcePropIsListed: [
   Exact<AlertChannelProps, typeof ALERT_CHANNEL_KEYS[number], never>,
-  Exact<ErrorsNotificationProps, typeof ERRORS_NOTIFICATION_KEYS[number], never>,
-  Exact<EmailAlertChannelProps, typeof EMAIL_WRITTEN[number], never>,
-  Exact<SlackAlertChannelProps, typeof SLACK_WRITTEN[number], never>,
-  Exact<SlackAppAlertChannelProps, typeof SLACK_APP_WRITTEN[number], never>,
-  Exact<WebhookAlertChannelProps, typeof WEBHOOK_WRITTEN[number], never>,
-  Exact<OpsgenieAlertChannelProps, typeof OPSGENIE_WRITTEN[number], never>,
-  Exact<PagerdutyAlertChannelProps, typeof PAGERDUTY_WRITTEN[number], never>,
+  Exact<ErrorsNotificationProps, typeof ERRORS_NOTIFICATION_PROP_KEYS[number], DeprecatedErrorsKey>,
+  Exact<EmailAlertChannelProps, typeof EMAIL_WRITTEN[number], DeprecatedErrorsKey>,
+  Exact<SlackAlertChannelProps, typeof SLACK_WRITTEN[number], DeprecatedErrorsKey>,
+  Exact<SlackAppAlertChannelProps, typeof SLACK_APP_WRITTEN[number], DeprecatedErrorsKey>,
+  Exact<WebhookAlertChannelProps, typeof WEBHOOK_WRITTEN[number], DeprecatedErrorsKey>,
+  Exact<OpsgenieAlertChannelProps, typeof OPSGENIE_WRITTEN[number], DeprecatedErrorsKey>,
+  Exact<PagerdutyAlertChannelProps, typeof PAGERDUTY_WRITTEN[number], DeprecatedErrorsKey>,
   Exact<SmsAlertChannelProps, typeof PHONE_WRITTEN[number], never>,
   Exact<PhoneCallAlertChannelProps, typeof PHONE_WRITTEN[number], never>,
-  Exact<MSTeamsAlertChannelProps, typeof MSTEAMS_WRITTEN[number], never>,
-  Exact<TelegramAlertChannelProps, typeof TELEGRAM_WRITTEN[number], TelegramDerivedKey>,
-  Exact<IncidentioAlertChannelProps, typeof INCIDENTIO_WRITTEN[number], IncidentioDerivedKey>,
-  Exact<RootlyAlertChannelProps, typeof ROOTLY_WRITTEN[number], RootlyDerivedKey>,
+  Exact<MSTeamsAlertChannelProps, typeof MSTEAMS_WRITTEN[number], DeprecatedErrorsKey>,
+  Exact<TelegramAlertChannelProps, typeof TELEGRAM_WRITTEN[number], TelegramDerivedKey | DeprecatedErrorsKey>,
+  Exact<IncidentioAlertChannelProps, typeof INCIDENTIO_WRITTEN[number], IncidentioDerivedKey | DeprecatedErrorsKey>,
+  Exact<RootlyAlertChannelProps, typeof ROOTLY_WRITTEN[number], RootlyDerivedKey | DeprecatedErrorsKey>,
   Exact<PrivateLocationProps, typeof PRIVATE_LOCATION_KEYS[number], never>,
   Exact<DashboardProps, typeof DASHBOARD_WRITTEN[number], StylesheetKey>,
   Exact<MaintenanceWindowProps, typeof MAINTENANCE_WINDOW_WRITTEN[number], never>,
@@ -1988,6 +1999,7 @@ interface Found {
   value: unknown
   helper?: Rule['helper']
   unless?: string[]
+  renamedFrom?: string
   literalAlternative?: unknown
 }
 
@@ -2036,6 +2048,7 @@ function valueFor (
     value: rule.reshape === undefined ? raw : rule.reshape(raw),
     helper: rule.helper,
     unless: rule.unless,
+    renamedFrom: rule.renamedFrom,
   }
   switch (rule.helper?.kind) {
     case 'frequency':
@@ -2094,9 +2107,9 @@ interface PendingReference {
 
 /** The edit for a found value: a literal one, or the helper one the rule asks for. */
 function editFor (path: string[], found: Found): SourceEdit | PendingReference {
-  const { value, helper, unless, literalAlternative } = found
+  const { value, helper, unless, renamedFrom, literalAlternative } = found
   if (helper === undefined) {
-    return { path, value }
+    return renamedFrom === undefined ? { path, value } : { path, value, renamedFrom }
   }
   switch (helper.kind) {
     case 'reference':

@@ -82,31 +82,58 @@ export interface AlertChannelProps {
  */
 export interface ErrorsNotificationProps {
   /**
-   * Determines if an Errors notification should be sent when a new error group
-   * is created.
+   * Determines if an Errors notification should be sent when a new error is
+   * created.
    *
    * When unset, Checkly applies its default: on for every channel.
    */
-  sendErrorGroupCreated?: boolean
+  sendErrorCreated?: boolean
 
   /**
    * Determines if an Errors notification should be sent when a resolved error
-   * group occurs again.
+   * occurs again.
    *
    * When unset, Checkly applies its default: on for every channel.
    */
-  sendErrorGroupRegression?: boolean
+  sendErrorRegression?: boolean
 
   /**
-   * Determines if an Errors notification should be sent when an error group is
+   * Determines if an Errors notification should be sent when an error is
    * resolved.
    *
    * When unset, Checkly applies its default: on for PagerDuty and Opsgenie
    * channels, and for webhook channels whose Errors template reads
    * `{{ALERT_STATUS}}`; off for every other channel.
    */
+  sendErrorResolved?: boolean
+
+  /**
+   * @deprecated Use {@link ErrorsNotificationProps.sendErrorCreated}. When
+   * both are set, `sendErrorCreated` is used.
+   */
+  sendErrorGroupCreated?: boolean
+
+  /**
+   * @deprecated Use {@link ErrorsNotificationProps.sendErrorRegression}. When
+   * both are set, `sendErrorRegression` is used.
+   */
+  sendErrorGroupRegression?: boolean
+
+  /**
+   * @deprecated Use {@link ErrorsNotificationProps.sendErrorResolved}. When
+   * both are set, `sendErrorResolved` is used.
+   */
   sendErrorGroupResolved?: boolean
 }
+
+// Each Errors notification prop with its first name.
+const ERRORS_NOTIFICATION_RENAMES = [
+  ['sendErrorCreated', 'sendErrorGroupCreated'],
+  ['sendErrorRegression', 'sendErrorGroupRegression'],
+  ['sendErrorResolved', 'sendErrorGroupResolved'],
+] as const satisfies readonly (readonly [keyof ErrorsNotificationProps, keyof ErrorsNotificationProps])[]
+
+type ErrorsNotificationProp = typeof ERRORS_NOTIFICATION_RENAMES[number][0]
 
 /**
  * Creates a reference to an existing Alert Channel.
@@ -178,9 +205,43 @@ export abstract class AlertChannel extends Construct {
   sendDegraded?: boolean
   sslExpiry?: boolean
   sslExpiryThreshold?: number
-  sendErrorGroupCreated?: boolean
-  sendErrorGroupRegression?: boolean
-  sendErrorGroupResolved?: boolean
+  sendErrorCreated?: boolean
+  sendErrorRegression?: boolean
+  sendErrorResolved?: boolean
+
+  // The name the code gave each Errors notification prop it set, for its
+  // diagnostics.
+  readonly #errorsPropNames = new Map<ErrorsNotificationProp, string>()
+
+  /** @deprecated Use {@link AlertChannel.sendErrorCreated}, which holds the same value. */
+  get sendErrorGroupCreated (): boolean | undefined {
+    return this.sendErrorCreated
+  }
+
+  set sendErrorGroupCreated (value: boolean | undefined) {
+    this.sendErrorCreated = value
+    this.#errorsPropNames.set('sendErrorCreated', 'sendErrorGroupCreated')
+  }
+
+  /** @deprecated Use {@link AlertChannel.sendErrorRegression}, which holds the same value. */
+  get sendErrorGroupRegression (): boolean | undefined {
+    return this.sendErrorRegression
+  }
+
+  set sendErrorGroupRegression (value: boolean | undefined) {
+    this.sendErrorRegression = value
+    this.#errorsPropNames.set('sendErrorRegression', 'sendErrorGroupRegression')
+  }
+
+  /** @deprecated Use {@link AlertChannel.sendErrorResolved}, which holds the same value. */
+  get sendErrorGroupResolved (): boolean | undefined {
+    return this.sendErrorResolved
+  }
+
+  set sendErrorGroupResolved (value: boolean | undefined) {
+    this.sendErrorResolved = value
+    this.#errorsPropNames.set('sendErrorResolved', 'sendErrorGroupResolved')
+  }
 
   static readonly __checklyType = 'alert-channel'
 
@@ -197,9 +258,12 @@ export abstract class AlertChannel extends Construct {
     this.sendDegraded = props.sendDegraded
     this.sslExpiry = props.sslExpiry
     this.sslExpiryThreshold = props.sslExpiryThreshold
-    this.sendErrorGroupCreated = props.sendErrorGroupCreated
-    this.sendErrorGroupRegression = props.sendErrorGroupRegression
-    this.sendErrorGroupResolved = props.sendErrorGroupResolved
+    // The new name wins when both are set.
+    for (const [prop, firstName] of ERRORS_NOTIFICATION_RENAMES) {
+      const name = props[prop] !== undefined ? prop : firstName
+      this[prop] = props[name]
+      this.#errorsPropNames.set(prop, name)
+    }
   }
 
   /**
@@ -290,10 +354,10 @@ export abstract class AlertChannel extends Construct {
     if (this.supportsErrorsNotifications()) {
       return
     }
-    for (const property of ['sendErrorGroupCreated', 'sendErrorGroupRegression', 'sendErrorGroupResolved'] as const) {
-      if (this[property] !== undefined) {
+    for (const [prop] of ERRORS_NOTIFICATION_RENAMES) {
+      if (this[prop] !== undefined) {
         diagnostics.add(new UnsupportedPropertyDiagnostic(
-          property,
+          this.#errorsPropNames.get(prop) ?? prop,
           new Error('This alert channel type does not receive Errors notifications.'),
         ))
       }
@@ -330,9 +394,10 @@ export abstract class AlertChannel extends Construct {
       sslExpiryThreshold: this.sslExpiryThreshold ?? 30,
       // The Errors defaults depend on the channel type and configuration, so
       // an unset flag is sent as null, which Checkly resolves to its default.
-      sendErrorGroupCreated: this.sendErrorGroupCreated ?? null,
-      sendErrorGroupRegression: this.sendErrorGroupRegression ?? null,
-      sendErrorGroupResolved: this.sendErrorGroupResolved ?? null,
+      // Sent under their first names, which every Checkly version accepts.
+      sendErrorGroupCreated: this.sendErrorCreated ?? null,
+      sendErrorGroupRegression: this.sendErrorRegression ?? null,
+      sendErrorGroupResolved: this.sendErrorResolved ?? null,
     }
   }
 }

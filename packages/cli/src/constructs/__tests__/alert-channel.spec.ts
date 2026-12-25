@@ -102,10 +102,10 @@ describe('AlertChannel', () => {
       ])
       const call = await validate(new PhoneCallAlertChannel('call', {
         phoneNumber: '+1',
-        sendErrorGroupRegression: true,
+        sendErrorRegression: true,
       } as any))
       expect(call.observations.map(({ message }) => message)).toEqual([
-        expect.stringContaining('Property "sendErrorGroupRegression" is not supported'),
+        expect.stringContaining('Property "sendErrorRegression" is not supported'),
       ])
     })
 
@@ -161,6 +161,34 @@ describe('AlertChannel', () => {
       })
     })
 
+    it('sends the new names under the first names, and the new name wins when both are set', () => {
+      Session.project = new Project('project-id', { name: 'Test Project' })
+      const channel = new EmailAlertChannel('email', {
+        address: 'ops@example.com',
+        sendErrorCreated: false,
+        sendErrorRegression: true,
+        sendErrorGroupRegression: false,
+        sendErrorGroupResolved: true,
+      })
+      expect(channel.synthesize()).toMatchObject({
+        sendErrorGroupCreated: false,
+        sendErrorGroupRegression: true,
+        sendErrorGroupResolved: true,
+      })
+      expect(channel.synthesize()).not.toHaveProperty('sendErrorCreated')
+      expect(channel).toMatchObject({ sendErrorRegression: true, sendErrorGroupRegression: true })
+    })
+
+    it('reads and writes the first name of a field through its new name', () => {
+      Session.project = new Project('project-id', { name: 'Test Project' })
+      const channel = new EmailAlertChannel('email', { address: 'ops@example.com', sendErrorCreated: true })
+      channel.sendErrorGroupCreated = false
+      expect(channel.sendErrorCreated).toBe(false)
+      channel.sendErrorResolved = true
+      expect(channel.sendErrorGroupResolved).toBe(true)
+      expect(channel.synthesize()).toMatchObject({ sendErrorGroupCreated: false, sendErrorGroupResolved: true })
+    })
+
     it('sends no Errors flags for SMS and phone call channels, which have none', () => {
       Session.project = new Project('project-id', { name: 'Test Project' })
       const sms = new SmsAlertChannel('sms', { phoneNumber: '+1' })
@@ -203,9 +231,10 @@ describe('AlertChannel', () => {
         sendErrorGroupRegression: true,
         sendErrorGroupResolved: false,
       }))
-      expect(code).toContain('sendErrorGroupCreated: false')
-      expect(code).toContain('sendErrorGroupRegression: true')
-      expect(code).toContain('sendErrorGroupResolved: false')
+      expect(code).toContain('sendErrorCreated: false')
+      expect(code).toContain('sendErrorRegression: true')
+      expect(code).toContain('sendErrorResolved: false')
+      expect(code).not.toContain('sendErrorGroup')
     })
 
     it('leaves out the Errors flags that hold Checkly\'s default', () => {

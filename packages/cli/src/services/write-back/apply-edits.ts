@@ -90,8 +90,9 @@ export interface AppliedEdits extends EditResult {
 export function applyEdits (
   source: ParsedSource,
   options: TSESTree.ObjectExpression,
-  edits: readonly SourceEdit[],
+  given: readonly SourceEdit[],
 ): AppliedEdits {
+  const edits = given.map(edit => atRenamedPath(options, edit))
   const { text, program } = source
   const style = detectStyle(source, options)
   // The properties the construct spells out stay spelled out, whatever
@@ -377,6 +378,20 @@ export function applyEdits (
     ],
     unimported: pruned.removed,
   }
+}
+
+/**
+ * A literal edit of a renamed prop whose code still sets the first name, and
+ * not the new one, at the first name: the code keeps the name it uses, and a
+ * new member beside it would leave two names for one value.
+ */
+function atRenamedPath (options: TSESTree.ObjectExpression, edit: SourceEdit): SourceEdit {
+  if (isHelperEdit(edit) || edit.renamedFrom === undefined) {
+    return edit
+  }
+  const path = [...edit.path.slice(0, -1), edit.renamedFrom]
+  const missing = (at: readonly string[]) => resolvePath(options, at).kind === 'missing'
+  return missing(edit.path) && !missing(path) ? { ...edit, path } : edit
 }
 
 /**
