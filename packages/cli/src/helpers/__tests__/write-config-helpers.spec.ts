@@ -62,6 +62,13 @@ describe('editing the Checkly config', () => {
     expect(code).toBe(`export default { checks: { 'timeout': 5, "tags": ['a', "new"] } }${end}\n`)
   })
 
+  it('adds options that are only set conditionally', () => {
+    const conditional = '...(process.env.CI ? { \'timeout\': 1, \'tags\': [\'a\'] } : {}),'
+    const code = edit(`export default {\n  checks: {\n    ${conditional}\n  },\n}\n`)
+    expect(code).toContain(conditional)
+    expect(code).toMatch(/timeout: 5,\s+tags: \["new"\]/)
+  })
+
   it.each([
     ['JavaScript', 'export default {\n  a: 1 b: 2,\n}\n', '(2:7)'],
     ['TypeScript', 'import type { A } from \'a\'\nexport default {\n  a: 1 b: 2,\n}\n', '(3:7)'],
