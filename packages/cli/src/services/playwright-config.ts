@@ -1,4 +1,4 @@
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import * as path from 'node:path'
 
 /**
@@ -22,6 +22,16 @@ function canonicalize (absolute: string) {
   } catch {
     return absolute
   }
+}
+
+/** `./global-setup` for `global-setup.ts` or `global-setup/index.ts`, which Playwright finds too. */
+function withExtension (dir: string, file: string) {
+  if (existsSync(path.resolve(dir, file)) && path.extname(file) !== '') {
+    return file
+  }
+  const candidates = ['', path.sep + 'index'].flatMap(suffix =>
+    ['.js', '.ts', '.cts', '.tsx', '.jsx'].map(extension => file + suffix + extension))
+  return candidates.find(candidate => existsSync(path.resolve(dir, candidate))) ?? file
 }
 
 function parseBrowsers (config: any) {
@@ -98,16 +108,12 @@ export class PlaywrightConfig {
     // through a symlink would otherwise be archived beneath a carried link,
     // which forces the link out of the archive.
     this.configFilePath = this.reference(dir, path.basename(filePath))
-    const fileDefinitions = ['tsconfig', 'globalSetup', 'globalTeardown']
-    for (const fileDefinition of fileDefinitions) {
-      const definition = playwrightConfig[fileDefinition]
-      if (!definition) {
-        continue
-      }
-      if (Array.isArray(definition)) {
-        definition.forEach((file: string) => this.files.add(this.reference(dir, file)))
-      } else {
-        this.files.add(this.reference(dir, definition))
+    if (playwrightConfig.tsconfig) {
+      this.files.add(this.reference(dir, playwrightConfig.tsconfig))
+    }
+    for (const file of [playwrightConfig.globalSetup ?? [], playwrightConfig.globalTeardown ?? []].flat()) {
+      if (file) {
+        this.files.add(this.reference(dir, withExtension(dir, file)))
       }
     }
 
