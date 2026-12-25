@@ -2,6 +2,7 @@ import { Flags } from '@oclif/core'
 import { AuthCommand } from './authCommand.js'
 import { outputFlag } from '../helpers/flags.js'
 import * as api from '../rest/api.js'
+import { shellJoin } from '../services/shell.js'
 import type { OutputFormat } from '../formatters/render.js'
 import type {
   AccountMemberRole,
@@ -150,10 +151,16 @@ export default class AccountMembers extends AuthCommand {
         output.push('')
         output.push(formatCursorPaginationInfo(data.length, data.nextId))
 
-        const navHints = formatCursorNavigationHints(data.nextId)
+        const args = ['checkly', 'members', '--limit', String(limit)]
+        if (flags.search) args.push('--search', flags.search)
+        if (type) args.push('--type', type)
+        if (role) args.push('--role', role.toLowerCase())
+        if (status) args.push('--status', status.toLowerCase())
+        if (flags['hide-id']) args.push('--hide-id')
+        const navHints = formatCursorNavigationHints(data.nextId, shellJoin(args))
         if (navHints) {
           output.push('')
-          output.push(navHints.replace('<limit>', String(limit)))
+          output.push(navHints)
         }
       }
 

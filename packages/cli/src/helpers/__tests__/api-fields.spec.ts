@@ -24,6 +24,17 @@ describe('parseFields', () => {
     })
   })
 
+  it('keeps := inside a string value', () => {
+    expect(parseFields(['script=if (x := 1)', 'search=a:=b'])).toEqual({
+      script: 'if (x := 1)',
+      search: 'a:=b',
+    })
+  })
+
+  it('keeps := inside a JSON value', () => {
+    expect(parseFields(['script:="x := 1"'])).toEqual({ script: 'x := 1' })
+  })
+
   it('handles empty string values', () => {
     expect(parseFields(['key='])).toEqual({ key: '' })
   })
