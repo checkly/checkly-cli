@@ -3,11 +3,16 @@ import path from 'node:path'
 import fs from 'node:fs/promises'
 import { namedTypes as n } from 'ast-types'
 
-export function findPropertyByName (ast: any, name: string): recast.types.namedTypes.Property | undefined {
+export function findPropertyByName (
+  ast: any,
+  name: string,
+  { quoted = false } = {},
+): recast.types.namedTypes.Property | undefined {
   let node
   recast.visit(ast, {
     visitProperty (path: any) {
-      if (path.node.key.name === name) {
+      const { key } = path.node
+      if (key.name === name || (quoted && key.value === name)) {
         node = path.node
       }
       return false
@@ -31,7 +36,7 @@ function unwrap (node: any): any {
 }
 
 export function addOrReplaceItem (ast: any, node: any, name: string) {
-  const item = findPropertyByName(ast, name)
+  const item = findPropertyByName(ast, name, { quoted: true })
   if (item) {
     item.value = node.value
   } else {
@@ -45,7 +50,7 @@ export function addItemToArray (target: any, node: any, name: string) {
     throw new Error('AST node is not an ObjectExpression')
   }
 
-  const item = findPropertyByName(ast, name)
+  const item = findPropertyByName(ast, name, { quoted: true })
 
   if (item) {
     const array = unwrap(item.value)

@@ -55,6 +55,14 @@ describe('editing the Checkly config', () => {
   })
 
   it.each([
+    ['JavaScript', ''],
+    ['TypeScript', ' satisfies Config'],
+  ])('changes options with quoted names in %s instead of adding them again', (_, end) => {
+    const code = edit(`export default { checks: { 'timeout': 1, "tags": ['a'] } }${end}\n`)
+    expect(code).toBe(`export default { checks: { 'timeout': 5, "tags": ['a', "new"] } }${end}\n`)
+  })
+
+  it.each([
     ['JavaScript', 'export default {\n  a: 1 b: 2,\n}\n', '(2:7)'],
     ['TypeScript', 'import type { A } from \'a\'\nexport default {\n  a: 1 b: 2,\n}\n', '(3:7)'],
   ])('reports where a %s config has a syntax error', (_, source, position) => {
