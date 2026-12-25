@@ -1,4 +1,4 @@
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import * as path from 'node:path'
 
 import { escape } from 'glob'
@@ -24,6 +24,16 @@ function canonicalize (absolute: string) {
   } catch {
     return absolute
   }
+}
+
+/** `./global-setup` for `global-setup.ts` or `global-setup/index.ts`, which Playwright finds too. */
+function withExtension (dir: string, file: string) {
+  if (existsSync(path.resolve(dir, file)) && path.extname(file) !== '') {
+    return file
+  }
+  const candidates = ['', path.sep + 'index'].flatMap(suffix =>
+    ['.js', '.ts', '.cts', '.tsx', '.jsx'].map(extension => file + suffix + extension))
+  return candidates.find(candidate => existsSync(path.resolve(dir, candidate))) ?? file
 }
 
 function parseBrowsers (config: any) {
@@ -101,6 +111,7 @@ export class PlaywrightConfig {
   /** Whether `snapshotDir` was set, rather than derived from `testDir`. */
   hasSnapshotDir: boolean
   testMatch: Set<string | RegExp>
+  testIgnore: Array<string | RegExp>
   snapshotPathTemplate?: string
   expect: any
   snapshotTemplates: Set<string>
@@ -131,6 +142,7 @@ export class PlaywrightConfig {
     this.files = new Set<string>()
     const testMatch = playwrightConfig.testMatch ?? ['**/*.@(spec|test).?(c|m)[jt]s?(x)']
     this.testMatch = new Set<string | RegExp>(Array.isArray(testMatch) ? testMatch : [testMatch])
+    this.testIgnore = [playwrightConfig.testIgnore ?? []].flat()
     // The config's own location is a spelled reference like any other: the
     // check runs it by this spelling, and its content must live in the same
     // canonical namespace as everything the config names — a config reached
@@ -139,16 +151,12 @@ export class PlaywrightConfig {
     this.configFilePath = this.reference(dir, path.basename(filePath))
     // Not that of `configFilePath`, as the file itself may be a symlink.
     this.configDir = canonicalize(dir)
-    const fileDefinitions = ['tsconfig', 'globalSetup', 'globalTeardown']
-    for (const fileDefinition of fileDefinitions) {
-      const definition = playwrightConfig[fileDefinition]
-      if (!definition) {
-        continue
-      }
-      if (Array.isArray(definition)) {
-        definition.forEach((file: string) => this.files.add(this.reference(dir, file)))
-      } else {
-        this.files.add(this.reference(dir, definition))
+    if (playwrightConfig.tsconfig) {
+      this.files.add(this.reference(dir, playwrightConfig.tsconfig))
+    }
+    for (const file of [playwrightConfig.globalSetup ?? [], playwrightConfig.globalTeardown ?? []].flat()) {
+      if (file) {
+        this.files.add(this.reference(dir, withExtension(dir, file)))
       }
     }
 
@@ -193,6 +201,7 @@ export class PlaywrightProject {
   testDir: string
   snapshotDir: string
   testMatch: Set<string | RegExp>
+  testIgnore: Array<string | RegExp>
   snapshotTemplates: Set<string>
   browsers: Set<string>
   constructor (dir: string, playwrightConfig: PlaywrightConfig, playwrightProject: any) {
@@ -209,6 +218,7 @@ export class PlaywrightProject {
       : (playwrightConfig.hasSnapshotDir ? playwrightConfig.snapshotDir : this.testDir)
     const testMatch = playwrightProject.testMatch ?? Array.from(playwrightConfig.testMatch)
     this.testMatch = new Set<string | RegExp>(Array.isArray(testMatch) ? testMatch : [testMatch])
+    this.testIgnore = [playwrightProject.testIgnore ?? playwrightConfig.testIgnore].flat()
 
     this.snapshotTemplates = collectSnapshotTemplates(
       playwrightProject.snapshotPathTemplate ?? playwrightConfig.snapshotPathTemplate,

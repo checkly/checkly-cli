@@ -11,6 +11,8 @@ import {
   formatAlertChannels,
 } from '../../formatters/alert-channels.js'
 
+const DEFAULT_LIMIT = 25
+
 export default class AlertChannelsList extends AuthCommand {
   static hidden = false
   static readOnly = true
@@ -21,7 +23,7 @@ export default class AlertChannelsList extends AuthCommand {
     limit: Flags.integer({
       char: 'l',
       description: 'Number of alert channels to return (1-100).',
-      default: 25,
+      default: DEFAULT_LIMIT,
     }),
     page: Flags.integer({
       char: 'p',
@@ -67,7 +69,8 @@ export default class AlertChannelsList extends AuthCommand {
       output.push('')
       output.push(formatAlertChannelPaginationInfo(pagination))
       output.push('')
-      output.push(formatAlertChannelNavigationHints(pagination))
+      const listCommand = 'checkly alert-channels list' + (limit === DEFAULT_LIMIT ? '' : ` --limit ${limit}`)
+      output.push(formatAlertChannelNavigationHints(pagination, listCommand))
 
       this.log(output.join('\n'))
     } catch (err: any) {

@@ -75,6 +75,38 @@ describe('playwright-config', () => {
     expect(config.referencedPaths.get(spelled)).toBe(config.configFilePath)
   })
 
+  it.each([
+    ['./setup.ts', 'setup.ts'],
+    ['./setup', 'setup.ts'],
+    ['./setup', 'setup.js'],
+    ['./setup', 'setup.cts'],
+    ['./setup', path.join('setup', 'index.ts')],
+    ['./setup.global', 'setup.global.ts'],
+    ['./missing', 'missing'],
+  ])('should find globalSetup %s in %s', async (globalSetup, file) => {
+    const root = await makeSandbox()
+    if (file !== 'missing') {
+      await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true })
+      await fs.writeFile(path.join(root, file), 'export default () => {}')
+    }
+
+    const configFile = path.join(root, 'playwright.config.ts')
+
+    expect(Array.from(new PlaywrightConfig(configFile, { globalSetup }).files)).toEqual([path.join(root, file)])
+    expect(Array.from(new PlaywrightConfig(configFile, { globalTeardown: [globalSetup] }).files))
+      .toEqual([path.join(root, file)])
+  })
+
+  it('should prefer the globalSetup file that Playwright prefers', async () => {
+    const root = await makeSandbox()
+    for (const extension of ['js', 'ts', 'tsx']) {
+      await fs.writeFile(path.join(root, `setup.${extension}`), '')
+    }
+
+    const { files } = new PlaywrightConfig(path.join(root, 'playwright.config.ts'), { globalSetup: './setup' })
+    expect(Array.from(files)).toEqual([path.join(root, 'setup.js')])
+  })
+
   it('should keep nonexistent config paths as spelled', async () => {
     const root = await makeSandbox()
 
