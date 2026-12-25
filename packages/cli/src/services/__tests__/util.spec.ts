@@ -346,6 +346,7 @@ describe('getEnvs()', () => {
     ['a # inside JSON', '{"color":"#fff"}', '{"color":"#fff"}'],
     ['several lines of JSON', '{\n  "a": 1,\n  "b": 2\n}', '{\n  "a": 1,\n  "b": 2\n}'],
     ['a PEM key, whose padding looks like a variable', pem, pem],
+    ['a certificate chain', `${pem}\n${pem}`, `${pem}\n${pem}`],
     ['several lines of text', 'one\r\ntwo', 'one\r\ntwo'],
   ])('keeps %s in an --env value', async (_, value, expected) => {
     expect(await getEnvs(undefined, ['BEFORE=1', `NAME=${value}`, 'AFTER=2']))
@@ -367,6 +368,8 @@ describe('getEnvs()', () => {
     ['NAME', {}],
     ['A=1\n# comment\nexport B=2\n\nC="3"\n', { A: '1', B: '2', C: '3' }],
     ['A=1 # one\nB=', { A: '1', B: '' }],
+    ['A=\nB=2', { A: '', B: '2' }],
+    ['A=\r\nB=2\r\n', { A: '', B: '2' }],
   ])('still reads %j as dotenv does', async (arg, expected) => {
     expect(await getEnvs(undefined, [arg])).toEqual(expected)
   })
