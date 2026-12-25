@@ -281,15 +281,16 @@ export class Parser {
     files: File[]
     errors: string[]
   }> {
-    // The result includes the config file itself; the expander seeds it, so it
-    // goes through the same root-spelling reconciliation as everything else.
-    const files = new Set(await this.#configExpander.findTestFiles(playwrightConfig, {
+    const expandOptions = {
       // The workspace root doubles as the bundle root (the Bundler's strip
       // prefix); discovered paths must be spelled relative to it or their
       // archive names go wrong. Without a workspace there is no bundle root and
       // paths pass through as discovered.
       bundleRoot: this.workspace?.root.path,
-    }))
+    }
+    // The result includes the config file itself; the expander seeds it, so it
+    // goes through the same root-spelling reconciliation as everything else.
+    const files = new Set(await this.#configExpander.findTestFiles(playwrightConfig, expandOptions))
     const optionalFiles = new Set<string>()
     const errors = new Set<string>()
     const missingFiles = new Set<string>()
@@ -310,7 +311,13 @@ export class Parser {
 
       let dependencies: RawDependency[] = []
       if (ops & FILEOP_PARSE) {
-        const { module, error } = await this.parseFile(filePath)
+        const { module, error } = await this.parseFile(filePath).catch(err => {
+          if (required) {
+            throw err
+          }
+          // E.g. a broken link. The archive skips what it cannot read.
+          return { module: { dependencies: [] }, error: err }
+        })
 
         if (error) {
           if (required) {
@@ -371,6 +378,11 @@ export class Parser {
     // Both sets grow while they are walked.
     for (const filePath of files) {
       await visit(filePath, true)
+    }
+
+    // Snapshots are data, even if they contain code.
+    for (const snapshot of await this.#configExpander.findSnapshots(playwrightConfig, expandOptions)) {
+      optionalFiles.add(snapshot)
     }
 
     // What is left are files that the tests may do without, so nothing about
