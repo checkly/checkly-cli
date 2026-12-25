@@ -721,12 +721,8 @@ export class PackageFilesResolver {
     // Resolves a bare/external specifier: prefer a workspace-neighbor package
     // when one provides the files, otherwise record it as an external
     // dependency. Shared by ordinary specifiers and by bare targets produced
-    // by a package.json `imports` mapping, whose files keep the path as imported.
-    const resolveWorkspaceOrExternal = async (
-      specifier: string,
-      source: RawDependencySource,
-      importPath = specifier,
-    ) => {
+    // by a package.json `imports` mapping.
+    const resolveWorkspaceOrExternal = async (specifier: string, source: RawDependencySource) => {
       if (this.workspace) {
         const { name, path: exportPath } = splitExternalPath(specifier)
         const neighbor = this.workspace.memberByName(name)
@@ -743,7 +739,7 @@ export class PackageFilesResolver {
               resolved.local.push({
                 kind: 'workspace-neighbor',
                 neighbor,
-                importPath,
+                importPath: specifier,
                 sourceFile: resolvedFile,
               })
               found = true
@@ -935,7 +931,7 @@ export class PackageFilesResolver {
               }
             } else {
               // Bare targets are external packages (or workspace neighbors).
-              await resolveWorkspaceOrExternal(target.path, source, importPath)
+              await resolveWorkspaceOrExternal(target.path, source)
             }
           }
         }
