@@ -7,7 +7,9 @@ export function findPropertyByName (ast: any, name: string): recast.types.namedT
   let node
   recast.visit(ast, {
     visitProperty (path: any) {
-      if (path.node.key.name === name) {
+      const { key } = path.node
+      // A quoted name counts only directly in the given object, not in a spread or elsewhere in a file.
+      if (key.name === name || (key.value === name && unwrap(ast).properties?.includes(path.node))) {
         node = path.node
       }
       return false
