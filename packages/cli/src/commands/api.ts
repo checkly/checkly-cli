@@ -206,6 +206,7 @@ export default class Api extends AuthCommand {
     }
 
     if (response.status >= 400) {
+      await flushStdout()
       this.exit(1)
     }
   }
@@ -247,6 +248,14 @@ function writeBody (data: Buffer): Promise<void> {
 // Windows tools such as PowerShell can start a UTF-8 file with one, and JSON does not allow it.
 function withoutByteOrderMark (text: string): string {
   return text.replace(/^\uFEFF/, '')
+}
+
+// Exiting drops whatever a pipe has not taken yet, and it only holds so much.
+// A write calls back once all earlier output is through, or has failed.
+function flushStdout (): Promise<void> {
+  return new Promise(resolve => {
+    process.stdout.write('', () => resolve())
+  })
 }
 
 // Returns undefined when the body is not valid UTF-8 JSON (JSON.parse never yields undefined).
