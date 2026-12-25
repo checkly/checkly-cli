@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PlaywrightConfig } from '../../playwright-config.js'
+import { pathToPosix } from '../../util.js'
 import { Parser } from '../parser.js'
 import { PlaywrightConfigExpander } from '../playwright-config-expander.js'
 
@@ -97,7 +98,7 @@ describe('PlaywrightConfigExpander snapshots', () => {
     )
 
     expect(errors).toEqual([])
-    expect(files.map(({ filePath }) => filePath)).toContain(snapshot)
+    expect(files.map(({ filePath }) => filePath)).toContain(pathToPosix(snapshot))
   })
 
   // Such as a server that a test starts by its path.
