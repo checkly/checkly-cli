@@ -72,6 +72,7 @@ export class PlaywrightConfig {
   testDir: string
   snapshotDir: string
   testMatch: Set<string | RegExp>
+  testIgnore: Array<string | RegExp>
   snapshotTemplates: Set<string>
   browsers: Set<string>
   projects?: PlaywrightProject[]
@@ -100,6 +101,7 @@ export class PlaywrightConfig {
     this.snapshotTemplates = new Set<string>()
     const testMatch = playwrightConfig.testMatch ?? ['**/*.@(spec|test).?(c|m)[jt]s?(x)']
     this.testMatch = new Set<string | RegExp>(Array.isArray(testMatch) ? testMatch : [testMatch])
+    this.testIgnore = [playwrightConfig.testIgnore ?? []].flat()
     // The config's own location is a spelled reference like any other: the
     // check runs it by this spelling, and its content must live in the same
     // canonical namespace as everything the config names — a config reached
@@ -166,6 +168,7 @@ export class PlaywrightProject {
   testDir: string
   snapshotDir: string
   testMatch: Set<string | RegExp>
+  testIgnore: Array<string | RegExp>
   expect: any
   snapshotTemplates: Set<string>
   browsers: Set<string>
@@ -186,6 +189,7 @@ export class PlaywrightProject {
     this.snapshotTemplates = new Set<string>()
     const testMatch = playwrightProject.testMatch ?? Array.from(playwrightConfig.testMatch)
     this.testMatch = new Set<string | RegExp>(Array.isArray(testMatch) ? testMatch : [testMatch])
+    this.testIgnore = [playwrightProject.testIgnore ?? playwrightConfig.testIgnore].flat()
 
     const snapshotPathTemplate = playwrightProject.snapshotPathTemplate ?? playwrightConfig.snapshotPathTemplate
     if (snapshotPathTemplate) {

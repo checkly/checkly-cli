@@ -24,8 +24,11 @@ export async function createCustomBrowserCheck (
     const { userWebsite } = await askUserWebsite(onCancel)
 
     if (isValidUrl(userWebsite)) {
+      // The URL goes into a single-quoted string, and may contain a quote. The
+      // function replacer keeps `$&`-style patterns in it literal.
+      const url = new URL(userWebsite).toString().replace(/[\\']/g, '\\$&')
       fs.writeFileSync(path.join(projectDirectory, './__checks__/custom.spec.ts'),
-        defaultBrowserCheck.replace(/URL_TO_CHECK/i, new URL(userWebsite).toString()))
+        defaultBrowserCheck.replace(/URL_TO_CHECK/i, () => url))
     } else {
       process.stderr.write('Custom check wasn\'t created: the specified URL isn\'t valid.\n')
     }
