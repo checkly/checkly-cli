@@ -406,6 +406,16 @@ export class PackageFilesResolver {
     return files
   }
 
+  /**
+   * Playwright also loads `.jsx` files, and leaves out style sheets that a
+   * component imports. The runtime of restricted checks does neither.
+   */
+  private async otherSourceFile (filePath: string): Promise<SourceFile | undefined> {
+    if (!this.restricted && /\.(jsx|css|less|scss)$/.test(filePath)) {
+      return await this.cache.exactSourceFile(filePath)
+    }
+  }
+
   private async resolveSourceFile (
     sourceFile: SourceFile,
     context: LookupContext,
@@ -790,6 +800,7 @@ export class PackageFilesResolver {
       if (isLocalPath(importPath)) {
         const relativeDepPath = path.resolve(dirname, importPath)
         const sourceFile = await this.cache.sourceFile(relativeDepPath, context)
+          ?? await this.otherSourceFile(relativeDepPath)
         if (sourceFile !== undefined) {
           const resolvedFiles = await this.resolveSourceFile(sourceFile, context)
           let found = false
