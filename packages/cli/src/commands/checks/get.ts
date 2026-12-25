@@ -1,6 +1,7 @@
 import { Args, Flags } from '@oclif/core'
 import chalk from 'chalk'
 import { AuthCommand } from '../authCommand.js'
+import { shellJoin } from '../../services/shell.js'
 import { outputFlag } from '../../helpers/flags.js'
 import * as api from '../../rest/api.js'
 import type { CheckWithStatus } from '../../formatters/checks.js'
@@ -37,6 +38,9 @@ const RECENT_RESULTS_FIELDS: CheckResultField[] = [
   'id', 'startedAt', 'runLocation', 'hasErrors', 'hasFailures', 'isDegraded', 'responseTime',
 ]
 
+const DEFAULT_RESULTS_LIMIT = 10
+const DEFAULT_STATS_RANGE = 'last24Hours'
+
 export default class ChecksGet extends AuthCommand {
   static hidden = false
   static readOnly = true
@@ -65,7 +69,7 @@ export default class ChecksGet extends AuthCommand {
     }),
     'results-limit': Flags.integer({
       description: 'Number of recent results to show.',
-      default: 10,
+      default: DEFAULT_RESULTS_LIMIT,
     }),
     'results-cursor': Flags.string({
       description: 'Cursor for results pagination (from previous output).',
@@ -73,7 +77,7 @@ export default class ChecksGet extends AuthCommand {
     'stats-range': Flags.string({
       description: 'Time range for stats.',
       options: quickRangeValues,
-      default: 'last24Hours',
+      default: DEFAULT_STATS_RANGE,
     }),
     'group-by': Flags.string({
       description: 'Group stats by dimension.',
@@ -209,7 +213,14 @@ export default class ChecksGet extends AuthCommand {
         hints.push({ label: 'View result', command: `checkly checks get ${args.id} --result ${results[0].id}` })
       }
       if (nextId) {
-        hints.push({ label: 'More results', command: `checkly checks get ${args.id} --results-cursor ${nextId}` })
+        const more = ['checkly', 'checks', 'get', args.id]
+        const { 'results-limit': limit, 'stats-range': range } = flags
+        if (limit !== undefined && limit !== DEFAULT_RESULTS_LIMIT) more.push('--results-limit', String(limit))
+        if (range && range !== DEFAULT_STATS_RANGE) more.push('--stats-range', range)
+        if (flags['group-by']) more.push('--group-by', flags['group-by'])
+        if (flags.metrics) more.push('--metrics', flags.metrics)
+        if (flags['filter-status']) more.push('--filter-status', flags['filter-status'])
+        hints.push({ label: 'More results', command: `${shellJoin(more)} --results-cursor ${nextId}` })
       }
       hints.push({ label: 'Change range', command: `checkly checks get ${args.id} --stats-range last7Days` })
       hints.push({ label: 'By region', command: `checkly checks get ${args.id} --group-by location` })
