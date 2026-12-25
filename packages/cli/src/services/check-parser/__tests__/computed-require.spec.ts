@@ -25,7 +25,7 @@ describe('require() with a computed path', () => {
       supportedNpmModules: [],
       checkUnsupportedModules: true,
     }).parse(entrypoint)
-    return dependencies.map(({ filePath }) => path.posix.basename(filePath))
+    return dependencies.map(({ filePath }) => path.basename(filePath))
   }
 
   it.each(['check.js', 'check.ts'])('does not report a part of the path as missing in %s', async fileName => {
@@ -36,6 +36,12 @@ describe('require() with a computed path', () => {
       'require(`package-${name}`)',
       'require(`./helper`)',
     ].join('\n'))).toEqual(['helper.js'])
+  })
+
+  it('does not report a part of an alias as missing', async () => {
+    await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ imports: { '#locales/*': './locales/*.json' } }))
+
+    expect(await parse('check.js', 'require(`#locales/${name}`); require(`./helper`)')).toEqual(['helper.js'])
   })
 
   it('still bundles what the known part of the path leads to', async () => {

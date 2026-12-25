@@ -952,10 +952,12 @@ export class PackageFilesResolver {
                 }
               } else {
                 debug('Failed to find subpath imports file %s', relativeDepPath)
-                resolved.missing.push({
-                  importPath,
-                  filePath: relativeDepPath,
-                })
+                if (!partial) {
+                  resolved.missing.push({
+                    importPath,
+                    filePath: relativeDepPath,
+                  })
+                }
               }
             } else {
               // Bare targets are external packages (or workspace neighbors).
