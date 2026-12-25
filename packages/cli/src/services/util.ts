@@ -2,6 +2,7 @@ import * as path from 'path'
 import * as fs from 'fs/promises'
 import * as fsSync from 'fs'
 import { execFileSync } from 'child_process'
+import { createHash } from 'node:crypto'
 import gitRepoInfo from 'git-repo-info'
 import { parse } from 'dotenv'
 
@@ -9,6 +10,7 @@ import { glob } from 'glob'
 import { ChecklyConfig, PlaywrightSlimmedProp } from './checkly-config-loader.js'
 import JSON5 from 'json5'
 import { existsSync } from 'fs'
+import { LOGICAL_ID_PATTERN } from '../constants.js'
 
 export interface GitInformation {
   /** Absent when the repository has no commits yet but a repo URL is known. */
@@ -361,19 +363,33 @@ export async function findFilesWithPattern (
   return files.sort()
 }
 
+/**
+ * Replaces the characters a logical ID may not contain, such as spaces. A hash
+ * of the name keeps folders apart that would otherwise get the same ID, since
+ * deploying one project would then replace the other.
+ */
+function toLogicalId (directoryName: string): string {
+  if (LOGICAL_ID_PATTERN.test(directoryName)) {
+    return directoryName
+  }
+  const readable = directoryName.replace(/[^A-Za-z0-9_\-/#.]+/g, '-').replace(/^-+|-+$/g, '') || 'checkly-project'
+  return `${readable.slice(0, 200)}-${createHash('sha256').update(directoryName).digest('hex').slice(0, 8)}`
+}
+
 export function getDefaultChecklyConfig (
   directoryName: string,
   playwrightConfigPath: string,
   playwrightCheck: PlaywrightSlimmedProp | null = null,
 ): ChecklyConfig {
+  const logicalId = toLogicalId(directoryName)
   const check = playwrightCheck || {
-    logicalId: directoryName,
+    logicalId,
     name: directoryName,
     frequency: 10,
     locations: ['us-east-1'],
   }
   return {
-    logicalId: directoryName,
+    logicalId,
     projectName: directoryName,
     checks: {
       playwrightConfigPath,

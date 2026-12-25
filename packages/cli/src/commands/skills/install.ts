@@ -1,7 +1,7 @@
 import { Flags } from '@oclif/core'
 import { constants } from 'fs'
 import { access } from 'fs/promises'
-import { join } from 'path'
+import { join, resolve } from 'path'
 
 import { detectCliMode } from '../../helpers/cli-mode.js'
 import { BaseCommand } from '../baseCommand.js'
@@ -112,7 +112,7 @@ export default class SkillsInstall extends BaseCommand {
   }
 
   private async installSkill (content: string, targetDir: string, force: boolean): Promise<void> {
-    const absoluteDir = join(process.cwd(), targetDir)
+    const absoluteDir = resolve(process.cwd(), targetDir)
     const targetPath = join(absoluteDir, SKILL_FILENAME)
 
     if (!force) {
