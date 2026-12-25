@@ -151,3 +151,42 @@ describe('checks get recent-results projection', () => {
     expect(api.checkResults.getAll).not.toHaveBeenCalled()
   })
 })
+
+describe('checks get when the results cannot be loaded', () => {
+  const error = new Error('"limit" must be less than or equal to 100')
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(api.checks.get).mockResolvedValue({ data: makeCheck() } as any)
+    vi.mocked(api.checkStatuses.get).mockResolvedValue({ data: undefined } as any)
+    vi.mocked(api.errorGroups.getByCheckId).mockResolvedValue({ data: [] } as any)
+    vi.mocked(api.analytics.get).mockResolvedValue({ data: undefined } as any)
+  })
+
+  it.each(['detail', 'md', 'json'])('warns and still shows the check with --output %s', async output => {
+    vi.mocked(api.checkResults.getAll).mockRejectedValue(error)
+    const ctx = createCommandContext({
+      args: { id: 'check-1' },
+      flags: { 'results-limit': 200, output, 'stats-range': 'last24Hours' },
+    })
+
+    await ChecksGet.prototype.run.call(ctx as any)
+
+    expect(ctx.style.longWarning).toHaveBeenCalledWith('Could not load the recent results.', error)
+    expect(ctx.logged.join('\n')).toContain('My API Check')
+    expect(ctx.logged.join('\n')).not.toContain('No recent results.')
+  })
+
+  it('says that there are no results only when the API answered so', async () => {
+    vi.mocked(api.checkResults.getAll).mockResolvedValue({ data: { entries: [], nextId: null, length: 0 } } as any)
+    const ctx = createCommandContext({
+      args: { id: 'check-1' },
+      flags: { 'results-limit': 10, 'output': 'detail', 'stats-range': 'last24Hours' },
+    })
+
+    await ChecksGet.prototype.run.call(ctx as any)
+
+    expect(ctx.style.longWarning).not.toHaveBeenCalled()
+    expect(ctx.logged.join('\n')).toContain('No recent results.')
+  })
+})

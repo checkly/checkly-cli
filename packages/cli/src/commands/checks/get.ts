@@ -123,11 +123,16 @@ export default class ChecksGet extends AuthCommand {
         resultsParams.fields = RECENT_RESULTS_FIELDS
       }
 
+      let resultsError: Error | undefined
+
       // Fetch remaining data in parallel
       const [statusResp, resultsResp, errorGroupsResp, analyticsResp] = await Promise.all([
         api.checkStatuses.get(args.id).catch(() => ({ data: undefined })),
         api.checkResults.getAll(args.id, resultsParams)
-          .catch(() => ({ data: { entries: [], nextId: null, length: 0 } })),
+          .catch((err: Error) => {
+            resultsError = err
+            return { data: { entries: [], nextId: null, length: 0 } }
+          }),
         api.errorGroups.getByCheckId(args.id).catch(() => ({ data: [] })),
         api.analytics.get(args.id, check.checkType, {
           quickRange: (flags['stats-range'] ?? 'last24Hours') as QuickRange,
@@ -140,6 +145,10 @@ export default class ChecksGet extends AuthCommand {
       const status = statusResp.data
       const { entries: results, nextId } = resultsResp.data
       const errorGroups = errorGroupsResp.data
+
+      if (resultsError) {
+        this.style.longWarning('Could not load the recent results.', resultsError)
+      }
 
       if (flags.output === 'json') {
         const analytics = analyticsResp ?? null
@@ -196,7 +205,7 @@ export default class ChecksGet extends AuthCommand {
       if (results.length > 0) {
         output.push(chalk.bold('RECENT RESULTS'))
         output.push(formatResults(results, fmt))
-      } else {
+      } else if (!resultsError) {
         output.push(chalk.dim('No recent results.'))
       }
 
