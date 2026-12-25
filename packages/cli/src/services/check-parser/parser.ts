@@ -290,13 +290,14 @@ export class Parser {
       // paths pass through as discovered.
       bundleRoot: this.workspace?.root.path,
     }))
+    const optionalFiles = new Set<string>()
     const errors = new Set<string>()
     const missingFiles = new Set<string>()
     const resultFileSet = new Set<string>()
     const neighbors = new NeighborDependencyCollector()
-    for (const filePath of files) {
+    const visit = async (filePath: string, required: boolean) => {
       if (resultFileSet.has(filePath)) {
-        continue
+        return
       }
 
       const ops = this.determineFileOps(filePath)
@@ -304,7 +305,7 @@ export class Parser {
       // Not necessary - just a minor optimization.
       if (ops === 0) {
         resultFileSet.add(filePath)
-        continue
+        return
       }
 
       let dependencies: RawDependency[] = []
@@ -312,33 +313,72 @@ export class Parser {
         const { module, error } = await this.parseFile(filePath)
 
         if (error) {
-          errors.add(filePath)
-          continue
+          if (required) {
+            errors.add(filePath)
+          } else {
+            resultFileSet.add(filePath)
+          }
+          return
         }
 
         dependencies = module.dependencies
       }
 
       if (ops & FILEOP_RESOLVE) {
-        const resolvedDependencies = await this.resolveDependencies(filePath, dependencies)
+        const collect = async (dependencies: RawDependency[], required: boolean) => {
+          let resolved: Dependencies
+          try {
+            resolved = required
+              ? await this.resolveDependencies(filePath, dependencies)
+              : await this.resolver.resolveDependenciesForFilePath(filePath, dependencies)
+          } catch (err) {
+            if (required) {
+              throw err
+            }
+            debug(`Failed to resolve optional dependencies of ${filePath}: ${err}`)
+            return
+          }
 
-        for (const dep of resolvedDependencies.missing) {
-          missingFiles.add(dep.filePath)
+          if (required) {
+            for (const dep of resolved.missing) {
+              missingFiles.add(dep.filePath)
+            }
+          }
+
+          neighbors.markDepended(...resolved.neighbors.depends)
+          neighbors.markReferenced(...resolved.neighbors.references)
+
+          for (const dep of resolved.local) {
+            const filePath = dep.sourceFile.meta.filePath
+            if (required) {
+              files.add(filePath)
+            } else if (this.#isInWorkspace(filePath)) {
+              optionalFiles.add(filePath)
+            }
+          }
         }
 
-        neighbors.markDepended(...resolvedDependencies.neighbors.depends)
-        neighbors.markReferenced(...resolvedDependencies.neighbors.references)
-
-        for (const dep of resolvedDependencies.local) {
-          if (resultFileSet.has(dep.sourceFile.meta.filePath)) {
-            continue
-          }
-          const filePath = dep.sourceFile.meta.filePath
-          files.add(filePath)
+        await collect(dependencies.filter(({ optional }) => !optional), required)
+        // One at a time, so that one that cannot be resolved does not affect the others.
+        for (const dependency of dependencies.filter(({ optional }) => optional)) {
+          await collect([dependency], false)
         }
       }
 
       resultFileSet.add(filePath)
+    }
+
+    // Both sets grow while they are walked.
+    for (const filePath of files) {
+      await visit(filePath, true)
+    }
+
+    // What is left are files that the tests may do without, so nothing about
+    // them is an error.
+    for (const filePath of optionalFiles) {
+      if (!errors.has(filePath)) {
+        await visit(filePath, false)
+      }
     }
 
     if (missingFiles.size) {
@@ -367,6 +407,11 @@ export class Parser {
       files: outputFiles,
       errors: Array.from(errors),
     }
+  }
+
+  /** Files outside the workspace cannot be bundled. */
+  #isInWorkspace (filePath: string): boolean {
+    return this.workspace === undefined || filePath.startsWith(this.workspace.root.path + path.sep)
   }
 
   private async parseFile (
@@ -451,7 +496,9 @@ export class Parser {
           continue
         }
 
-        dependencies = module.dependencies
+        // These checks fail on packages the runtime does not have, which an
+        // optional dependency must not cause.
+        dependencies = module.dependencies.filter(({ optional }) => !optional)
       }
 
       if (ops & FILEOP_RESOLVE) {
@@ -546,6 +593,9 @@ export class Parser {
           partial: Parser.isPartialRequire(node),
         })
       },
+      ImportExpression (node: any) {
+        Parser.registerDependency(Parser.getStringValue(node.source), 'import', dependencies, { optional: true })
+      },
       ImportDeclaration (node: any) {
         if (node.source.type !== 'Literal') return
         Parser.registerDependency(node.source.value, 'import', dependencies)
@@ -572,6 +622,17 @@ export class Parser {
         Parser.registerDependency(requireStringArg, 'require', dependencies, {
           partial: Parser.isPartialRequire(node),
         })
+      },
+      ImportExpression (node: any) {
+        Parser.registerDependency(Parser.getStringValue(node.source), 'import', dependencies, { optional: true })
+      },
+      // `import x = require('y')`
+      TSImportEqualsDeclaration (node: any) {
+        if (node.importKind === 'type') return
+        if (node.moduleReference.type !== 'TSExternalModuleReference') return
+        Parser.registerDependency(
+          Parser.getStringValue(node.moduleReference.expression), 'require', dependencies, { optional: true },
+        )
       },
       ImportDeclaration (node: any) {
         // `import type` is erased when the check is transpiled, so the file never runs.
@@ -644,6 +705,17 @@ export class Parser {
     */
       return null
     }
+  }
+
+  /** The value of a plain string, or null for anything only known at runtime. */
+  static getStringValue (node: any): string | null {
+    if (node.type === 'Literal' && typeof node.value === 'string') {
+      return node.value
+    }
+    if (node.type === 'TemplateLiteral' && node.expressions.length === 0) {
+      return node.quasis[0].value.cooked
+    }
+    return null
   }
 
   static registerDependency (
