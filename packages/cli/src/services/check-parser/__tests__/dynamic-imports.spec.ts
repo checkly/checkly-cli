@@ -72,6 +72,12 @@ describe('dynamic imports', () => {
     expect(await bundledFiles()).toEqual(expect.arrayContaining(['local.ts', 'broken.ts']))
   })
 
+  it('ignores an import that cannot be resolved and bundles the others', async () => {
+    await write('a.spec.ts', `await import('/'); await import('./helper')`)
+
+    expect(await bundledFiles()).toEqual(expect.arrayContaining(['a.spec.ts', 'helper.ts', 'nested.ts']))
+  })
+
   it.each([
     [`await import('./local'); import './local'`, ''],
     [`await import('./local')`, `import './local'`],

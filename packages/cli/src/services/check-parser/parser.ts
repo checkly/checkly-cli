@@ -326,26 +326,43 @@ export class Parser {
       }
 
       if (ops & FILEOP_RESOLVE) {
-        const resolvedDependencies = await this.resolveDependencies(filePath, dependencies)
-        const requiredPaths = new Set(dependencies.filter(dep => !dep.optional).map(dep => dep.importPath))
-        const optionalPaths = new Set(dependencies.map(dep => dep.importPath).filter(dep => !requiredPaths.has(dep)))
+        const collect = async (dependencies: RawDependency[], required: boolean) => {
+          let resolved: Dependencies
+          try {
+            resolved = required
+              ? await this.resolveDependencies(filePath, dependencies)
+              : await this.resolver.resolveDependenciesForFilePath(filePath, dependencies)
+          } catch (err) {
+            if (required) {
+              throw err
+            }
+            debug(`Failed to resolve optional dependencies of ${filePath}: ${err}`)
+            return
+          }
 
-        for (const dep of resolvedDependencies.missing) {
-          if (required && !optionalPaths.has(dep.importPath)) {
-            missingFiles.add(dep.filePath)
+          if (required) {
+            for (const dep of resolved.missing) {
+              missingFiles.add(dep.filePath)
+            }
+          }
+
+          neighbors.markDepended(...resolved.neighbors.depends)
+          neighbors.markReferenced(...resolved.neighbors.references)
+
+          for (const dep of resolved.local) {
+            const filePath = dep.sourceFile.meta.filePath
+            if (required) {
+              files.add(filePath)
+            } else if (this.#isInWorkspace(filePath)) {
+              optionalFiles.add(filePath)
+            }
           }
         }
 
-        neighbors.markDepended(...resolvedDependencies.neighbors.depends)
-        neighbors.markReferenced(...resolvedDependencies.neighbors.references)
-
-        for (const dep of resolvedDependencies.local) {
-          const filePath = dep.sourceFile.meta.filePath
-          if (required && !optionalPaths.has(dep.importPath)) {
-            files.add(filePath)
-          } else if (this.#isInWorkspace(filePath)) {
-            optionalFiles.add(filePath)
-          }
+        await collect(dependencies.filter(({ optional }) => !optional), required)
+        // One at a time, so that one that cannot be resolved does not affect the others.
+        for (const dependency of dependencies.filter(({ optional }) => optional)) {
+          await collect([dependency], false)
         }
       }
 
