@@ -105,7 +105,7 @@ export default class Api extends AuthCommand {
     if (flags.input) {
       const raw = flags.input === '-' ? await readStdin() : await readFile(flags.input, 'utf-8')
       try {
-        data = JSON.parse(raw)
+        data = JSON.parse(withoutByteOrderMark(raw))
       } catch {
         data = raw
       }
@@ -248,6 +248,11 @@ function writeBody (data: Buffer): Promise<void> {
   })
 }
 
+// Windows tools such as PowerShell can start a UTF-8 file with one, and JSON does not allow it.
+function withoutByteOrderMark (text: string): string {
+  return text.replace(/^\uFEFF/, '')
+}
+
 // Exiting drops whatever a pipe has not taken yet, and it only holds so much.
 // A write calls back once all earlier output is through, or has failed.
 function flushStdout (): Promise<void> {
@@ -260,7 +265,7 @@ function flushStdout (): Promise<void> {
 function parseJson (data: Buffer): unknown {
   if (!isUtf8(data)) return undefined
   try {
-    return JSON.parse(data.toString('utf-8').replace(/^\uFEFF/, ''))
+    return JSON.parse(withoutByteOrderMark(data.toString('utf-8')))
   } catch {
     return undefined
   }
