@@ -105,7 +105,7 @@ export default class Api extends AuthCommand {
     if (flags.input) {
       const raw = flags.input === '-' ? await readStdin() : await readFile(flags.input, 'utf-8')
       try {
-        data = JSON.parse(raw)
+        data = JSON.parse(withoutByteOrderMark(raw))
       } catch {
         data = raw
       }
@@ -206,13 +206,14 @@ export default class Api extends AuthCommand {
     }
 
     if (response.status >= 400) {
+      await flushStdout()
       this.exit(1)
     }
   }
 
   private applyJq (json: string, filter: string): Promise<void> {
     return new Promise((resolve, reject) => {
-      const child = execFile('jq', [filter], { encoding: 'utf-8' }, (error, stdout, stderr) => {
+      const child = execFile('jq', [filter], { encoding: 'utf-8', maxBuffer: Infinity }, (error, stdout, stderr) => {
         if (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
             reject(new Error(
@@ -232,6 +233,9 @@ export default class Api extends AuthCommand {
         }
         resolve()
       })
+      // jq stops reading when it rejects the filter, which fails the write
+      // with EPIPE. The callback above reports why jq stopped.
+      child.stdin?.on?.('error', () => {})
       child.stdin?.write(json)
       child.stdin?.end()
     })
@@ -244,11 +248,24 @@ function writeBody (data: Buffer): Promise<void> {
   })
 }
 
+// Windows tools such as PowerShell can start a UTF-8 file with one, and JSON does not allow it.
+function withoutByteOrderMark (text: string): string {
+  return text.replace(/^\uFEFF/, '')
+}
+
+// Exiting drops whatever a pipe has not taken yet, and it only holds so much.
+// A write calls back once all earlier output is through, or has failed.
+function flushStdout (): Promise<void> {
+  return new Promise(resolve => {
+    process.stdout.write('', () => resolve())
+  })
+}
+
 // Returns undefined when the body is not valid UTF-8 JSON (JSON.parse never yields undefined).
 function parseJson (data: Buffer): unknown {
   if (!isUtf8(data)) return undefined
   try {
-    return JSON.parse(data.toString('utf-8').replace(/^\uFEFF/, ''))
+    return JSON.parse(withoutByteOrderMark(data.toString('utf-8')))
   } catch {
     return undefined
   }

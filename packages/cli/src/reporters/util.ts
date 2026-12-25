@@ -122,19 +122,20 @@ export function formatCheckResult (checkResult: any) {
           formatAssertions(checkResult.checkRunData.assertions),
         ])
       }
-      if (checkResult.logs?.setup.length) {
+      // Older logs can leave out a list, or hold null, when it has no lines.
+      if (checkResult.logs?.setup?.length) {
         result.push([
           formatSectionTitle('Setup Script Logs'),
           formatLogs(checkResult.logs.setup),
         ])
       }
-      if (checkResult.logs?.request.length) {
+      if (checkResult.logs?.request?.length) {
         result.push([
           formatSectionTitle('Request Logs'),
           formatLogs(checkResult.logs.request),
         ])
       }
-      if (checkResult.logs?.teardown.length) {
+      if (checkResult.logs?.teardown?.length) {
         result.push([
           formatSectionTitle('Teardown Script Logs'),
           formatLogs(checkResult.logs.teardown),

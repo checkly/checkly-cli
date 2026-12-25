@@ -63,14 +63,27 @@ export type TsParse = (filePath: string, contents: string) => unknown
 
 // acorn-walk doesn't know the TypeScript and JSX node types. TS/JSX nodes are
 // skipped, so dependencies inside type positions or JSX aren't collected.
+// Assertions are the exception: the value in `require('./x') as X` is code.
 // Auto-accessor class fields (`accessor x = ...`) have the same shape as
 // regular class fields, so their computed key and initializer are walked for
 // dependencies.
+const tsAssertionTypes = new Set([
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSNonNullExpression',
+  'TSTypeAssertion',
+])
+
+const walkAssertedValue = (node: any, state: unknown, callback: any) => callback(node.expression, state)
+
 const tsWalkBase = new Proxy(walk.base, {
   get (base: any, type: string | symbol) {
     if (typeof type === 'string' && !(type in base)) {
       if (type === 'AccessorProperty') {
         return base.PropertyDefinition
+      }
+      if (tsAssertionTypes.has(type)) {
+        return walkAssertedValue
       }
       if (type.startsWith('TS') || type.startsWith('JSX')) {
         return ignore
