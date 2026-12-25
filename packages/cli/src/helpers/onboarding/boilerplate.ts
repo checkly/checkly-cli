@@ -47,18 +47,7 @@ async function detectProjectPackageManager (projectDir: string): Promise<{ name:
 
 // Using direct readFileSync instead of PackageJsonFile to avoid async overhead for a known local path
 function getProjectName (projectDir: string): string {
-  const pkgPath = join(projectDir, 'package.json')
-  if (existsSync(pkgPath)) {
-    try {
-      const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'))
-      if (pkg.name) {
-        return pkg.name
-      }
-    } catch {
-      // fall through
-    }
-  }
-  return 'my-project'
+  return readPackageJson(projectDir)?.name || 'my-project'
 }
 
 function addDepsToPackageJson (projectDir: string, pkg: Record<string, any>, log: (msg: string) => void): boolean {
@@ -95,15 +84,15 @@ export function createConfig (
   const repoUrl = getRepoUrlFromGit(projectDir)
   // The template keeps the slot as valid TypeScript; without a remote the
   // whole property becomes a commented placeholder.
-  // The URL comes from local git config, so it is quoted as a string literal
-  // rather than pasted into the generated source.
+  // The URL comes from local git config and the name from package.json, so both
+  // are quoted as string literals rather than pasted into the generated source.
   const repoUrlProperty = repoUrl
     ? `repoUrl: ${quote(repoUrl)}`
     : `// repoUrl: 'https://github.com/<owner>/<repo>'`
   const content = template
-    .replaceAll('{{projectName}}', projectName)
     .replaceAll('{{logicalId}}', logicalId)
-    // A function replacer keeps `$'`-style patterns in the URL literal.
+    // A function replacer keeps `$'`-style patterns in the literals.
+    .replaceAll(`'{{projectName}}'`, () => quote(projectName))
     .replaceAll(`repoUrl: '{{repoUrl}}'`, () => repoUrlProperty)
   try {
     writeFileSync(configPath, content)
@@ -132,7 +121,8 @@ export function copyChecks (projectDir: string, log: (msg: string) => void): voi
 function readPackageJson (projectDir: string): Record<string, any> | null {
   const pkgPath = join(projectDir, 'package.json')
   try {
-    return JSON.parse(readFileSync(pkgPath, 'utf-8'))
+    // Windows tools can start a file with a byte order mark; npm accepts it.
+    return JSON.parse(readFileSync(pkgPath, 'utf-8').replace(/^\uFEFF/, ''))
   } catch {
     return null
   }
