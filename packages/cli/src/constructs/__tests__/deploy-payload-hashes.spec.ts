@@ -98,6 +98,20 @@ describe('snapshot content hashes', () => {
 
     expect(bundle.synthesize().snapshots).toBeUndefined()
   })
+
+  it('describes a check with inline code the same way before and after the upload', async () => {
+    const check = new BrowserCheck('browser-check', {
+      name: 'Browser check',
+      code: { content: 'console.log("x")' },
+    })
+    const bundle = await check.bundle({} as Bundler)
+    const previewed = bundle.synthesize()
+
+    bundle.snapshots = await uploadSnapshots(bundle.rawSnapshots)
+
+    expect(previewed.snapshots).toEqual([])
+    expect(bundle.synthesize()).toEqual(previewed)
+  })
 })
 
 describe('code bundle content hash', () => {
