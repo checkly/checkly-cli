@@ -2,6 +2,7 @@ import { Args, Flags } from '@oclif/core'
 import chalk from 'chalk'
 import { AuthCommand } from '../authCommand.js'
 import { outputFlag, forceFlag, dryRunFlag } from '../../helpers/flags.js'
+import { exitCodeFor } from '../../helpers/invalid-input-error.js'
 import * as api from '../../rest/api.js'
 import type { OutputFormat } from '../../formatters/render.js'
 import { formatIncidentUpdateDetail, formatIncidentSeverity } from '../../formatters/incidents.js'
@@ -58,7 +59,7 @@ export default class IncidentsUpdate extends AuthCommand {
       incident = await api.incidents.get(args.id)
     } catch (err: any) {
       this.style.longError('Failed to load incident.', err)
-      process.exitCode = 1
+      process.exitCode = exitCodeFor(err)
       return
     }
 
@@ -125,7 +126,7 @@ export default class IncidentsUpdate extends AuthCommand {
       this.log(output.join('\n'))
     } catch (err: any) {
       this.style.longError('Failed to post incident update.', err)
-      process.exitCode = 1
+      process.exitCode = exitCodeFor(err)
     }
   }
 }
