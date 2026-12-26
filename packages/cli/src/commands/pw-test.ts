@@ -190,7 +190,7 @@ export default class PwTestCommand extends AuthCommand {
     )
     if (createCheck) {
       this.style.actionStart('Adding check with specified options to the Checkly config file')
-      await this.createPlaywrightCheck(playwrightCheck, playwrightConfigPath)
+      await this.createPlaywrightCheck(playwrightCheck, playwrightConfigPath, configDirectory, configFilenames)
       this.style.shortInfo('Next: Run npx checkly deploy to deploy it.')
       return
     }
@@ -438,15 +438,21 @@ export default class PwTestCommand extends AuthCommand {
     }
   }
 
-  private async createPlaywrightCheck (playwrightCheck: PlaywrightSlimmedProp, playwrightConfigPath: string = './playwright.config.ts') {
-    const dir = process.cwd()
+  private async createPlaywrightCheck (
+    playwrightCheck: PlaywrightSlimmedProp,
+    playwrightConfigPath: string,
+    dir: string,
+    configFilenames?: string[],
+  ) {
     const baseName = path.basename(dir)
 
-    const configFile = await getChecklyConfigFile()
+    // Without the file that --config names, an existing default config is still
+    // extended: the config generated below would replace it.
+    const configFile = await getChecklyConfigFile(dir, configFilenames) ?? await getChecklyConfigFile(dir)
     if (!configFile) {
       this.style.shortWarning('No Checkly config file found')
       this.style.shortInfo('Creating a checkly config file.')
-      const checklyConfig = getDefaultChecklyConfig(baseName, `./${path.relative(dir, playwrightConfigPath)}`, playwrightCheck)
+      const checklyConfig = getDefaultChecklyConfig(baseName, `./${path.relative(dir, path.resolve(dir, playwrightConfigPath))}`, playwrightCheck)
       await writeChecklyConfigFile(dir, checklyConfig)
       this.style.actionSuccess()
       return
@@ -473,8 +479,7 @@ export default class PwTestCommand extends AuthCommand {
     addOrReplaceItem(checksAst.value, playwrightPropertyNode, 'playwrightConfigPath')
     addItemToArray(checksAst.value, playwrightCheckNode, 'playwrightChecks')
     const checklyConfigData = recast.print(checklyAst, { tabWidth: 2 }).code
-    const writeDir = path.resolve(path.dirname(configFile.fileName))
-    await reWriteChecklyConfigFile(checklyConfigData, configFile.fileName, writeDir)
+    await reWriteChecklyConfigFile(checklyConfigData, configFile.fileName, dir)
     this.style.actionSuccess()
     return
   }
