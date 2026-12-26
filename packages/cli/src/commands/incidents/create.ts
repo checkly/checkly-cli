@@ -54,9 +54,17 @@ export default class IncidentsCreate extends AuthCommand {
     const { flags, metadata } = await this.parse(IncidentsCreate)
     this.style.outputFormat = flags.output
 
-    const statusPage = await api.statusPages.get(flags['status-page-id'])
-    const statusPageServices = flattenStatusPageServices(statusPage)
-    const incidentServices = resolveIncidentServices(statusPageServices, flags.services)
+    let statusPage
+    let incidentServices
+    try {
+      statusPage = await api.statusPages.get(flags['status-page-id'])
+      const statusPageServices = flattenStatusPageServices(statusPage)
+      incidentServices = resolveIncidentServices(statusPageServices, flags.services)
+    } catch (err: any) {
+      this.style.longError('Failed to create incident.', err)
+      process.exitCode = 1
+      return
+    }
     const serviceNames = incidentServices.map(s => s.name)
 
     await this.confirmOrAbort({
