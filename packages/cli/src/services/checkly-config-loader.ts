@@ -1,5 +1,6 @@
 import * as path from 'path'
 import fs from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { findPlaywrightConfigPath, getDefaultChecklyConfig, writeChecklyConfigFile } from './util.js'
 import { CheckProps, RuntimeCheckProps, ShouldFailProps } from '../constructs/check.js'
 import { PlaywrightCheckProps } from '../constructs/playwright-check.js'
@@ -552,12 +553,24 @@ export async function loadChecklyConfig (
   }
 }
 
+/**
+ * Whether the directory has a config under a default name. When the config
+ * asked for is not found, `--config` then has a typo: a newly created config
+ * would replace the existing one, or take precedence over it.
+ */
+export function hasDefaultConfigFile (dir: string): boolean {
+  return defaultFilenames.some(filename => existsSync(path.join(dir, filename)))
+}
+
 async function handleMissingConfig (
   dir: string,
   filenames: string[],
   shouldWriteConfig: boolean = true,
   pwPath?: string,
 ): Promise<ChecklyConfig> {
+  if (shouldWriteConfig && hasDefaultConfigFile(dir)) {
+    throw new ConfigNotFoundError([dir], filenames)
+  }
   const baseName = path.basename(dir)
   const playwrightConfigPath = pwPath ?? findPlaywrightConfigPath(dir)
   if (playwrightConfigPath) {

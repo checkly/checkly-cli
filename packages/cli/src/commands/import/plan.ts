@@ -15,7 +15,7 @@ import { AuthCommand } from '../authCommand.js'
 import { InvalidInputError } from '../../helpers/invalid-input-error.js'
 import commonMessages from '../../messages/common-messages.js'
 import { getRepoUrlFromGit, splitConfigFilePath } from '../../services/util.js'
-import { ChecklyConfig, ConfigNotFoundError, loadChecklyConfig } from '../../services/checkly-config-loader.js'
+import { ChecklyConfig, ConfigNotFoundError, hasDefaultConfigFile, loadChecklyConfig } from '../../services/checkly-config-loader.js'
 import { ImportPlan, ProjectNotFoundError, ImportPlanFilter, ImportPlanOptions, ResourceSync, ImportPlanFriend, FriendResourceSync, NoImportableResourcesFoundError } from '../../rest/projects.js'
 import { cased, Comment, docComment, Program } from '../../sourcegen/index.js'
 import { ConstructCodegen } from '../../constructs/construct-codegen.js'
@@ -985,7 +985,7 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
     try {
       return await loadChecklyConfig(configDirectory, configFilenames)
     } catch (err) {
-      if (err instanceof ConfigNotFoundError) {
+      if (err instanceof ConfigNotFoundError && !hasDefaultConfigFile(configDirectory)) {
         return
       }
 
