@@ -216,7 +216,7 @@ describe('incident commands confirmation flow', () => {
 
     expect(process.exitCode).toBe(1)
     expect(JSON.parse(ctx.logged[0])).toEqual({
-      error: 'Failed to create incident.',
+      error: 'Failed to load status page.',
       detail: 'Status page not found',
     })
     expect(api.incidents.create).not.toHaveBeenCalled()
@@ -268,7 +268,7 @@ describe('incident commands confirmation flow', () => {
 
     expect(process.exitCode).toBe(1)
     expect(ctx.logged).toEqual([])
-    expect(ctx.loggedToStderr.join('\n')).toContain('Failed to create incident.')
+    expect(ctx.loggedToStderr.join('\n')).toContain('Failed to load status page.')
     expect(api.incidents.create).not.toHaveBeenCalled()
   })
 
