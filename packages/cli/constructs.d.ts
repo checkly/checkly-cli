@@ -1,1 +1,1 @@
-export * from './dist/constructs'
+export * from './dist/constructs/index.js'
