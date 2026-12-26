@@ -316,7 +316,6 @@ export default class PwTestCommand extends AuthCommand {
       ciInfo.environment,
       // NO NEED TO UPLOAD SNAPSHOTS FOR PLAYWRIGHT TESTS
       false,
-      configDirectory,
       // TODO: ADD PROPER RETRY STRATEGY HANDLING
       null, // testRetryStrategy
       streamLogs,

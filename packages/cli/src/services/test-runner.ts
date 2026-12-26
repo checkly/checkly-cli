@@ -4,7 +4,7 @@ import { testSessions } from '../rest/api.js'
 import AbstractCheckRunner, { RunLocation, SequenceId } from './abstract-check-runner.js'
 import { GitInformation } from './util.js'
 import { Check } from '../constructs/check.js'
-import { RetryStrategy, SharedFile } from '../constructs/index.js'
+import { RetryStrategy, Session, SharedFile } from '../constructs/index.js'
 import { ProjectBundle, ResourceDataBundle } from '../constructs/project-bundle.js'
 import { pullSnapshots, stripContentHashes } from '../services/snapshot-service.js'
 
@@ -17,7 +17,6 @@ export default class TestRunner extends AbstractCheckRunner {
   repoInfo: GitInformation | null
   environment: string | null
   updateSnapshots: boolean
-  baseDirectory: string
   testRetryStrategy: RetryStrategy | null
   streamLogs: boolean
   refreshCache: boolean
@@ -34,7 +33,6 @@ export default class TestRunner extends AbstractCheckRunner {
     repoInfo: GitInformation | null,
     environment: string | null,
     updateSnapshots: boolean,
-    baseDirectory: string,
     testRetryStrategy: RetryStrategy | null,
     streamLogs?: boolean,
     refreshCache?: boolean,
@@ -50,7 +48,6 @@ export default class TestRunner extends AbstractCheckRunner {
     this.repoInfo = repoInfo
     this.environment = environment
     this.updateSnapshots = updateSnapshots
-    this.baseDirectory = baseDirectory
     this.testRetryStrategy = testRetryStrategy
     this.streamLogs = streamLogs ?? false
     this.refreshCache = refreshCache ?? false
@@ -112,7 +109,8 @@ export default class TestRunner extends AbstractCheckRunner {
   async processCheckResult (result: any) {
     await super.processCheckResult(result)
     if (this.updateSnapshots) {
-      await pullSnapshots(this.baseDirectory, result.assets?.snapshots)
+      // Snapshot paths are relative to the base path, which is not always the config directory.
+      await pullSnapshots(Session.basePath!, result.assets?.snapshots)
     }
   }
 }
