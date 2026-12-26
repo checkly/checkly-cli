@@ -2,6 +2,7 @@ import { Args, Flags } from '@oclif/core'
 import chalk from 'chalk'
 import { AuthCommand } from '../authCommand.js'
 import { outputFlag, forceFlag, dryRunFlag } from '../../helpers/flags.js'
+import { exitCodeFor } from '../../helpers/invalid-input-error.js'
 import * as api from '../../rest/api.js'
 import type { OutputFormat } from '../../formatters/render.js'
 import { formatIncidentUpdateDetail } from '../../formatters/incidents.js'
@@ -36,7 +37,14 @@ export default class IncidentsResolve extends AuthCommand {
     const { args, flags, metadata } = await this.parse(IncidentsResolve)
     this.style.outputFormat = flags.output
 
-    const incident = await api.incidents.get(args.id)
+    let incident
+    try {
+      incident = await api.incidents.get(args.id)
+    } catch (err: any) {
+      this.style.longError('Failed to load incident.', err)
+      process.exitCode = exitCodeFor(err)
+      return
+    }
 
     await this.confirmOrAbort({
       command: 'incidents resolve',
@@ -82,7 +90,7 @@ export default class IncidentsResolve extends AuthCommand {
       this.log(output.join('\n'))
     } catch (err: any) {
       this.style.longError('Failed to resolve incident.', err)
-      process.exitCode = 1
+      process.exitCode = exitCodeFor(err)
     }
   }
 }
