@@ -1028,13 +1028,21 @@ class Projects extends RestResource {
       { transformRequest: compressJSONPayload },
     )
 
-    // A dry run responds synchronously with the preview diff.
+    // A dry run responds synchronously with the preview diff. Without one, the
+    // answer is not a dry run's (see `preview`), and must not read as an empty one.
     if (dryRun) {
-      return { data: data as ProjectDeployResponse }
+      const result = data as ProjectDeployResponse
+      if (!Array.isArray(result?.diff)) {
+        throw new Error('The Checkly API answered without a list of changes.')
+      }
+      return { data: result }
     }
 
     // A real deploy responds with a deployment to follow to completion.
     const deployment = data as ProjectDeployment
+    if (!deployment?.id) {
+      throw new Error('The Checkly API answered without a deployment to follow.')
+    }
     const completed = await this.streamDeploymentEvents(resources.project.logicalId, deployment.id, { onProgress })
 
     if (completed.status === 'CANCELLED') {

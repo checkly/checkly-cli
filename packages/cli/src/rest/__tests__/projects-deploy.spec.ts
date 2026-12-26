@@ -12,7 +12,10 @@ const applied = { project: { name: 'p', logicalId: 'p' }, diff: [] }
 function createProjects (deployment: Record<string, unknown> = {}) {
   // A real (non-dry-run) deploy submits, then follows the SSE stream to completion,
   // so post returns a deployment id and get yields a terminal 'complete' frame.
-  const post = vi.fn().mockResolvedValue({ data: { id: 'dep-1', status: 'PENDING' } })
+  // A dry run is answered with its diff right away.
+  const post = vi.fn().mockImplementation((url: string) => Promise.resolve({
+    data: url.includes('dryRun=true') ? applied : { id: 'dep-1', status: 'PENDING' },
+  }))
   // A fresh stream per call: a stream is spent once a deploy has read it.
   const get = vi.fn().mockImplementation(() => Promise.resolve(
     sseStream(sse('complete', {
@@ -25,7 +28,7 @@ function createProjects (deployment: Record<string, unknown> = {}) {
     })),
   ))
   const api = { post, get } as unknown as AxiosInstance
-  return { projects: new Projects(() => api), post }
+  return { projects: new Projects(() => api), post, get }
 }
 
 const resources: ProjectSync = {
@@ -92,5 +95,30 @@ describe('Projects.deploy scheduling threshold', () => {
     const { projects } = createProjects()
     expect((await projects.deploy(resources)).data.scheduled).toBe(false)
     expect((await projects.deploy(resources, { scheduleOnDeploy: true })).data.scheduled).toBe(true)
+  })
+})
+
+describe('Projects.deploy with a successful answer that is not one', () => {
+  describe.each([
+    ['an empty object', {}],
+    ['a page from a proxy', '<html></html>'],
+    ['nothing', undefined],
+  ])('%s', (_, data) => {
+    it('fails a dry run instead of reporting no changes', async () => {
+      const { projects, post } = createProjects()
+      post.mockResolvedValue({ data })
+
+      await expect(projects.deploy(resources, { dryRun: true }))
+        .rejects.toThrow('The Checkly API answered without a list of changes.')
+    })
+
+    it('fails a deploy instead of following a deployment without an id', async () => {
+      const { projects, post, get } = createProjects()
+      post.mockResolvedValue({ data })
+
+      await expect(projects.deploy(resources))
+        .rejects.toThrow('The Checkly API answered without a deployment to follow.')
+      expect(get).not.toHaveBeenCalled()
+    })
   })
 })
