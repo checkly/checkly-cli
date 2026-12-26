@@ -53,7 +53,14 @@ export default class IncidentsUpdate extends AuthCommand {
     const { args, flags, metadata } = await this.parse(IncidentsUpdate)
     this.style.outputFormat = flags.output
 
-    const incident = await api.incidents.get(args.id)
+    let incident
+    try {
+      incident = await api.incidents.get(args.id)
+    } catch (err: any) {
+      this.style.longError('Failed to load incident.', err)
+      process.exitCode = 1
+      return
+    }
 
     const changes = [
       `Will post update to incident "${incident.name}" (${args.id})`,
