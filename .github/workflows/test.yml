@@ -137,12 +137,16 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
   # ---------------------------------------------------------------------------
-  # Unit tests
+  # Unit tests — sharded, because these are the slowest jobs otherwise.
   # ---------------------------------------------------------------------------
   test-ubuntu:
-    name: test - ubuntu
+    name: test - ubuntu (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -184,7 +188,8 @@ jobs:
       - run: pnpm run prepack
       # The `test:ci` and `test:e2e:ci` scripts pack the CLI without running
       # its build again: `pnpm install` and `prepack` above just built it.
-      - run: pnpm run test:ci
+      # No `--` before --shard; see test-e2e-checkly-windows.
+      - run: pnpm run test:ci --shard=${{ matrix.shard }}
         env:
           # Makes the test suite assert that bun is actually on PATH, so a
           # lost setup-bun step fails loudly instead of silently skipping
@@ -196,7 +201,9 @@ jobs:
           # shim fails the assertion rather than silently skipping the
           # real-yarn lockfile-pruner tests.
           CHECKLY_EXPECT_YARN: '1'
+      # Every shard builds the same rules, and artifact names must be unique.
       - name: Save LLM rules as an artifact
+        if: matrix.shard == '1/2'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: llm-rules-test-ubuntu
@@ -247,7 +254,6 @@ jobs:
           src/services/check-parser/__tests__/patched-dependencies.spec.ts
           src/services/check-parser/package-files/__tests__/package-manager.spec.ts
         working-directory: packages/cli
-  # Sharded because it is the slow leg.
   test-windows:
     name: test - windows (${{ matrix.shard }})
     needs: changes
@@ -289,7 +295,7 @@ jobs:
           # See test-ubuntu.
           CHECKLY_EXPECT_BUN: '1'
           CHECKLY_EXPECT_YARN: '1'
-      # Every shard builds the same rules, and artifact names must be unique.
+      # See test-ubuntu.
       - name: Save LLM rules as an artifact
         if: matrix.shard == '1/2'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -403,8 +409,8 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Gates — one aggregate status check per OS. These are the jobs to require in
-  # branch protection: a single check for Windows (which fans out into
-  # test shards) and a single check for Ubuntu, so Windows can be made non-required
+  # branch protection: a single check for Windows and a single check for Ubuntu
+  # (both fan out into test shards), so Windows can be made non-required
   # independently of Ubuntu without touching individual job names.
   # ---------------------------------------------------------------------------
   gate-ubuntu:
