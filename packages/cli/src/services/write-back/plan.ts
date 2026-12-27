@@ -83,6 +83,7 @@ import type { UrlRequest } from '../../constructs/url-request.js'
 import type { AuxiliaryResourceSync, DiffChange, DiffEntry, ResourceSync } from '../../rest/projects.js'
 import { hasEscalationPolicy } from '../../constructs/alert-escalation-policy-codegen.js'
 import { PLAYWRIGHT_CHECK_OMITTED_PROPS } from '../../constructs/playwright-check-codegen.js'
+import { withoutOnlyOn } from '../../constructs/retry-strategy-codegen.js'
 import {
   blankRedacted, compareRelationIds, idKey, isUserData, nodeAt, NUMERIC_ID_TYPES, physicalIdsFromPlan, type PhysicalIds,
   pointerSegments, UnshapeableError,
@@ -296,7 +297,8 @@ export interface Rule {
   whole?: true
   /** The helper the construct spells the property with; the value is written as its expression. */
   helper?:
-    | { kind: 'frequency' | 'retryStrategy' | 'date' }
+    | { kind: 'frequency' | 'date' }
+    | { kind: 'retryStrategy', onlyOn: boolean }
     | { kind: 'alertEscalation', policy: AlertPolicyHolder }
     | { kind: 'assertions', builder: AssertionBuilderName }
     | ReferenceHelper
@@ -407,8 +409,15 @@ const FREQUENCY_RULES: Rule[] = [
     refuse: before => nodeAt(before, ['frequency']) === 0 ? undefined : 'the offset of a whole-minute schedule is assigned by Checkly',
   },
 ]
-const RETRY_RULES: Rule[] = [
-  { pointer: ['retryStrategy'], target: ['retryStrategy'], helper: { kind: 'retryStrategy' }, unless: ['doubleCheck'] },
+// `onlyOn` says whether the construct takes the strategy's `onlyOn`
+// condition. One that does not is written without it (`valueFor`), and a
+// change to the condition is refused rather than dropped, so that a pull does
+// not say nothing changed in Checkly while a deploy reports the change.
+const retryRules = (onlyOn: boolean): Rule[] => [
+  ...onlyOn
+    ? []
+    : [refusing(['retryStrategy', 'onlyOn'], 'Checkly ignores onlyOn for this check type; the deploy clears it')],
+  { pointer: ['retryStrategy'], target: ['retryStrategy'], helper: { kind: 'retryStrategy', onlyOn }, unless: ['doubleCheck'] },
   { pointer: ['doubleCheck'], target: ['retryStrategy'], companion: true },
 ]
 const GLOBAL_POLICY = 'Checkly uses the global alert policy; remove alertEscalationPolicy from the code by hand'
@@ -449,10 +458,11 @@ const CHECK_WRITTEN = [
   ...CHECK_RELATION_KEYS,
 ] as const
 // Every check class takes these; a class whose props omit some (as its
-// codegen's omitted props say) gets the rest.
-const CHECK_RULES: Rule[] = [
+// codegen's omitted props say) gets the rest. Whether its retry strategy
+// takes `onlyOn` is the class's own `supportsOnlyOnNetworkError()`.
+const checkRules = (checkClass: { supportsOnlyOnNetworkError (): boolean }): Rule[] => [
   ...CHECK_KEYS.map(key => identity(key)), ...CHECK_SET_KEYS.map(set),
-  ...FREQUENCY_RULES, ...RETRY_RULES, ...alertRules('check'),
+  ...FREQUENCY_RULES, ...retryRules(checkClass.supportsOnlyOnNetworkError()), ...alertRules('check'),
   ...under('triggerIncident', INCIDENT_TRIGGER_KEYS), TRIGGER_SERVICE_RULE, GROUP_RULE,
 ]
 const omitting = (rules: readonly Rule[], props: readonly string[]): Rule[] =>
@@ -611,7 +621,8 @@ const API_DEFAULT_KEYS = ['url', 'headers', 'queryParameters', 'basicAuth'] as c
 const GROUP_RULES: Rule[] = [
   ...GROUP_KEYS.map(key => identity(key)), ...GROUP_SET_KEYS.map(set),
   ...under('apiCheckDefaults', API_DEFAULT_KEYS), assertions('AssertionBuilder', 'apiCheckDefaults'),
-  ...RETRY_RULES,
+  // A group's `onlyOn` applies to the API checks in it.
+  ...retryRules(true),
 ]
 
 /**
@@ -1047,44 +1058,45 @@ export type ConstructClass = abstract new (...args: any[]) => Construct
 
 export const RULES_BY_CLASS: ReadonlyMap<ConstructClass, readonly Rule[]> = new Map<ConstructClass, readonly Rule[]>([
   [ApiCheck, [
-    ...CHECK_RULES, ...SHOULD_FAIL_RULES, ...RUNTIME_CHECK_RULES, ...INTENT_RULES, ...RESPONSE_TIME_RULES,
+    ...checkRules(ApiCheck), ...SHOULD_FAIL_RULES, ...RUNTIME_CHECK_RULES, ...INTENT_RULES, ...RESPONSE_TIME_RULES,
     ...under('request', API_REQUEST_KEYS), assertions('AssertionBuilder', 'request'),
   ]],
   [BrowserCheck, [
-    ...CHECK_RULES, ...RUNTIME_CHECK_RULES, ...INTENT_RULES, ...BROWSER_KEYS.map(key => identity(key)),
+    ...checkRules(BrowserCheck), ...RUNTIME_CHECK_RULES, ...INTENT_RULES, ...BROWSER_KEYS.map(key => identity(key)),
   ]],
   [MultiStepCheck, [
-    ...CHECK_RULES, ...RUNTIME_CHECK_RULES, ...INTENT_RULES, ...MULTI_STEP_KEYS.map(key => identity(key)),
+    ...checkRules(MultiStepCheck), ...RUNTIME_CHECK_RULES, ...INTENT_RULES,
+    ...MULTI_STEP_KEYS.map(key => identity(key)),
   ]],
   [PlaywrightCheck, [
-    ...omitting(CHECK_RULES, PLAYWRIGHT_CHECK_OMITTED_PROPS), ...RUNTIME_CHECK_RULES, ...INTENT_RULES,
+    ...omitting(checkRules(PlaywrightCheck), PLAYWRIGHT_CHECK_OMITTED_PROPS), ...RUNTIME_CHECK_RULES, ...INTENT_RULES,
   ]],
   [UrlMonitor, [
-    ...CHECK_RULES, ...SHOULD_FAIL_RULES, ...INTENT_RULES, ...RESPONSE_TIME_RULES,
+    ...checkRules(UrlMonitor), ...SHOULD_FAIL_RULES, ...INTENT_RULES, ...RESPONSE_TIME_RULES,
     ...under('request', URL_REQUEST_KEYS), assertions('UrlAssertionBuilder', 'request'),
   ]],
   [TcpMonitor, [
-    ...CHECK_RULES, ...SHOULD_FAIL_RULES, ...INTENT_RULES, ...RESPONSE_TIME_RULES,
+    ...checkRules(TcpMonitor), ...SHOULD_FAIL_RULES, ...INTENT_RULES, ...RESPONSE_TIME_RULES,
     ...under('request', TCP_REQUEST_KEYS), assertions('TcpAssertionBuilder', 'request'),
   ]],
   [DnsMonitor, [
-    ...CHECK_RULES, ...INTENT_RULES, ...RESPONSE_TIME_RULES, ...DNS_REQUEST_RULES, assertions('DnsAssertionBuilder', 'request'),
+    ...checkRules(DnsMonitor), ...INTENT_RULES, ...RESPONSE_TIME_RULES, ...DNS_REQUEST_RULES, assertions('DnsAssertionBuilder', 'request'),
   ]],
   [GrpcMonitor, [
-    ...CHECK_RULES, ...INTENT_RULES, ...RESPONSE_TIME_RULES, ...under('request', GRPC_REQUEST_KEYS),
+    ...checkRules(GrpcMonitor), ...INTENT_RULES, ...RESPONSE_TIME_RULES, ...under('request', GRPC_REQUEST_KEYS),
     ...GRPC_CONFIG_RULES, assertions('GrpcAssertionBuilder', 'request'),
   ]],
-  [SslMonitor, [...CHECK_RULES, ...RESPONSE_TIME_RULES, ...SSL_REQUEST_RULES, assertions('SslAssertionBuilder', 'request')]],
+  [SslMonitor, [...checkRules(SslMonitor), ...RESPONSE_TIME_RULES, ...SSL_REQUEST_RULES, assertions('SslAssertionBuilder', 'request')]],
   [TracerouteMonitor, [
-    ...CHECK_RULES, ...RESPONSE_TIME_RULES, ...under('request', TRACEROUTE_REQUEST_KEYS),
+    ...checkRules(TracerouteMonitor), ...RESPONSE_TIME_RULES, ...under('request', TRACEROUTE_REQUEST_KEYS),
     assertions('TracerouteAssertionBuilder', 'request'),
   ]],
   [IcmpMonitor, [
-    ...CHECK_RULES, ...INTENT_RULES, ...PACKET_LOSS_KEYS.map(key => identity(key)),
+    ...checkRules(IcmpMonitor), ...INTENT_RULES, ...PACKET_LOSS_KEYS.map(key => identity(key)),
     ...under('request', ICMP_REQUEST_KEYS), assertions('IcmpAssertionBuilder', 'request'),
   ]],
   [HeartbeatMonitor, [
-    ...CHECK_RULES,
+    ...checkRules(HeartbeatMonitor),
     ...HEARTBEAT_SCHEDULE_KEYS.map(key => ({ pointer: ['heartbeat', key], target: [key], group: 'schedule' })),
     ...HEARTBEAT_GRACE_KEYS.map(key => ({ pointer: ['heartbeat', key], target: [key], group: 'grace' })),
   ]],
@@ -2044,6 +2056,12 @@ function valueFor (
       // uses the helper already.
       found.value = { frequency: raw, frequencyOffset: nodeAt(before, ['frequencyOffset']) }
       found.literalAlternative = typeof raw === 'number' && raw > 0 ? raw : undefined
+      break
+    case 'retryStrategy':
+      // The construct rejects the condition (see `retryRules`).
+      if (!rule.helper.onlyOn) {
+        found.value = withoutOnlyOn(raw)
+      }
       break
     case 'alertEscalation': {
       const { policy } = rule.helper
