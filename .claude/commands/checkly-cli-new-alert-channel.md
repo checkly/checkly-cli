@@ -24,7 +24,7 @@ All paths below are relative to `packages/cli/`.
 - [ ] `src/constructs/{name}-alert-channel-codegen.ts`
   - Class `{Name}AlertChannelCodegen` extending `Codegen<{Name}AlertChannelResource>`.
   - Define `{Name}AlertChannelResource` interface extending the appropriate parent (`WebhookAlertChannelResource` or `AlertChannelResource`).
-  - Implement `describe()`, `prepare()`, and `gencode()`. For **webhook-based** channels, also implement `validateSafety()` to reject unexpected values for method, headers, queryParameters, and webhookSecret (standalone channels do not need this).
+  - Implement `describe()`, `prepare()`, and `gencode()`. For **webhook-based** channels, also implement `validateSafety()` to reject unexpected values for method, headers, queryParameters, webhookSecret, and errorTemplate (standalone channels do not need this).
   - `prepare()`: resolve file path via `context.filePath()`, register with `context.registerAlertChannel()`.
   - `gencode()`: look up alert channel, add imports, emit `new {Name}AlertChannel(...)` expression using `file.section(decl(...))` pattern. Call `buildAlertChannelProps()` from `./alert-channel-codegen.js`.
 

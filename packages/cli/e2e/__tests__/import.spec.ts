@@ -74,4 +74,42 @@ describe('import', () => {
 
     await runCheckly(fixt, ['validate'], { env })
   }, 60_000)
+
+  it('should generate code that holds the Errors template of a webhook', async () => {
+    const env = { PROJECT_LOGICAL_ID: projectLogicalId }
+    const errorTemplate = '{"title":"{{ALERT_TITLE}}","status":"{{ALERT_STATUS}}"}'
+    const channelIds: number[] = []
+    try {
+      // The Microsoft Teams construct has no such property, so its channel is
+      // generated as a plain webhook that keeps the template.
+      for (const webhookType of [undefined, 'WEBHOOK_MSTEAMS']) {
+        // Without subscriptions, so it never sends anything.
+        const { data } = await api.post('/v1/alert-channels', {
+          type: 'WEBHOOK',
+          config: {
+            name: `E2E import errorTemplate ${webhookType ?? 'plain'} ${Date.now()}`,
+            webhookType,
+            url: 'https://example.com/hook',
+            method: 'POST',
+            errorTemplate,
+          },
+        })
+        channelIds.push(data.id)
+      }
+      await runCheckly(fixt, [
+        'import', 'plan', '--preview', '--root', '__channels__', ...channelIds.map(id => `alert-channel:${id}`),
+      ], { env })
+
+      const root = fixt.abspath('__channels__')
+      const files = (await fs.readdir(root, { recursive: true })).filter(file => file.endsWith('.check.ts'))
+      expect(files).toHaveLength(2)
+      for (const file of files) {
+        const source = await fs.readFile(path.join(root, file), 'utf8')
+        expect(source).toContain('new WebhookAlertChannel(')
+        expect(source).toContain(`errorTemplate: '${errorTemplate}'`)
+      }
+    } finally {
+      await Promise.allSettled(channelIds.map(id => api.delete(`/v1/alert-channels/${id}`)))
+    }
+  }, 60_000)
 })
