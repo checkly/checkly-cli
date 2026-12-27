@@ -7,6 +7,14 @@ import { CheckStatus, getTestSessionUrl, printLn, resultToCheckStatus } from './
 
 const outputFile = './checkly-json-report.json'
 
+const resultStatusLabels: Partial<Record<CheckStatus, string>> = {
+  [CheckStatus.SUCCESSFUL]: 'Pass',
+  [CheckStatus.FAILED]: 'Fail',
+  [CheckStatus.DEGRADED]: 'Degraded',
+  [CheckStatus.TIMED_OUT]: 'Timed out',
+  [CheckStatus.CANCELLED]: 'Cancelled',
+}
+
 // Per-type failure-debug diagnostics for the three uptime monitor types, shaped
 // like the public check-results fields (tracerouteCheckResult/grpcCheckResult/
 // sslCheckResult). Sourced from the runner artifact (`checkRunData`) so
@@ -119,11 +127,8 @@ export class JsonBuilder {
           })
           continue
         }
-        const checkStatus = resultToCheckStatus(result)
         const check: any = {
-          result: checkStatus === CheckStatus.TIMED_OUT
-            ? 'Timed out'
-            : checkStatus === CheckStatus.FAILED ? 'Fail' : checkStatus === CheckStatus.DEGRADED ? 'Degraded' : 'Pass',
+          result: resultStatusLabels[resultToCheckStatus(result)] ?? null,
           name: result.name,
           checkType: result.checkType,
           durationMilliseconds: result.responseTime ?? null,
