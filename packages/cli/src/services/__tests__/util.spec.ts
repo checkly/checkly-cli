@@ -370,6 +370,14 @@ describe('getEnvs()', () => {
     ['A=1 # one\nB=', { A: '1', B: '' }],
     ['A=\nB=2', { A: '', B: '2' }],
     ['A=\r\nB=2\r\n', { A: '', B: '2' }],
+    [
+      'A=-----BEGIN KEY-----\\nMII==\\n-----END KEY-----\nB=2\nC=-----BEGIN KEY-----\\nMII==\\n-----END KEY-----',
+      {
+        A: '-----BEGIN KEY-----\\nMII==\\n-----END KEY-----',
+        B: '2',
+        C: '-----BEGIN KEY-----\\nMII==\\n-----END KEY-----',
+      },
+    ],
   ])('still reads %j as dotenv does', async (arg, expected) => {
     expect(await getEnvs(undefined, [arg])).toEqual(expected)
   })

@@ -363,7 +363,7 @@ function parseEnvArg (envArg: string): Record<string, string> {
   if (!nextLines.length) {
     return { [name]: text.trimEnd().replace(/\s#.*$/, '').trim() }
   }
-  const isPem = /^-----BEGIN [^]+-----END [^-]+-----$/.test(value)
+  const isPem = /^-----BEGIN [^-]+-----\s*[\r\n][^]+-----END [^-]+-----$/.test(value)
   const isDotenv = nextLines.some(line => /^\s*#/.test(line) || Object.keys(parse(line)).length > 0)
   return isPem || !isDotenv ? { [name]: value } : parse(envArg)
 }
