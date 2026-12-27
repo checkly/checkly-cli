@@ -49,7 +49,7 @@ describe('pull', () => {
   /** The retry strategy in the code of each construct. */
   const strategies = async () => {
     const source = await fs.readFile(fixt.abspath('retries.check.ts'), 'utf8')
-    return [...source.matchAll(/new (\w+)\([^]*?retryStrategy: RetryStrategyBuilder\.(\w+\([^]*?\)),\n/g)]
+    return [...source.matchAll(/new (\w+)\([^]*?retryStrategy: RetryStrategyBuilder\.(\w+\([^]*?\)),\r?\n/g)]
       .map(([, construct, strategy]) => `${construct} ${strategy.replace(/\s+/g, ' ')}`)
   }
 
