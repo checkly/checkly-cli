@@ -6,7 +6,7 @@ export default defineConfig({
     setupFiles: ['./src/testing/clear-git-env.ts'],
     environment: 'node',
     include: [
-      './e2e/__tests__/**/*.spec.ts',
+      './e2e/__tests__/git-metadata.spec.ts',
     ],
     exclude: [
       '**/fixtures/**',

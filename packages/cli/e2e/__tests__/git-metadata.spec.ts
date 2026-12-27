@@ -46,6 +46,11 @@ describe('git metadata outside a Git repository', { timeout: 60_000 }, () => {
     await fixt?.destroy()
   })
 
+  // TEMPORARY, never merged: keeps the deployed project up so its deployment can be looked at in the web app.
+  it.runIf(process.platform === 'linux')('stays up for a look', async () => {
+    await new Promise(resolve => setTimeout(resolve, 15 * 60_000))
+  }, 16 * 60_000)
+
   it.each([
     ['trigger', ['trigger', '--tags', executionId]],
     ['test', ['test', '--record']],
