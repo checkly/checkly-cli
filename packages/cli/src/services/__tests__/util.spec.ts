@@ -22,6 +22,11 @@ const ENV_KEYS = [
   'GITHUB_SERVER_URL',
   'GITHUB_REPOSITORY',
   'CHECKLY_REPO_BRANCH',
+  'CHECKLY_TEST_REPO_BRANCH',
+  'CHECKLY_REPO_COMMIT_OWNER',
+  'CHECKLY_TEST_REPO_COMMIT_OWNER',
+  'CHECKLY_REPO_COMMIT_MESSAGE',
+  'CHECKLY_TEST_REPO_COMMIT_MESSAGE',
   'CHECKLY_GITHUB_REPORT',
   'CHECKLY_GITHUB_SOURCE',
   'CHECKLY_GITHUB_CHECK_NAME',
@@ -238,6 +243,63 @@ describe('util', () => {
       const payload = JSON.parse(JSON.stringify(getGitInformation()))
       expect(payload.github).not.toHaveProperty('jobId')
       expect(payload.github).not.toHaveProperty('rerun')
+    })
+  })
+
+  describe('getGitInformation() outside a git repository', () => {
+    let tmpDir: string
+
+    beforeEach(() => {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'checkly-git-info-'))
+    })
+
+    afterEach(() => {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    })
+
+    // What the API receives: JSON leaves out the undefined fields.
+    const payload = () => JSON.parse(JSON.stringify(getGitInformation(undefined, tmpDir)))
+
+    it('returns null when nothing is declared', () => {
+      expect(getGitInformation(undefined, tmpDir)).toBeNull()
+    })
+
+    it('sends the declared branch, owner and message without a commit or repo URL', () => {
+      process.env.CHECKLY_REPO_BRANCH = 'release/1'
+      process.env.CHECKLY_REPO_COMMIT_OWNER = 'Release Manager'
+      process.env.CHECKLY_REPO_COMMIT_MESSAGE = 'Release 1'
+
+      expect(payload()).toEqual({
+        branchName: 'release/1',
+        commitOwner: 'Release Manager',
+        commitMessage: 'Release 1',
+      })
+    })
+
+    it.each([
+      ['CHECKLY_REPO_BRANCH', 'branchName'],
+      ['CHECKLY_TEST_REPO_BRANCH', 'branchName'],
+      ['CHECKLY_REPO_COMMIT_OWNER', 'commitOwner'],
+      ['CHECKLY_TEST_REPO_COMMIT_OWNER', 'commitOwner'],
+      ['CHECKLY_REPO_COMMIT_MESSAGE', 'commitMessage'],
+      ['CHECKLY_TEST_REPO_COMMIT_MESSAGE', 'commitMessage'],
+    ])('sends %s on its own', (key, field) => {
+      process.env[key] = 'declared'
+      expect(payload()).toEqual({ [field]: 'declared' })
+    })
+
+    it('leaves out empty values next to a declared one', () => {
+      process.env.CHECKLY_REPO_BRANCH = 'release/1'
+      process.env.CHECKLY_REPO_COMMIT_OWNER = ''
+      process.env.CHECKLY_REPO_COMMIT_MESSAGE = ''
+      expect(payload()).toEqual({ branchName: 'release/1' })
+    })
+
+    it('returns null when every declared value is empty', () => {
+      process.env.CHECKLY_REPO_BRANCH = ''
+      process.env.CHECKLY_REPO_COMMIT_OWNER = ''
+      process.env.CHECKLY_REPO_COMMIT_MESSAGE = ''
+      expect(getGitInformation(undefined, tmpDir)).toBeNull()
     })
   })
 

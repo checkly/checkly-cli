@@ -13,7 +13,7 @@ import { existsSync } from 'fs'
 import { LOGICAL_ID_PATTERN } from '../constants.js'
 
 export interface GitInformation {
-  /** Absent when the repository has no commits yet but a repo URL is known. */
+  /** Absent when no commit is known, e.g. outside a git repository or before the first commit. */
   commitId?: string
   repoUrl?: string | null
   branchName?: string | null
@@ -252,8 +252,16 @@ export function getGitInformation (repoUrl?: string, cwd: string = process.cwd()
     ?? getGitHubActionsRepositoryUrl()
     ?? getRepoUrlFromGit(cwd)
 
-  // A repository without commits still has a URL worth sending.
-  if (!commitId && !resolvedRepoUrl) {
+  const declaredBranchName = process.env.CHECKLY_REPO_BRANCH ?? process.env.CHECKLY_TEST_REPO_BRANCH
+  const declaredCommitOwner = process.env.CHECKLY_REPO_COMMIT_OWNER ?? process.env.CHECKLY_TEST_REPO_COMMIT_OWNER
+  const declaredCommitMessage = process.env.CHECKLY_REPO_COMMIT_MESSAGE
+    ?? process.env.CHECKLY_TEST_REPO_COMMIT_MESSAGE
+
+  // Each of these is worth sending on its own: a repository without commits
+  // still has a URL, and a release tool that runs outside a git repository can
+  // declare a branch, an owner or a message without knowing the commit. The
+  // branch git reports before the first commit doesn't count by itself.
+  if (!commitId && !resolvedRepoUrl && !declaredBranchName && !declaredCommitOwner && !declaredCommitMessage) {
     return null
   }
 
@@ -262,11 +270,11 @@ export function getGitInformation (repoUrl?: string, cwd: string = process.cwd()
   const gitInformation: GitInformation = {
     ...(commitId ? { commitId } : {}),
     repoUrl: resolvedRepoUrl,
-    branchName: process.env.CHECKLY_REPO_BRANCH ?? process.env.CHECKLY_TEST_REPO_BRANCH ?? repositoryInfo.branch,
-    commitOwner: process.env.CHECKLY_REPO_COMMIT_OWNER ?? process.env.CHECKLY_TEST_REPO_COMMIT_OWNER ?? committer,
-    commitMessage: process.env.CHECKLY_REPO_COMMIT_MESSAGE
-      ?? process.env.CHECKLY_TEST_REPO_COMMIT_MESSAGE
-      ?? repositoryInfo.commitMessage,
+    // An empty variable still overrides what git reports, but is left out
+    // instead of sent as an empty name.
+    branchName: (declaredBranchName ?? repositoryInfo.branch) || undefined,
+    commitOwner: (declaredCommitOwner ?? committer) || undefined,
+    commitMessage: (declaredCommitMessage ?? repositoryInfo.commitMessage) || undefined,
   }
 
   if (isGitHubReportingEnabled()) {
