@@ -410,9 +410,13 @@ const FREQUENCY_RULES: Rule[] = [
   },
 ]
 // `onlyOn` says whether the construct takes the strategy's `onlyOn`
-// condition; one that does not is written without it, and a change to
-// nothing else is dropped (`valueFor`).
+// condition. One that does not is written without it (`valueFor`), and a
+// change to the condition is refused rather than dropped, so that a pull does
+// not say nothing changed in Checkly while a deploy reports the change.
 const retryRules = (onlyOn: boolean): Rule[] => [
+  ...onlyOn
+    ? []
+    : [refusing(['retryStrategy', 'onlyOn'], 'Checkly ignores onlyOn for this check type; the deploy clears it')],
   { pointer: ['retryStrategy'], target: ['retryStrategy'], helper: { kind: 'retryStrategy', onlyOn }, unless: ['doubleCheck'] },
   { pointer: ['doubleCheck'], target: ['retryStrategy'], companion: true },
 ]
@@ -2008,14 +2012,6 @@ function valueFor (
 ): Found | undefined {
   const { rule } = candidate
   const property = rule.target.join('.')
-  // A construct that does not take `onlyOn` drops a change Checkly made to
-  // nothing else without a word, ahead of any reason to refuse it: Checkly
-  // ignores the condition for such a check, so the code loses nothing.
-  if (rule.helper?.kind === 'retryStrategy' && !rule.helper.onlyOn
-    && candidate.changes.every(({ change, rule: own }) =>
-      own === rule && onlyOnChangeOnly(change, pointerSegments(change.path).slice(rule.pointer.length)))) {
-    return undefined
-  }
   if (candidate.local.length > 0) {
     context.skip('your code also changed it since the last deploy; merge by hand', property)
     return undefined
@@ -2099,25 +2095,6 @@ function valueFor (
       break
   }
   return found
-}
-
-/**
- * Whether a retry strategy change moves nothing but `onlyOn`: a change
- * below it, or one of the whole strategy whose two sides, as the change
- * reports them, agree once `onlyOn` is left out of both. Both sides come
- * from the change: the entry's `before` holds only the live strategy, not
- * the one deployed last.
- */
-function onlyOnChangeOnly (change: DiffChange, remaining: readonly string[]): boolean {
-  if (remaining.length > 0) {
-    return remaining[0] === 'onlyOn'
-  }
-  const sides = [reported(change, 'before'), reported(change, 'after')]
-  if (sides.some(side => !side.present)) {
-    return false
-  }
-  const [deployed, current] = sides.map(side => withoutOnlyOn(side.value))
-  return isDeepStrictEqual(deployed, current)
 }
 
 /**

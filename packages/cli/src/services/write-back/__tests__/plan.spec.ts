@@ -2532,33 +2532,61 @@ new BrowserCheck('browser', { name: 'Browser', retryStrategy: RetryStrategyBuild
 `)
   })
 
-  it('changes nothing on a browser check when it is all Checkly changed', async () => {
-    // A literal strategy, which any edit would respell with the builder.
-    const literal = `import { BrowserCheck } from 'checkly/constructs'
-new BrowserCheck('browser', { name: 'Browser', retryStrategy: { type: 'FIXED', maxRetries: 2 } })
-`
-    await declare('literal.check.ts', literal, () => {
-      new BrowserCheck('browser', { name: 'Browser', code: { content: '' } })
-    })
-    const current = { ...deployed, onlyOn: 'NETWORK_ERROR' }
-    // Reported below the strategy, and as the whole strategy.
-    for (const change of [remote('/retryStrategy/onlyOn', null, 'NETWORK_ERROR'), remote('/retryStrategy', deployed, current)]) {
-      const plan = await planWriteBack({ diff: [browserEntry([change], current)], project, cwd: dir })
-      expect(plan.applied, change.path).toEqual([])
-      expect(plan.skipped.map(describeSkip), change.path).toEqual([])
-      expect(plan.files, change.path).toEqual([])
-    }
-    // The code changed the strategy too: nothing to merge, since the
-    // condition would be left out anyway.
+  it('is refused with a reason on a browser check, and does not get in the way of the rest', async () => {
+    await declareChecks()
+    const refusal = 'check browser /retryStrategy/onlyOn: Checkly ignores onlyOn for this check type; the deploy clears it'
+    // The API stores the condition as a list and reports it as one, a leaf
+    // below the strategy.
+    const condition: DiffChange = { path: '/retryStrategy/onlyOn', origin: 'remote', after: ['NETWORK_ERROR'] }
+    const onlyCondition = [browserEntry([condition], { ...deployed, onlyOn: ['NETWORK_ERROR'] })]
+    // With nothing to write, a deploy has no code update to offer.
+    expect(hasWritableChanges(onlyCondition, project)).toBe(false)
+    const refused = await planWriteBack({ diff: onlyCondition, project, cwd: dir })
+    expect(refused.applied).toEqual([])
+    expect(refused.files).toEqual([])
+    expect(refused.skipped.map(describeSkip)).toEqual([refusal])
+
+    // An edit of the code to the rest of the strategy is no conflict with it.
     const local: DiffChange = { path: '/retryStrategy/maxRetries', origin: 'code', before: 2, after: 4 }
+    const edited = await planWriteBack({
+      diff: [browserEntry([condition, local], { ...deployed, onlyOn: ['NETWORK_ERROR'] })], project, cwd: dir,
+    })
+    expect(edited.applied).toEqual([])
+    expect(edited.skipped.map(describeSkip)).toEqual([refusal])
+
+    // What else Checkly changed in the strategy is written.
     const plan = await planWriteBack({
-      diff: [browserEntry([remote('/retryStrategy/onlyOn', null, 'NETWORK_ERROR'), local], current)],
+      diff: [browserEntry(
+        [condition, remote('/retryStrategy/type', 'FIXED', 'LINEAR')],
+        { type: 'LINEAR', maxRetries: 2, onlyOn: ['NETWORK_ERROR'] },
+      )],
       project,
       cwd: dir,
     })
-    expect(plan.applied).toEqual([])
+    expect(plan.skipped.map(describeSkip)).toEqual([refusal])
+    await applyWriteBack(plan)
+    // `maxRetries` holds the builder's default, but the code spells it out.
+    expect(await read('retries.check.ts')).toContain(
+      'new BrowserCheck(\'browser\', { name: \'Browser\', retryStrategy: RetryStrategyBuilder.linearStrategy({ maxRetries: 2 }) })',
+    )
+  })
+
+  it('is written on an API check when it is all Checkly changed', async () => {
+    await declareChecks()
+    const change: DiffChange = { path: '/retryStrategy/onlyOn', origin: 'remote', after: ['NETWORK_ERROR'] }
+    const plan = await planWriteBack({
+      diff: [apiEntry({
+        changes: [change],
+        before: { checkType: 'API', name: 'API', retryStrategy: { ...deployed, onlyOn: ['NETWORK_ERROR'] } },
+      })],
+      project,
+      cwd: dir,
+    })
     expect(plan.skipped.map(describeSkip)).toEqual([])
-    expect(plan.files).toEqual([])
+    await applyWriteBack(plan)
+    expect(await read('retries.check.ts')).toContain(
+      'retryStrategy: RetryStrategyBuilder.fixedStrategy({ maxRetries: 2, onlyOn: \'NETWORK_ERROR\' })',
+    )
   })
 })
 
