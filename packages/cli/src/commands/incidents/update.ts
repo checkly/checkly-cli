@@ -32,9 +32,8 @@ export default class IncidentsUpdate extends AuthCommand {
       required: true,
     }),
     'status': Flags.string({
-      description: 'Incident progress status.',
+      description: 'Incident progress status. Keeps the current status when omitted.',
       options: incidentProgressStatusOptions,
-      default: 'investigating',
     }),
     'severity': Flags.string({
       description: 'Update the overall incident severity.',
@@ -63,9 +62,13 @@ export default class IncidentsUpdate extends AuthCommand {
       return
     }
 
+    const status = flags.status
+      ? toIncidentProgressStatus(flags.status as IncidentProgressStatusOption)
+      : incident.lastUpdateStatus
+
     const changes = [
       `Will post update to incident "${incident.name}" (${args.id})`,
-      `Status: ${flags.status}`,
+      `Status: ${status.toLowerCase()}${flags.status ? '' : ' (unchanged)'}`,
       ...(flags.severity ? [`Severity: ${flags.severity}`] : []),
       flags['notify-subscribers']
         ? 'Will notify subscribers'
@@ -95,7 +98,7 @@ export default class IncidentsUpdate extends AuthCommand {
 
       const update = await api.incidents.createUpdate(args.id, {
         description: flags.message,
-        status: toIncidentProgressStatus(flags.status as IncidentProgressStatusOption),
+        status,
         notifySubscribers: flags['notify-subscribers'],
       })
 
