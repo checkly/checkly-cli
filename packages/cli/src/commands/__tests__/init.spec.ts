@@ -2,15 +2,22 @@ import { join } from 'path'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Init from '../init.js'
 
-vi.mock('../../services/skills', () => ({
-  PLATFORM_TARGETS: {
-    claude: '.claude/skills/checkly',
-    codex: '.agents/skills/checkly',
-  },
-  readSkillFile: vi.fn(),
-  writeSkillToTarget: vi.fn(),
-  findStaleSkills: vi.fn(),
-}))
+vi.mock('../../services/skills', () => {
+  const targets: Record<string, string> = {
+    'claude': '.claude/skills/checkly',
+    'codex': '.agents/skills/checkly',
+    'grok-build': '.cursor/skills/checkly',
+  }
+  const canonical = (platform: string) => platform === 'cursor' ? 'grok-build' : platform
+  return {
+    PLATFORM_TARGETS: targets,
+    canonicalPlatform: canonical,
+    resolvePlatformTarget: (platform: string) => targets[canonical(platform)],
+    readSkillFile: vi.fn(),
+    writeSkillToTarget: vi.fn(),
+    findStaleSkills: vi.fn(),
+  }
+})
 vi.mock('../../helpers/onboarding/detect-project', () => ({
   detectProjectContext: vi.fn(),
 }))
@@ -389,6 +396,28 @@ describe('Init command', () => {
       expect(cmd.log).toHaveBeenCalledTimes(1)
       expect(vi.mocked(cmd.logToStderr).mock.calls.map(([msg]) => String(msg)))
         .toContainEqual(expect.stringContaining('Installed Checkly skill'))
+    })
+
+    it('installs the former --target cursor for Grok Build and reports the current name', async () => {
+      const installed = {
+        ...pristineContext,
+        hasSkillInstalled: true,
+        skillPaths: ['/project/.cursor/skills/checkly/SKILL.md'],
+      }
+      vi.mocked(detectCliMode).mockReturnValue('agent')
+      vi.mocked(detectProjectContext)
+        .mockReturnValueOnce(pristineContext)
+        .mockReturnValueOnce(installed)
+        .mockReturnValueOnce({ ...installed, hasChecklyConfig: true })
+
+      const cmd = createCommand('--target', 'cursor')
+      await cmd.run()
+
+      expect(writeSkillToTarget).toHaveBeenCalledWith('.cursor/skills/checkly', expect.anything())
+      const jsonCall = vi.mocked(cmd.log).mock.calls.find(
+        ([msg]) => typeof msg === 'string' && msg.includes('"status":"success"'),
+      )
+      expect(jsonCall?.[0]).toContain('"skillPlatform":"grok-build"')
     })
   })
 

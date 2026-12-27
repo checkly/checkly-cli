@@ -13,6 +13,7 @@ describe('detectOperator', () => {
     'CLAUDE_CODE',
     'CLAUDE_CODE_IS_COWORK',
     'AMP_CURRENT_THREAD_ID',
+    'GROK_AGENT',
     'CURSOR_TRACE_ID',
     'CURSOR_AGENT',
     'CURSOR_EXTENSION_HOST_ROLE',

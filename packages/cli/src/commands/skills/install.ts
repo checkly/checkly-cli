@@ -7,6 +7,7 @@ import { detectCliMode } from '../../helpers/cli-mode.js'
 import { BaseCommand } from '../baseCommand.js'
 import {
   PLATFORM_TARGETS,
+  resolvePlatformTarget,
   readSkillFile,
   writeSkillToTarget,
   promptForPlatformTarget,
@@ -94,7 +95,7 @@ export default class SkillsInstall extends BaseCommand {
     }
 
     if (flags.target) {
-      const dir = PLATFORM_TARGETS[flags.target]
+      const dir = resolvePlatformTarget(flags.target)
       if (!dir) {
         this.error(
           `Unknown target "${flags.target}".`

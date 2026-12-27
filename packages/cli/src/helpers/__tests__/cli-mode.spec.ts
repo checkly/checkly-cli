@@ -8,7 +8,7 @@ vi.mock('ci-info', () => ciInfo)
 
 const operatorEnvVars = [
   'AI_AGENT', 'AGENT', 'CLAUDECODE', 'CLAUDE_CODE', 'CLAUDE_CODE_IS_COWORK',
-  'AMP_CURRENT_THREAD_ID', 'CURSOR_TRACE_ID', 'CURSOR_AGENT', 'CURSOR_EXTENSION_HOST_ROLE',
+  'AMP_CURRENT_THREAD_ID', 'GROK_AGENT', 'CURSOR_TRACE_ID', 'CURSOR_AGENT', 'CURSOR_EXTENSION_HOST_ROLE',
   'TERM_PROGRAM', 'VSCODE_AGENT', 'COPILOT_AGENT', 'COPILOT_CLI', 'GITHUB_COPILOT',
   'COPILOT_MODEL', 'COPILOT_ALLOW_ALL', 'COPILOT_GITHUB_TOKEN', 'AIDER', 'WINDSURF',
   'WINDSURF_AGENT', 'CODEIUM_ENV', 'CLINE_ACTIVE', 'CODEX_SANDBOX', 'CODEX_CI',
@@ -122,6 +122,7 @@ describe('detectOperator', () => {
   it.each([
     { key: 'CLAUDE_CODE', value: '1', expected: 'claude-code' },
     { key: 'AMP_CURRENT_THREAD_ID', value: 'thread-123', expected: 'amp' },
+    { key: 'GROK_AGENT', value: '1', expected: 'grok-build' },
     { key: 'CURSOR_EXTENSION_HOST_ROLE', value: 'agent-exec', expected: 'cursor' },
     { key: 'VSCODE_AGENT', value: '1', expected: 'vscode-agent' },
     { key: 'COPILOT_AGENT', value: '1', expected: 'vscode-agent' },
@@ -179,6 +180,19 @@ describe('detectOperator', () => {
     process.env.CLAUDECODE = '1'
     expect(detectOperator(noAgentFiles)).toBe('claude-cowork')
   })
+
+  it('detects the Grok Build terminal app inside the desktop app\'s terminal', () => {
+    process.env.GROK_AGENT = '1'
+    process.env.CURSOR_TRACE_ID = 'trace'
+    expect(detectOperator(noAgentFiles)).toBe('grok-build')
+  })
+
+  it.each(['my-agent', '/home/user/agent.md', '0', ''])(
+    'does not take GROK_AGENT=%j, a user\'s own agent choice, for an agent run', value => {
+      process.env.GROK_AGENT = value
+      expect(detectOperator(noAgentFiles)).toBe('manual')
+      expect(detectCliMode(noAgentFiles)).toBe('interactive')
+    })
 
   it('detects Devin via its sandbox filesystem marker', () => {
     expect(detectOperator(path => path === '/opt/.devin')).toBe('devin')
@@ -388,6 +402,8 @@ describe('platformForOperator', () => {
     expect(platformForOperator('kiro')).toBe('kiro')
     expect(platformForOperator('devin')).toBe('devin')
     expect(platformForOperator('antigravity')).toBe('antigravity')
+    expect(platformForOperator('cursor')).toBe('grok-build')
+    expect(platformForOperator('grok-build')).toBe('grok-build')
   })
 
   it('maps versioned wrapper operators by their known prefix', () => {
