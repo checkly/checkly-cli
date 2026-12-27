@@ -130,7 +130,13 @@ describe('pull', () => {
     } = await webhook()
     expect(config).not.toHaveProperty('errorTemplate')
     await api.put(`/v1/alert-channels/${id}`, {
-      type, config: { ...config, errorTemplate }, sendRecovery, sendFailure, sendDegraded, sslExpiry, sslExpiryThreshold,
+      type,
+      config: { ...config, errorTemplate },
+      sendRecovery,
+      sendFailure,
+      sendDegraded,
+      sslExpiry,
+      sslExpiryThreshold,
     })
     expect((await webhook()).config.errorTemplate).toBe(errorTemplate)
     expect(await run('deploy', '--preview')).toContain('errorTemplate')
