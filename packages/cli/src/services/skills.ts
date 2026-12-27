@@ -1,7 +1,7 @@
 import chalk from 'chalk'
 import { existsSync } from 'fs'
 import { mkdir, readFile, writeFile } from 'fs/promises'
-import { join, dirname } from 'path'
+import { join, dirname, resolve } from 'path'
 import { fileURLToPath } from 'node:url'
 import { prompt } from '../helpers/prompts.js'
 
@@ -44,7 +44,7 @@ export async function readSkillFile (): Promise<string> {
 }
 
 export async function writeSkillToTarget (targetDir: string, content: string): Promise<string> {
-  const absoluteDir = join(process.cwd(), targetDir)
+  const absoluteDir = resolve(process.cwd(), targetDir)
   const targetPath = join(absoluteDir, SKILL_FILENAME)
 
   try {

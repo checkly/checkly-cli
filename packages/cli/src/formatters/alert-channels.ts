@@ -126,16 +126,20 @@ export function formatAlertChannelPaginationInfo (pagination: AlertChannelPagina
   return chalk.dim(`Showing ${start}-${end} of ${total} alert channels (page ${page}/${totalPages})`)
 }
 
-export function formatAlertChannelNavigationHints (pagination: AlertChannelPaginationInfo): string {
+/** `listCommand` is the invocation that reproduces the current page's flags. */
+export function formatAlertChannelNavigationHints (
+  pagination: AlertChannelPaginationInfo,
+  listCommand = 'checkly alert-channels list',
+): string {
   const { page, limit, total } = pagination
   const totalPages = Math.ceil(total / limit)
   const hints: CommandHint[] = []
 
   if (page < totalPages) {
-    hints.push({ label: 'Next page', command: `checkly alert-channels list --page ${page + 1}` })
+    hints.push({ label: 'Next page', command: `${listCommand} --page ${page + 1}` })
   }
   if (page > 1) {
-    hints.push({ label: 'Prev page', command: `checkly alert-channels list --page ${page - 1}` })
+    hints.push({ label: 'Prev page', command: `${listCommand} --page ${page - 1}` })
   }
   hints.push({ label: 'View channel', command: 'checkly alert-channels get <id>' })
   hints.push({ label: 'View logs', command: 'checkly alert-channels logs <id> --status failed' })

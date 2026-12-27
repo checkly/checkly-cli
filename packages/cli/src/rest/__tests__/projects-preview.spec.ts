@@ -84,6 +84,19 @@ describe('Projects.preview', () => {
     )
   })
 
+  it.each([
+    ['an object without them', {}],
+    ['a page from a proxy', '<html></html>'],
+    ['nothing', undefined],
+  ])('refuses a successful answer without a list of changes: %s', async (_, data) => {
+    vi.mocked(api.post).mockResolvedValue({ data })
+
+    const failure = await projects.preview(sync).catch(err => err)
+
+    expect(failure).toBeInstanceOf(ProjectPreviewUnavailableError)
+    expect(failure.message).toBe('The Checkly API answered without a list of changes.')
+  })
+
   it('reports an API without the endpoint as unsupported rather than as a missing project', async () => {
     vi.mocked(api.post).mockRejectedValue(
       new NotFoundError({ statusCode: 404, error: 'Not Found', message: 'Not Found' }),

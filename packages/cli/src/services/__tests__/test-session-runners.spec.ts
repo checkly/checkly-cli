@@ -1,15 +1,23 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { Readable } from 'node:stream'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RunLocation } from '../abstract-check-runner.js'
 import TestRunner from '../test-runner.js'
 import TriggerRunner from '../trigger-runner.js'
-import { testSessions } from '../../rest/api.js'
+import { checklyStorage, testSessions } from '../../rest/api.js'
+import { Session } from '../../constructs/session.js'
+import { detectSnapshots } from '../snapshot-service.js'
 
 vi.mock('../../rest/api.js', () => ({
   testSessions: {
     run: vi.fn(),
     trigger: vi.fn(),
   },
+  checklyStorage: { download: vi.fn() },
 }))
 
 const RUN_LOCATION: RunLocation = { type: 'PUBLIC', region: 'eu-west-1' }
@@ -59,7 +67,6 @@ describe('test-session runners', () => {
       null,
       null,
       false,
-      '.',
       null,
     )
 
@@ -119,7 +126,6 @@ describe('test-session runners', () => {
       null,
       null,
       false,
-      '.',
       null,
     )
 
@@ -164,7 +170,6 @@ describe('test-session runners', () => {
       null,
       null,
       false,
-      '.',
       null,
     )
 
@@ -215,5 +220,28 @@ describe('test-session runners', () => {
       testSessionId: 'ts-trigger-playwright',
       checks: [{ check: playwrightCheck, sequenceId: 'seq-trigger-playwright' }],
     })
+  })
+
+  it('updates the snapshot it sent when the config is not at the base path', async () => {
+    const basePath = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'update-snapshots-')))
+    try {
+      const script = path.join(basePath, 'monitoring', 'home.spec.ts')
+      const snapshot = path.join(`${script}-snapshots`, 'home.png')
+      await fs.mkdir(path.dirname(snapshot), { recursive: true })
+      await fs.writeFile(snapshot, 'old image')
+      Session.basePath = basePath
+      const [{ path: sentPath }] = await detectSnapshots(basePath, script)
+      vi.mocked(checklyStorage.download).mockResolvedValue({ data: Readable.from(['new image']) } as any)
+      const runner = new TestRunner('account-id', {} as any, [], [], RUN_LOCATION, 60, false, true, null, null, true, null)
+
+      await runner.processCheckResult({ assets: { snapshots: [{ key: 'key', path: sentPath }] } })
+
+      expect(await fs.readFile(snapshot, 'utf8')).toBe('new image')
+      const files = (await fs.readdir(basePath, { recursive: true, withFileTypes: true })).filter(f => f.isFile())
+      expect(files).toHaveLength(1)
+    } finally {
+      Session.reset()
+      await fs.rm(basePath, { recursive: true, force: true })
+    }
   })
 })

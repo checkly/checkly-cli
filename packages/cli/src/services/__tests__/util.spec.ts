@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, it, expect } from 'vitest'
 
 import {
+  getEnvs,
   getGitInformation,
   getGitRepoRoot,
   getRepoUrlFromGit,
@@ -332,5 +333,52 @@ describe('util', () => {
       process.env.CHECKLY_REPO_URL = 'https://github.com/acme/from-env'
       expect(resolve('https://github.com/acme/from-config')).toBe('https://github.com/acme/from-env')
     })
+  })
+})
+
+describe('getEnvs()', () => {
+  const pem = '-----BEGIN PRIVATE KEY-----\nMIIabc\nxyz==\n-----END PRIVATE KEY-----'
+
+  it.each([
+    ['a # in a password', 'p#ss', 'p#ss'],
+    ['a # in a URL', 'https://example.com/#/login', 'https://example.com/#/login'],
+    ['a value that starts with #', '#fff', '#fff'],
+    ['a # inside JSON', '{"color":"#fff"}', '{"color":"#fff"}'],
+    ['several lines of JSON', '{\n  "a": 1,\n  "b": 2\n}', '{\n  "a": 1,\n  "b": 2\n}'],
+    ['a PEM key, whose padding looks like a variable', pem, pem],
+    ['a certificate chain', `${pem}\n${pem}`, `${pem}\n${pem}`],
+    ['several lines of text', 'one\r\ntwo', 'one\r\ntwo'],
+  ])('keeps %s in an --env value', async (_, value, expected) => {
+    expect(await getEnvs(undefined, ['BEFORE=1', `NAME=${value}`, 'AFTER=2']))
+      .toEqual({ BEFORE: '1', NAME: expected, AFTER: '2' })
+  })
+
+  it.each([
+    ['NAME=plain', { NAME: 'plain' }],
+    ['NAME= outer space ', { NAME: 'outer space' }],
+    ['NAME=', { NAME: '' }],
+    ['NAME=a=b', { NAME: 'a=b' }],
+    ['NAME="quoted # value"', { NAME: 'quoted # value' }],
+    ['NAME="line\\nbreak"', { NAME: 'line\nbreak' }],
+    ['NAME=\'quoted\' # comment', { NAME: 'quoted' }],
+    ['NAME=value # comment', { NAME: 'value' }],
+    ['NAME=value # comment\n', { NAME: 'value' }],
+    ['export NAME=value', { NAME: 'value' }],
+    ['NAME: value', { NAME: 'value' }],
+    ['NAME', {}],
+    ['A=1\n# comment\nexport B=2\n\nC="3"\n', { A: '1', B: '2', C: '3' }],
+    ['A=1 # one\nB=', { A: '1', B: '' }],
+    ['A=\nB=2', { A: '', B: '2' }],
+    ['A=\r\nB=2\r\n', { A: '', B: '2' }],
+    [
+      'A=-----BEGIN KEY-----\\nMII==\\n-----END KEY-----\nB=2\nC=-----BEGIN KEY-----\\nMII==\\n-----END KEY-----',
+      {
+        A: '-----BEGIN KEY-----\\nMII==\\n-----END KEY-----',
+        B: '2',
+        C: '-----BEGIN KEY-----\\nMII==\\n-----END KEY-----',
+      },
+    ],
+  ])('still reads %j as dotenv does', async (arg, expected) => {
+    expect(await getEnvs(undefined, [arg])).toEqual(expected)
   })
 })

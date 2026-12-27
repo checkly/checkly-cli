@@ -216,6 +216,9 @@ export class BrowserCheck extends RepairableRuntimeCheck {
       const script = this.code.content
       return {
         script,
+        // Inline code has no snapshot files. Said explicitly, so that a preview compares
+        // the same empty list that the deploy sends.
+        rawSnapshots: [],
       }
     })())
   }

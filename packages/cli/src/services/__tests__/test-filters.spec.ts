@@ -62,9 +62,22 @@ describe('filterByFileNamePattern()', () => {
     [['spec', 'no-match'], 'check.spec.js', true],
     [['no-match'], 'check.spec.js', false],
     [['check.e2e'], 'check.spec.js', false],
+    [['./check.spec.js'], 'check.spec.js', true],
+    [['./src/api/'], 'src/api/check.spec.js', true],
+    [['./src/ap'], 'src/api/check.spec.js', false],
+    [['src/[id]/check.spec.js'], 'src/[id]/check.spec.js', true],
+    [['src/(group)'], 'src/(group)/check.spec.js', true],
+    [['./src/a+b/$x.spec.js'], 'src/a+b/$x.spec.js', true],
+    [['src/[id]/check.spec.js'], 'src/[slug]/check.spec.js', false],
+    [['src/[user-id]/check.spec.js'], 'src/[user-id]/check.spec.js', true],
+    [['src/[user-id]/check.spec.js'], 'check.spec.js', false],
   ]
   test.each(cases)('patterns %s with path "%s" should match %s', (patterns, path, expected) => {
     expect(filterByFileNamePattern(patterns, path)).toEqual(expected)
+  })
+
+  test('reports an invalid regular expression that is not a path', () => {
+    expect(() => filterByFileNamePattern(['*.spec.js'], 'check.spec.js')).toThrow('Invalid regular expression')
   })
 })
 

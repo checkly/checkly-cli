@@ -170,6 +170,17 @@ describe('buildConfirmCommand', () => {
     expect(result).toBe('npx checkly deploy --schedule-on-deploy --force')
   })
 
+  it('quotes args a shell would split or interpret', () => {
+    expect(buildConfirmCommand('env rm', {}, { key: 'FOO BAR' }))
+      .toBe('npx checkly env rm "FOO BAR" --force')
+    expect(buildConfirmCommand('env rm', {}, { key: 'FOO; touch x' }))
+      .toBe('npx checkly env rm "FOO; touch x" --force')
+    expect(buildConfirmCommand('env rm', {}, { key: 'it\'s $HOME' }))
+      .toBe('npx checkly env rm "it\'s \\$HOME" --force')
+    expect(buildConfirmCommand('members delete', {}, { member: 'jane+ci@example.com' }))
+      .toBe('npx checkly members delete jane+ci@example.com --force')
+  })
+
   it('escapes what would otherwise end the quoting', () => {
     // The result is meant to be run in a shell, and a value can come from a
     // path the user typed or a token the API returned.
