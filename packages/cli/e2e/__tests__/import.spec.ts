@@ -18,7 +18,7 @@ const api = axios.create({
   },
 })
 
-const projects = new Projects(api)
+const projects = new Projects(() => api)
 
 describe('import', () => {
   let fixt: FixtureSandbox
@@ -49,11 +49,14 @@ describe('import', () => {
   }, 180_000)
 
   afterAll(async () => {
-    await Promise.all([
-      checkId === undefined ? undefined : api.delete(`/v1/checks/${checkId}`),
-      projects.deleteProject(projectLogicalId),
-      fixt?.destroy(),
-    ])
+    try {
+      if (checkId !== undefined) {
+        await api.delete(`/v1/checks/${checkId}`)
+      }
+      await projects.deleteProject(projectLogicalId)
+    } finally {
+      await fixt?.destroy()
+    }
   }, 60_000)
 
   it('should generate code that passes validation for a monitor that holds a retry onlyOn condition', async () => {
