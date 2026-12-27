@@ -132,8 +132,8 @@ export function detectOperator (fileExists: (path: string) => boolean = existsSy
 
 export const OPERATOR_TO_PLATFORM: Record<string, string> = {
   'claude-code': 'claude',
-  // Cursor is now Grok Build. Its desktop app still sets the CURSOR_* variables, so that operator
-  // keeps its name for telemetry; `grok-build` is the terminal app.
+  // Cursor is now Grok Build. What its own CURSOR_* variables and names identify keeps the operator
+  // name `cursor` for telemetry; `grok-build` is the terminal app.
   'cursor': 'grok-build',
   'grok-build': 'grok-build',
   'windsurf': 'windsurf',

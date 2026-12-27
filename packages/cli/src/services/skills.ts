@@ -34,8 +34,8 @@ export const PLATFORM_TARGETS: Record<string, string> = {
   'zed': '.agents/skills/checkly',
 }
 
-// Former platform names. --target still accepts them, but they are not listed
-// in prompts or help, so existing scripts and agent instructions keep working.
+// Former platform names. --target still accepts them, so existing scripts and
+// agent instructions keep working. Help no longer lists them as targets.
 export const PLATFORM_ALIASES: Record<string, string> = {
   cursor: 'grok-build',
 }
@@ -88,12 +88,19 @@ export function formatPlatformName (platform: string): string {
     .join(' ')
 }
 
+// Adds the former name, for people who still know the agent by it.
+function platformTitle (platform: string): string {
+  const name = formatPlatformName(platform)
+  const former = Object.keys(PLATFORM_ALIASES).find(alias => PLATFORM_ALIASES[alias] === platform)
+  return former ? `${name}, formerly ${formatPlatformName(former)}` : name
+}
+
 export async function promptForPlatformTarget (
   onCancel?: () => void,
 ): Promise<string | undefined> {
   const choices = [
     ...Object.entries(PLATFORM_TARGETS).map(([platform, dir]) => ({
-      title: `${formatPlatformName(platform)} ${chalk.dim(`(${dir}/)`)}`,
+      title: `${platformTitle(platform)} ${chalk.dim(`(${dir}/)`)}`,
       value: platform,
     })),
     {

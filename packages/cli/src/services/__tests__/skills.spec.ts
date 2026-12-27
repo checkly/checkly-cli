@@ -10,14 +10,20 @@ vi.mock('fs', () => ({
   existsSync: vi.fn(),
 }))
 
+vi.mock('../../helpers/prompts', () => ({
+  prompt: vi.fn(),
+}))
+
 import { existsSync } from 'fs'
 import { mkdir, readFile, writeFile } from 'fs/promises'
 import { join } from 'path'
+import { prompt } from '../../helpers/prompts.js'
 import {
   PLATFORM_TARGETS,
   canonicalPlatform,
   resolvePlatformTarget,
   SKILL_FILE_PATH,
+  promptForPlatformTarget,
   readSkillFile,
   writeSkillToTarget,
   findStaleSkills,
@@ -68,6 +74,19 @@ describe('platform aliases', () => {
 
   it('returns undefined for unknown names', () => {
     expect(resolvePlatformTarget('unknown')).toBeUndefined()
+  })
+})
+
+describe('promptForPlatformTarget()', () => {
+  it('names the former Cursor in the Grok Build choice', async () => {
+    vi.mocked(prompt).mockResolvedValue({ platform: 'grok-build' })
+
+    expect(await promptForPlatformTarget()).toBe('.cursor/skills/checkly')
+
+    const { choices } = vi.mocked(prompt).mock.calls[0][0] as { choices: { title: string, value: string }[] }
+    const titleOf = (value: string) => choices.find(choice => choice.value === value)?.title
+    expect(titleOf('grok-build')).toContain('Grok Build, formerly Cursor')
+    expect(titleOf('claude')).not.toContain('formerly')
   })
 })
 
