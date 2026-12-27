@@ -149,7 +149,9 @@ describe('pull', () => {
     expect(source).toContain(`errorTemplate: '${errorTemplate}'`)
 
     // The code decides: a deploy without the template removes it.
-    await fs.writeFile(fixt.abspath('webhook.check.ts'), source.replace(/^\s*errorTemplate: .*\n/m, ''))
+    const withoutTemplate = source.replace(/^\s*errorTemplate: .*\r?\n/m, '')
+    expect(withoutTemplate).not.toContain('errorTemplate')
+    await fs.writeFile(fixt.abspath('webhook.check.ts'), withoutTemplate)
     await run('deploy', '--force')
     expect((await webhook()).config).not.toHaveProperty('errorTemplate')
   }, 240_000)
