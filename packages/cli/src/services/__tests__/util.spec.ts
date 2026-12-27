@@ -285,10 +285,17 @@ describe('util', () => {
       ['CHECKLY_TEST_REPO_COMMIT_MESSAGE', 'commitMessage'],
     ])('sends %s on its own', (key, field) => {
       process.env[key] = 'declared'
-      expect(payload()).toEqual(expect.objectContaining({ [field]: 'declared' }))
+      expect(payload()).toEqual({ [field]: 'declared' })
     })
 
-    it('ignores empty values', () => {
+    it('leaves out empty values next to a declared one', () => {
+      process.env.CHECKLY_REPO_BRANCH = 'release/1'
+      process.env.CHECKLY_REPO_COMMIT_OWNER = ''
+      process.env.CHECKLY_REPO_COMMIT_MESSAGE = ''
+      expect(payload()).toEqual({ branchName: 'release/1' })
+    })
+
+    it('returns null when every declared value is empty', () => {
       process.env.CHECKLY_REPO_BRANCH = ''
       process.env.CHECKLY_REPO_COMMIT_OWNER = ''
       process.env.CHECKLY_REPO_COMMIT_MESSAGE = ''

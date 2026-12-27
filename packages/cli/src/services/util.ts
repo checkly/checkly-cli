@@ -270,9 +270,11 @@ export function getGitInformation (repoUrl?: string, cwd: string = process.cwd()
   const gitInformation: GitInformation = {
     ...(commitId ? { commitId } : {}),
     repoUrl: resolvedRepoUrl,
-    branchName: declaredBranchName ?? repositoryInfo.branch,
-    commitOwner: declaredCommitOwner ?? committer,
-    commitMessage: declaredCommitMessage ?? repositoryInfo.commitMessage,
+    // An empty variable still overrides what git reports, but is left out
+    // instead of sent as an empty name.
+    branchName: (declaredBranchName ?? repositoryInfo.branch) || undefined,
+    commitOwner: (declaredCommitOwner ?? committer) || undefined,
+    commitMessage: (declaredCommitMessage ?? repositoryInfo.commitMessage) || undefined,
   }
 
   if (isGitHubReportingEnabled()) {
