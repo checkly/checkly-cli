@@ -6,7 +6,7 @@ export type CliMode = 'interactive' | 'ci' | 'agent'
 const VALID_CLI_MODES: ReadonlySet<string> = new Set(['interactive', 'ci', 'agent'])
 
 const AGENT_OPERATORS: ReadonlySet<string> = new Set([
-  'claude-code', 'cursor', 'windsurf', 'aider', 'github-copilot',
+  'claude-code', 'grok-build', 'cursor', 'windsurf', 'aider', 'github-copilot',
   'cline', 'codex-cli', 'gemini-cli', 'opencode', 'claude-cowork',
   'vscode-agent', 'github-copilot-cli', 'amp', 'goose', 'antigravity',
   'augment-cli', 'android-studio-agent', 'kiro-agent', 'trae', 'devin', 'jules',
@@ -73,6 +73,10 @@ export function detectOperator (fileExists: (path: string) => boolean = existsSy
   if (process.env.CLAUDE_CODE_IS_COWORK) return 'claude-cowork'
   if (process.env.AMP_CURRENT_THREAD_ID) return 'amp'
   if (process.env.CLAUDECODE || process.env.CLAUDE_CODE) return 'claude-code'
+  // Grok Build's terminal app sets exactly 1 on the commands its agent runs. Any other value is a
+  // user's own setting (the agent definition `grok` starts with). It comes before the CURSOR_*
+  // variables because the desktop app's terminal, where people run `grok`, sets CURSOR_TRACE_ID.
+  if (process.env.GROK_AGENT === '1') return 'grok-build'
   if (
     process.env.CURSOR_TRACE_ID
     || process.env.CURSOR_AGENT
@@ -128,8 +132,10 @@ export function detectOperator (fileExists: (path: string) => boolean = existsSy
 
 export const OPERATOR_TO_PLATFORM: Record<string, string> = {
   'claude-code': 'claude',
-  // Cursor is now Grok Build; the operator keeps its name for telemetry.
+  // Cursor is now Grok Build. Its desktop app still sets the CURSOR_* variables, so that operator
+  // keeps its name for telemetry; `grok-build` is the terminal app.
   'cursor': 'grok-build',
+  'grok-build': 'grok-build',
   'windsurf': 'windsurf',
   'github-copilot': 'github-copilot',
   'github-copilot-cli': 'github-copilot',

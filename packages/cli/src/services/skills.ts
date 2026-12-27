@@ -21,9 +21,9 @@ export const PLATFORM_TARGETS: Record<string, string> = {
   'gemini-cli': '.agents/skills/checkly',
   'github-copilot': '.agents/skills/checkly',
   'goose': '.goose/skills/checkly',
-  // Formerly Cursor. Its Agents Window, Cloud Agents and Automations read
-  // project skills from .cursor/skills/. The Grok Build Terminal UI reads
-  // .grok/skills/ instead.
+  // Formerly Cursor. The desktop app, Cloud Agents and Automations read project
+  // skills from .cursor/skills/, and so does the terminal app (`grok`), unless
+  // the user turns that off (compat.cursor.skills).
   'grok-build': '.cursor/skills/checkly',
   'kilo-code': '.agents/skills/checkly',
   'kiro': '.kiro/skills/checkly',
