@@ -1824,6 +1824,52 @@ describe('renderResourceDiff', () => {
       expect(text).not.toContain('could not render')
       expect(text).toContain('-  sslExpiry: true,')
     })
+
+    // The construct cannot hold an Errors template, and the codegen would
+    // render a channel that stores one as another class.
+    it('names an Errors template stored on a channel class without one, and keeps the class', () => {
+      const channel = new MSTeamsAlertChannel('teams', { name: 'Teams', url: 'https://example.webhook.office.com/hook' })
+      const local: ResourceSync[] = [{ type: 'alert-channel', logicalId: 'teams', member: true, payload: channel.synthesize() }]
+      const plan = (sslExpiry: boolean) => channelPlan({
+        type: 'alert-channel',
+        logicalId: 'teams',
+        physicalId: 11,
+        action: 'UPDATE',
+        changes: [
+          { path: '/config/errorTemplate', origin: 'remote', after: '{}' },
+          ...sslExpiry ? [{ path: '/sslExpiry', origin: 'code' as const, before: true, after: false }] : [],
+        ],
+        before: {
+          id: 11,
+          type: 'WEBHOOK',
+          config: {
+            name: 'Teams',
+            webhookType: 'WEBHOOK_MSTEAMS',
+            url: '',
+            template: MSTeamsAlertChannel.DEFAULT_PAYLOAD,
+            errorTemplate: '{}',
+            method: 'POST',
+            headers: [],
+            queryParameters: [],
+            webhookSecret: null,
+          },
+          ...common,
+          sslExpiry,
+        },
+        redactions: [...ALERT_RULES],
+      }, local)
+      const named = '/config/errorTemplate: (absent) -> "{}" (changed in Checkly, overwritten by this deploy)'
+
+      const alone = plan(false)
+      expect(alone).toHaveLength(1)
+      expect(alone[0]).toContain(named)
+
+      const text = plan(true).join('\n')
+      expect(text).toContain('new MSTeamsAlertChannel(')
+      expect(text).not.toContain('WebhookAlertChannel')
+      expect(text).toContain('-  sslExpiry: true,')
+      expect(text).toContain(named)
+    })
   })
 })
 

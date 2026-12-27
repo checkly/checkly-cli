@@ -85,6 +85,8 @@ export function registerProjectStatusPageVersions (context: Context, project: Pr
   }
 }
 
+const ERROR_TEMPLATE = '/config/errorTemplate'
+
 function originNote (change: DiffChange): string {
   switch (change.origin) {
     case 'remote':
@@ -200,6 +202,17 @@ function renderShown (
   for (const key of UNRENDERED_KEYS) {
     delete before[key]
   }
+  // A webhook channel class without an Errors template (Microsoft Teams, say)
+  // leaves the key out of its payload, while WebhookAlertChannel always sends
+  // it. The codegen renders a channel that stores a template as a
+  // WebhookAlertChannel, so for the other classes the template is kept out of
+  // the diff, which then compares one class, and the change is named after it.
+  const unheld = type === 'alert-channel' && valueAt(local.payload, ERROR_TEMPLATE) === undefined
+    ? shown.filter(change => change.path === ERROR_TEMPLATE)
+    : []
+  if (unheld.length > 0) {
+    before.config = { ...before.config as Record<string, unknown>, errorTemplate: undefined }
+  }
   // Both sides masked by the same rules; the deployed side arrives blanked.
   // A copy, since the marks are written in place and `entry.before` is
   // read again for relations and text diffs.
@@ -216,9 +229,9 @@ function renderShown (
   const after: Resource = { ...shaped, payload: blankRedacted(shaped.payload, entry.redactions) }
   const afterRelations = relationResourcesForAfter({ ids, local: localResources, entry, diff })
   const beforeRelations = inOrderOf(relationResourcesFromBefore(type, entry.before), afterRelations)
-  return diffSides({
+  const lines = diffSides({
     type,
-    shown,
+    shown: shown.filter(change => !unheld.includes(change)),
     secrets,
     marked,
     // As `checkly pull` shows the code it changes.
@@ -275,6 +288,7 @@ function renderShown (
       ? [note('payload format changed (CLI upgrade)')]
       : undefined,
   })
+  return [...lines, ...listing(unheld, originNote)]
 }
 
 /** The names of `names` by resource type, the only keys the codegen diff reads as types. */
