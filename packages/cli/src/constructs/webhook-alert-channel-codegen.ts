@@ -25,6 +25,7 @@ export interface WebhookAlertChannelResourceConfig {
   headers?: HttpHeader[]
   queryParameters?: QueryParam[]
   webhookSecret?: string | null
+  errorTemplate?: string | null
 }
 
 export interface WebhookAlertChannelResource extends AlertChannelResource {
@@ -79,6 +80,10 @@ export function buildWebhookAlertChannelConfig (
 
   if (config.webhookSecret) {
     builder.string('webhookSecret', config.webhookSecret)
+  }
+
+  if (config.errorTemplate) {
+    builder.string('errorTemplate', config.errorTemplate)
   }
 }
 
