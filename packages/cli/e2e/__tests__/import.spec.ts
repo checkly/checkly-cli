@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -5,6 +6,7 @@ import config from 'config'
 import axios from 'axios'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 
+import Projects from '../../src/rest/projects'
 import { FixtureSandbox } from '../../src/testing/fixture-sandbox'
 import { runCheckly } from '../run-checkly'
 
@@ -16,9 +18,14 @@ const api = axios.create({
   },
 })
 
+const projects = new Projects(api)
+
 describe('import', () => {
   let fixt: FixtureSandbox
   let checkId: string | undefined
+  // An import, a preview included, needs a project to exist. The prefix lets
+  // the sweep in deploy.spec.ts remove one that a stopped run left behind.
+  const projectLogicalId = `e2e-test-deploy-project-import-${randomUUID()}`
 
   beforeAll(async () => {
     fixt = await FixtureSandbox.create({
@@ -38,17 +45,19 @@ describe('import', () => {
     checkId = data.id
     // Checkly stores the condition on a check type whose construct rejects it.
     expect(data.retryStrategy.onlyOn).toEqual(['NETWORK_ERROR'])
+    await projects.create({ name: 'E2E Import', logicalId: projectLogicalId })
   }, 180_000)
 
   afterAll(async () => {
-    if (checkId !== undefined) {
-      await api.delete(`/v1/checks/${checkId}`)
-    }
-    await fixt?.destroy()
-  })
+    await Promise.all([
+      checkId === undefined ? undefined : api.delete(`/v1/checks/${checkId}`),
+      projects.deleteProject(projectLogicalId),
+      fixt?.destroy(),
+    ])
+  }, 60_000)
 
   it('should generate code that passes validation for a monitor that holds a retry onlyOn condition', async () => {
-    const env = { PROJECT_LOGICAL_ID: `e2e-import-${Date.now()}` }
+    const env = { PROJECT_LOGICAL_ID: projectLogicalId }
     // A preview creates no import plan, so there is nothing to cancel.
     await runCheckly(fixt, ['import', 'plan', '--preview', '--root', '__checks__', `check:${checkId}`], { env })
 
