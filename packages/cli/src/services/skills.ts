@@ -17,11 +17,14 @@ export const PLATFORM_TARGETS: Record<string, string> = {
   'cline': '.agents/skills/checkly',
   'codex': '.agents/skills/checkly',
   'continue': '.continue/skills/checkly',
-  'cursor': '.cursor/skills/checkly',
   'devin': '.agents/skills/checkly',
   'gemini-cli': '.agents/skills/checkly',
   'github-copilot': '.agents/skills/checkly',
   'goose': '.goose/skills/checkly',
+  // Formerly Cursor. The desktop app, Cloud Agents and Automations read project
+  // skills from .cursor/skills/, and so does the terminal app (`grok`), unless
+  // the user turns that off (compat.cursor.skills).
+  'grok-build': '.cursor/skills/checkly',
   'kilo-code': '.agents/skills/checkly',
   'kiro': '.kiro/skills/checkly',
   'mistral-vibe': '.agents/skills/checkly',
@@ -29,6 +32,22 @@ export const PLATFORM_TARGETS: Record<string, string> = {
   'roo': '.roo/skills/checkly',
   'windsurf': '.windsurf/skills/checkly',
   'zed': '.agents/skills/checkly',
+}
+
+// Former platform names. --target still accepts them, so existing scripts and
+// agent instructions keep working. Help no longer lists them as targets.
+export const PLATFORM_ALIASES: Record<string, string> = {
+  cursor: 'grok-build',
+}
+
+// Returns the current platform name for a name or a former alias.
+export function canonicalPlatform (platform: string): string {
+  return PLATFORM_ALIASES[platform] ?? platform
+}
+
+// Returns the install directory for a platform name or a former alias.
+export function resolvePlatformTarget (platform: string): string | undefined {
+  return PLATFORM_TARGETS[canonicalPlatform(platform)]
 }
 
 // Multiple platforms share the same target dir (e.g. .agents/skills/checkly),
@@ -69,12 +88,19 @@ export function formatPlatformName (platform: string): string {
     .join(' ')
 }
 
+// Adds the former name, for people who still know the agent by it.
+function platformTitle (platform: string): string {
+  const name = formatPlatformName(platform)
+  const former = Object.keys(PLATFORM_ALIASES).find(alias => PLATFORM_ALIASES[alias] === platform)
+  return former ? `${name}, formerly ${formatPlatformName(former)}` : name
+}
+
 export async function promptForPlatformTarget (
   onCancel?: () => void,
 ): Promise<string | undefined> {
   const choices = [
     ...Object.entries(PLATFORM_TARGETS).map(([platform, dir]) => ({
-      title: `${formatPlatformName(platform)} ${chalk.dim(`(${dir}/)`)}`,
+      title: `${platformTitle(platform)} ${chalk.dim(`(${dir}/)`)}`,
       value: platform,
     })),
     {
