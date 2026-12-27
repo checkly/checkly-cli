@@ -8,7 +8,7 @@ import { FrequencyResource, valueForFrequency } from './frequency-codegen.js'
 import { valueForKeyValuePair } from './key-value-pair-codegen.js'
 import { RetryStrategyResource, valueForRetryStrategy } from './retry-strategy-codegen.js'
 import { valueForPrivateLocationReference } from './private-location-codegen.js'
-import { valueForAlertChannelFromId } from './alert-channel-codegen.js'
+import { valueForAlertChannelReference } from './alert-channel-codegen.js'
 import { isRetiredRegion } from '../helpers/constants.js'
 
 export interface BrowserCheckConfigResource {
@@ -147,23 +147,7 @@ function buildCheckGroupProps (
   if (alertChannelIds !== undefined) {
     builder.array('alertChannels', builder => {
       for (const alertChannelId of alertChannelIds) {
-        try {
-          const alertChannelVariable = context.lookupAlertChannel(alertChannelId)
-          const id = context.importVariable(alertChannelVariable, genfile)
-          builder.value(id)
-        } catch {
-          try {
-            const alertChannelVariable = context.lookupFriendAlertChannel(alertChannelId)
-            const id = context.importFriendVariable(alertChannelVariable, genfile)
-            builder.value(id)
-          } catch {
-            builder.value(valueForAlertChannelFromId(
-              genfile,
-              alertChannelId,
-              context.referencedName('alert-channel', alertChannelId),
-            ))
-          }
-        }
+        builder.value(valueForAlertChannelReference(genfile, alertChannelId, context))
       }
     })
   }
@@ -365,7 +349,7 @@ export class CheckGroupCodegen extends Codegen<CheckGroupResource> {
     context.registerCheckGroup(
       resource.id,
       resource.name,
-      this.program.generatedConstructFile(filename.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filename.fullPath)),
     )
   }
 
@@ -386,7 +370,7 @@ export class CheckGroupCodegen extends Codegen<CheckGroupResource> {
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

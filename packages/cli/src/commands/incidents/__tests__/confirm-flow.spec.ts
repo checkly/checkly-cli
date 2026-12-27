@@ -15,6 +15,7 @@ vi.mock('prompts', () => ({
 }))
 
 import { detectCliMode } from '../../../helpers/cli-mode.js'
+import { CommandStyle } from '../../../helpers/command-style.js'
 import * as api from '../../../rest/api.js'
 import IncidentsCreate from '../create.js'
 import IncidentsUpdate from '../update.js'
@@ -192,6 +193,132 @@ describe('incident commands confirmation flow', () => {
     const output = JSON.parse(ctx.logged[0])
     expect(output.status).toBe('confirmation_required')
     expect(output.command).toBe('incidents resolve')
+    expect(api.incidents.createUpdate).not.toHaveBeenCalled()
+  })
+
+  it('incidents create emits JSON error and sets exitCode=1 when status page lookup fails', async () => {
+    vi.mocked(api.statusPages.get).mockRejectedValue(new Error('Status page not found'))
+    const ctx = createCommandContext({
+      flags: {
+        'status-page-id': 'sp-missing',
+        'title': 'DB outage',
+        'severity': 'major',
+        'notify-subscribers': true,
+        'output': 'json',
+        'force': true,
+        'dry-run': false,
+      },
+    })
+    ctx.constructor = IncidentsCreate
+    ctx.style = new CommandStyle(ctx as any)
+
+    await IncidentsCreate.prototype.run.call(ctx as any)
+
+    expect(process.exitCode).toBe(1)
+    expect(JSON.parse(ctx.logged[0])).toEqual({
+      error: 'Failed to load status page.',
+      detail: 'Status page not found',
+    })
+    expect(api.incidents.create).not.toHaveBeenCalled()
+  })
+
+  it('incidents create emits JSON error and sets exitCode=1 when service resolution fails', async () => {
+    const ctx = createCommandContext({
+      flags: {
+        'status-page-id': 'sp-1',
+        'title': 'DB outage',
+        'services': ['svc-missing'],
+        'severity': 'major',
+        'notify-subscribers': true,
+        'output': 'json',
+        'force': true,
+        'dry-run': false,
+      },
+    })
+    ctx.constructor = IncidentsCreate
+    ctx.style = new CommandStyle(ctx as any)
+
+    await IncidentsCreate.prototype.run.call(ctx as any)
+
+    expect(process.exitCode).toBe(1)
+    expect(JSON.parse(ctx.logged[0])).toEqual({
+      error: 'Failed to create incident.',
+      detail: 'Unknown service IDs for this status page: svc-missing',
+    })
+    expect(api.incidents.create).not.toHaveBeenCalled()
+  })
+
+  it('incidents create reports error to stderr and sets exitCode=1 in table mode when status page lookup fails', async () => {
+    vi.mocked(api.statusPages.get).mockRejectedValue(new Error('Status page not found'))
+    const ctx = createCommandContext({
+      flags: {
+        'status-page-id': 'sp-missing',
+        'title': 'DB outage',
+        'severity': 'major',
+        'notify-subscribers': true,
+        'output': 'table',
+        'force': true,
+        'dry-run': false,
+      },
+    })
+    ctx.constructor = IncidentsCreate
+    ctx.style = new CommandStyle(ctx as any)
+
+    await IncidentsCreate.prototype.run.call(ctx as any)
+
+    expect(process.exitCode).toBe(1)
+    expect(ctx.logged).toEqual([])
+    expect(ctx.loggedToStderr.join('\n')).toContain('Failed to load status page.')
+    expect(api.incidents.create).not.toHaveBeenCalled()
+  })
+
+  it('incidents update emits JSON error and sets exitCode=1 when incident lookup fails', async () => {
+    vi.mocked(api.incidents.get).mockRejectedValue(new Error('Incident not found'))
+    const ctx = createCommandContext({
+      args: { id: 'inc-missing' },
+      flags: {
+        'message': 'Fix deployed',
+        'status': 'monitoring',
+        'notify-subscribers': true,
+        'output': 'json',
+        'force': true,
+        'dry-run': false,
+      },
+    })
+    ctx.constructor = IncidentsUpdate
+    ctx.style = new CommandStyle(ctx as any)
+
+    await IncidentsUpdate.prototype.run.call(ctx as any)
+
+    expect(process.exitCode).toBe(1)
+    expect(JSON.parse(ctx.logged[0])).toEqual({
+      error: 'Failed to load incident.',
+      detail: 'Incident not found',
+    })
+    expect(api.incidents.createUpdate).not.toHaveBeenCalled()
+  })
+
+  it('incidents resolve emits JSON error and sets exitCode=1 when incident lookup fails', async () => {
+    vi.mocked(api.incidents.get).mockRejectedValue(new Error('Incident not found'))
+    const ctx = createCommandContext({
+      args: { id: 'inc-missing' },
+      flags: {
+        'notify-subscribers': true,
+        'output': 'json',
+        'force': true,
+        'dry-run': false,
+      },
+    })
+    ctx.constructor = IncidentsResolve
+    ctx.style = new CommandStyle(ctx as any)
+
+    await IncidentsResolve.prototype.run.call(ctx as any)
+
+    expect(process.exitCode).toBe(1)
+    expect(JSON.parse(ctx.logged[0])).toEqual({
+      error: 'Failed to load incident.',
+      detail: 'Incident not found',
+    })
     expect(api.incidents.createUpdate).not.toHaveBeenCalled()
   })
 })

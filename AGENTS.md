@@ -79,6 +79,23 @@ exit-code table, lives in `docs/output-contract.md`.
   out on purpose, treat it as a defect to fix or ticket, and explain any
   deviation a PR has to keep in the PR.
 
+## Account Data for Plans and Generated Code
+
+- Code that renders a plan or writes code from one (deploy previews, `checkly
+  pull`, the deploy's write-back, `checkly import`) gets the account data it
+  needs about resources the plan does not carry itself (names, slugs, versions
+  of alert channels, private locations, status pages, snippets) as
+  **auxiliary resources** in the plan's own response: `auxiliaryTypes` on the
+  request, `auxiliary` on the response (`ProjectPreviewResponse.auxiliary`,
+  `changes.auxiliary` on import plans). The data then comes from the same
+  snapshot as the plan, in the same request.
+- Do not add REST requests to look such data up on the side. When the
+  response lacks what you need, add an auxiliary type (or more fields on an
+  existing one) to the backend endpoint, which ignores types it does not know,
+  so an older API simply returns none and the CLI degrades without them.
+- Auxiliary payloads carry only what the CLI needs: never secrets (webhook
+  URLs, keys) a plan would otherwise redact.
+
 ## Review Checklist for CLI Additions
 
 - Compare flag names, default limits, pagination behavior, JSON shape, and table

@@ -6,9 +6,10 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 
 import { GrpcMonitorCodegen, GrpcMonitorResource } from '../grpc-monitor-codegen.js'
 import { SslMonitorCodegen, SslMonitorResource } from '../ssl-monitor-codegen.js'
+import { valueForSslRequest } from '../ssl-request-codegen.js'
 import { TracerouteMonitorCodegen, TracerouteMonitorResource } from '../traceroute-monitor-codegen.js'
 import { Codegen, Context } from '../internal/codegen/index.js'
-import { Program } from '../../sourcegen/index.js'
+import { GeneratedFile, Output, Program } from '../../sourcegen/index.js'
 
 interface RenderEnv {
   rootDirectory: string
@@ -79,6 +80,18 @@ describe('GrpcMonitorCodegen', () => {
       },
     },
     ...overrides,
+  })
+
+  it('round-trips streaming messages and both observation limits through codegen', async () => {
+    const original = resource()
+    original.request.grpcConfig.messages = [{ name: 'first' }, { name: 'second' }]
+    original.request.grpcConfig.streamTermination = { durationSeconds: 10.5, maxMessages: 5 }
+    const source = await renderResource(env, p => new GrpcMonitorCodegen(p), original)
+    expect(source).toContain('messages: [')
+    expect(source).toContain('name: \'first\'')
+    expect(source).toContain('name: \'second\'')
+    expect(source).toContain('durationSeconds: 10.5')
+    expect(source).toContain('maxMessages: 5')
   })
 
   it('emits a compiling GrpcMonitor construct', async () => {
@@ -251,6 +264,29 @@ describe('SslMonitorCodegen', () => {
     // Must NOT use the old wire-format names
     expect(source).not.toContain('degradedResponseTimeMs:')
     expect(source).not.toContain('maxResponseTimeMs:')
+  })
+
+  it('emits no sslConfig for a request without one', () => {
+    const program = new Program({
+      rootDirectory: env.rootDirectory,
+      constructFileSuffix: '.check',
+      specFileSuffix: '.spec',
+      language: 'typescript',
+    })
+    const value = valueForSslRequest(program, new GeneratedFile('foo.ts'), new Context(), { hostname: 'example.com' })
+    const output = new Output()
+    value.render(output)
+    expect(output.finalize()).not.toContain('sslConfig')
+  })
+
+  it('emits clientCertificateMode none', async () => {
+    const source = await renderResource(env, p => new SslMonitorCodegen(p), resource({
+      request: {
+        sslConfig: { hostname: 'example.com', clientCertificateMode: 'none' },
+      },
+    }))
+    expect(source).toContain('clientCertificateMode: \'none\'')
+    expect(source).not.toContain('sslClientCertificateId')
   })
 
   it('does not emit self-healing settings because SslMonitor does not support them', async () => {

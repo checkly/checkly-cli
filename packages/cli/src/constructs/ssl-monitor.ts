@@ -6,7 +6,7 @@ import { validateResponseTimes } from './internal/common-diagnostics.js'
 import { validateSslAssertion } from './ssl-assertion-validation.js'
 import { validateNumericAssertion } from './internal/assertion-validation.js'
 import { numericBuilderForSslAssertion } from './ssl-assertion-grammar.js'
-import { RequiredPropertyDiagnostic } from './construct-diagnostics.js'
+import { InvalidPropertyValueDiagnostic, RequiredPropertyDiagnostic } from './construct-diagnostics.js'
 import { responseTimeLimits } from './internal/account-features.js'
 
 // Sent for a limit the code leaves unset. Must equal the default the API
@@ -89,6 +89,15 @@ export class SslMonitor extends Monitor {
       ))
     }
 
+    if (config?.sslClientCertificateId !== undefined && config?.clientCertificateMode === 'none') {
+      diagnostics.add(new InvalidPropertyValueDiagnostic(
+        'sslClientCertificateId',
+        new Error(
+          `"sslClientCertificateId" must not be set when "clientCertificateMode" is "none".`,
+        ),
+      ))
+    }
+
     await validateResponseTimes(diagnostics, this, {
       ...responseTimeLimits(30_000),
       defaultMaxResponseTime: DEFAULT_MAX_RESPONSE_TIME,
@@ -104,6 +113,7 @@ export class SslMonitor extends Monitor {
   }
 
   synthesize () {
+    const config = this.request.sslConfig ?? {}
     return {
       ...super.synthesize(),
       checkType: 'SSL',
@@ -112,14 +122,15 @@ export class SslMonitor extends Monitor {
           hostname: this.request.hostname,
           port: this.request.port,
           ipFamily: this.request.ipFamily,
-          serverName: this.request.sslConfig.serverName,
-          skipChainValidation: this.request.sslConfig.skipChainValidation,
-          handshakeTimeoutMs: this.request.sslConfig.handshakeTimeout,
-          alertDaysBeforeExpiry: this.request.sslConfig.alertDaysBeforeExpiry,
-          clientCertificateMode: this.request.sslConfig.clientCertificateMode,
-          securityBaseline: this.request.sslConfig.securityBaseline,
+          serverName: config.serverName,
+          skipChainValidation: config.skipChainValidation,
+          handshakeTimeoutMs: config.handshakeTimeout,
+          alertDaysBeforeExpiry: config.alertDaysBeforeExpiry,
+          // An omitted mode is sent as `auto`, which the API also assumes for a missing one.
+          clientCertificateMode: config.clientCertificateMode ?? 'auto',
+          securityBaseline: config.securityBaseline,
         },
-        sslClientCertificateId: this.request.sslConfig.sslClientCertificateId,
+        sslClientCertificateId: config.sslClientCertificateId,
         assertions: this.request.assertions,
       },
       degradedResponseTime: this.degradedResponseTime ?? DEFAULT_DEGRADED_RESPONSE_TIME,

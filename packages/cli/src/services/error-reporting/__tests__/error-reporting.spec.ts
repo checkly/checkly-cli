@@ -66,7 +66,8 @@ async function withIngest (fn: (dsn: string, received: Received[]) => Promise<vo
 }
 
 beforeAll(async () => {
-  // The space makes ES module stack frames carry %20 in their file URLs.
+  // The space makes ES module stack frames carry %20 in their file URLs when
+  // Node loads the file (under Vitest 4 they are plain paths).
   installDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'checkly error reporting-')))
   await fs.writeFile(path.join(installDir, 'package.json'), JSON.stringify({ dependencies: { 'some-dep': '1.0.0' } }))
   cliBug = await errorThrownIn(
@@ -253,8 +254,11 @@ describe('buildErrorEvent', () => {
       tags: { command: 'deploy', cli_mode: 'ci' },
     })
 
-    expect(cliBug.stack).toContain(installDir)
-    expect(JSON.stringify(event)).not.toContain(installDir)
+    // Match on the temp folder's random suffix: Windows stacks can show the path
+    // with either separator, and JSON doubles backslashes.
+    const machineDir = path.basename(installDir).split(' ').at(-1)!
+    expect(cliBug.stack).toContain(machineDir)
+    expect(JSON.stringify(event)).not.toContain(machineDir)
     expect(event).not.toHaveProperty('server_name')
     expect(event).not.toHaveProperty('user')
   })

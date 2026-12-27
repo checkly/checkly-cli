@@ -24,6 +24,7 @@ import EnvUpdate from '../env/update.js'
 import EnvPull from '../env/pull.js'
 import Deploy from '../deploy.js'
 import Destroy from '../destroy.js'
+import Pull from '../pull.js'
 import Test from '../test.js'
 import Trigger from '../trigger.js'
 import Validate from '../validate.js'
@@ -94,6 +95,7 @@ const commands: Array<[string, typeof BaseCommand]> = [
   ['env pull', EnvPull],
   ['deploy', Deploy],
   ['destroy', Destroy],
+  ['pull', Pull],
   ['test', Test],
   ['trigger', Trigger],
   ['validate', Validate],

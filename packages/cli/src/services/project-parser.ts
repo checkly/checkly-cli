@@ -403,7 +403,8 @@ async function loadAllPrivateLocationsSlugNames (
    */
   const resourcesWithSlugNames: Array<Check | CheckGroup> =
     [...Object.values(project.data.check), ...Object.values(project.data['check-group'])]
-      .filter(g => g.privateLocations?.some(pl => typeof pl === 'string'))
+      // validate() reports a value that is not an array.
+      .filter(g => Array.isArray(g.privateLocations) && g.privateLocations.some(pl => typeof pl === 'string'))
 
   if (!resourcesWithSlugNames.length) {
     return
@@ -425,6 +426,11 @@ async function loadAllPrivateLocationsSlugNames (
       const privateLocation = privateLocations.find(pl => pl.slugName === sn)
       if (!privateLocation) {
         throw new Error(`${resource.constructor.name} '${resource.logicalId}' is using a private-location '${sn}' not found in your account. Please, review your configuration and try again.`)
+      }
+
+      // a test-only check is never deployed, so nothing may refer to it
+      if (resource instanceof Check && resource.testOnly) {
+        return
       }
 
       // only create the non member private-location if it wasn't already added

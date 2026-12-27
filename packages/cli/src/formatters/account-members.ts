@@ -20,10 +20,13 @@ export function formatCursorPaginationInfo (count: number, nextId: string | null
   return chalk.dim(`Showing ${base}`)
 }
 
-export function formatCursorNavigationHints (nextId: string | null): string {
+export function formatCursorNavigationHints (
+  nextId: string | null,
+  listCommand = 'checkly members --limit <limit>',
+): string {
   if (!nextId) return ''
   return renderCommandHints([
-    { label: 'Next page', command: `checkly members --limit <limit> --next-id ${nextId}` },
+    { label: 'Next page', command: `${listCommand} --next-id ${nextId}` },
   ], { gap: 4 })
 }
 

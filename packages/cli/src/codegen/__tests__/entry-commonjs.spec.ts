@@ -90,6 +90,7 @@ describe('checkly/codegen from CommonJS', () => {
     expect(files).toEqual([{
       path: 'resources/url-monitors/homepage.check.ts',
       content: expect.stringContaining('  group: CheckGroupV2.fromId(42), // Backend\n'),
+      kind: 'construct',
     }])
     expect(files[0].content).toContain('new UrlMonitor(\'homepage\', {')
     expect(diff.filter((line: { kind: string }) => line.kind === 'add' || line.kind === 'remove')).toEqual([

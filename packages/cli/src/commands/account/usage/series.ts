@@ -3,9 +3,9 @@ import { outputFlag } from '../../../helpers/flags.js'
 import { describeUsageError, loadUsageNames, usageSeriesFlags, usageSeriesParams } from '../../../helpers/usage.js'
 import { exitCodeFor } from '../../../helpers/invalid-input-error.js'
 import * as api from '../../../rest/api.js'
-import { heading, type OutputFormat } from '../../../formatters/render.js'
+import { formatNextPageHint, heading, type OutputFormat } from '../../../formatters/render.js'
 import {
-  formatUsageCoverage, formatUsageSeries, formatUsagePaginationInfo, formatUsageNavigationHints, usageListCommand,
+  formatUsageCoverage, formatUsageSeries, formatUsagePaginationInfo, usageListCommand,
 } from '../../../formatters/usage.js'
 
 export default class UsageSeriesCommand extends AuthCommand {
@@ -48,7 +48,7 @@ export default class UsageSeriesCommand extends AuthCommand {
           interval: series.interval, groupBy: series.groupBy, include: params.include ?? [], unit: series.unit, names,
         }),
         formatUsagePaginationInfo(series.data.length, series.nextId, 'usage row'),
-        formatUsageNavigationHints(series.nextId, usageListCommand('series', pinned, fmt), fmt),
+        formatNextPageHint(series.nextId, usageListCommand('series', pinned, fmt), fmt),
       ].filter(Boolean).join('\n\n'))
     } catch (err: unknown) {
       this.style.longError('Failed to load usage series.', describeUsageError(err))

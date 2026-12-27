@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest'
 
 import type { DiffChange } from '../../../rest/projects.js'
 import { SINGLE_RETRY_ELSEWHERE } from '../../../constructs/internal/default-retry-strategy.js'
-import { deployedSide, spelledOutFromDifference } from '../drift.js'
+import { listing } from '../construct-diff.js'
+import { deployedSide, renderDriftDiff, spelledOutFromDifference } from '../drift.js'
 import { idKey, MASK } from '../import-shape.js'
 
 /**
@@ -592,6 +593,11 @@ describe('spelledOutFromDifference', () => {
       deployed: { request: { sslConfig: { skipChainValidation: true } } },
       live: { request: { sslConfig: { skipChainValidation: false } } },
     },
+    'request.sslConfig.clientCertificateMode': {
+      type: 'check',
+      deployed: { request: { sslConfig: { clientCertificateMode: 'none' } } },
+      live: { request: { sslConfig: { clientCertificateMode: 'auto' } } },
+    },
     'apiCheckDefaults.basicAuth': {
       type: 'check-group',
       deployed: { apiCheckDefaults: { basicAuth: { username: 'u', password: '' } } },
@@ -678,5 +684,212 @@ describe('spelledOutFromDifference', () => {
     })
     expect(unknown).toEqual([])
     expect([...REVIEWED_CALLS].filter(call => !calls.includes(call))).toEqual([])
+  })
+})
+
+describe('renderDriftDiff with the deployed alert channel subscriptions', () => {
+  const RACK = 'bbbbbbbb-0000-4000-8000-000000000002'
+  const current = check({
+    // A request the codegen can render: the shared fixture holds only what the deployed side needs.
+    request: { ...(check().request as Record<string, unknown>), method: 'GET' },
+    alertChannelSubscriptions: [{ id: 1, alertChannelId: 8, checkId: 'chk-uuid', activated: true }],
+    privateLocationAssignments: [{ id: 5, privateLocationId: RACK, checkId: 'chk-uuid' }],
+  })
+  const render = (deployed: unknown, deployedAlertChannelIds?: readonly number[]) => renderDriftDiff({
+    entry: { type: 'check', logicalId: 'orders-api', action: 'UPDATE', changes: [], before: current, redactions: [] },
+    deployed,
+    ids,
+    projectDefaults: undefined,
+    context: Infinity,
+    deployedAlertChannelIds,
+  })
+  const text = (lines: ReturnType<typeof renderDriftDiff>) =>
+    lines.map(line => `${line.kind} ${'text' in line ? line.text : ''}`)
+
+  it('draws the moved channels and keeps the current private locations on both sides', () => {
+    const lines = text(render(deployedCheck(), [7]))
+    expect(lines.filter(line => /^(add|remove) /.test(line))).toEqual([
+      'remove     AlertChannel.fromId(7),',
+      'add     AlertChannel.fromId(8),',
+    ])
+    expect(lines).toContain(`context     PrivateLocation.fromId('${RACK}'),`)
+  })
+
+  it('draws nothing when the channels did not move or are not given', () => {
+    expect(render(deployedCheck(), [8])).toEqual([])
+    expect(render(deployedCheck())).toEqual([])
+  })
+
+  it('notes the moved channels when the resource cannot be rendered', () => {
+    expect(text(render(null, [7]))).toEqual([
+      'reason (the resource as deployed is not available)',
+      'note /alertChannels: changed',
+    ])
+  })
+})
+
+describe('renderDriftDiff with the deployed private location assignments', () => {
+  const RACK = 'bbbbbbbb-0000-4000-8000-000000000002'
+  const OFFICE = 'cccccccc-0000-4000-8000-000000000003'
+  const current = check({
+    // A request the codegen can render: the shared fixture holds only what the deployed side needs.
+    request: { ...(check().request as Record<string, unknown>), method: 'GET' },
+    alertChannelSubscriptions: [{ id: 1, alertChannelId: 8, checkId: 'chk-uuid', activated: true }],
+    privateLocationAssignments: [{ id: 5, privateLocationId: RACK, checkId: 'chk-uuid' }],
+  })
+  const render = (
+    deployed: unknown,
+    relations: { alertChannelIds?: readonly number[], privateLocationIds?: readonly string[] } = {},
+    extra: { changes?: DiffChange[], maxLines?: number } = {},
+  ) => renderDriftDiff({
+    entry: { type: 'check', logicalId: 'orders-api', action: 'UPDATE', changes: extra.changes ?? [], before: current, redactions: [] },
+    deployed,
+    ids,
+    projectDefaults: undefined,
+    context: Infinity,
+    maxLines: extra.maxLines,
+    deployedAlertChannelIds: relations.alertChannelIds,
+    deployedPrivateLocationIds: relations.privateLocationIds,
+  })
+  const text = (lines: ReturnType<typeof renderDriftDiff>) =>
+    lines.map(line => `${line.kind} ${'text' in line ? line.text : ''}`)
+  const changed = (lines: string[]) => lines.filter(line => /^(add|remove) /.test(line))
+
+  it('draws the moved private locations and keeps the current alert channels on both sides', () => {
+    const lines = text(render(deployedCheck(), { privateLocationIds: [OFFICE] }))
+    expect(changed(lines)).toEqual([
+      `remove     PrivateLocation.fromId('${OFFICE}'),`,
+      `add     PrivateLocation.fromId('${RACK}'),`,
+    ])
+    expect(lines).toContain('context     AlertChannel.fromId(8),')
+  })
+
+  it('draws the moved alert channels and private locations together', () => {
+    const lines = text(render(deployedCheck(), { alertChannelIds: [7], privateLocationIds: [] }))
+    expect(changed(lines)).toEqual([
+      'remove   privateLocations: [],',
+      'add   privateLocations: [',
+      `add     PrivateLocation.fromId('${RACK}'),`,
+      'add   ],',
+      'remove     AlertChannel.fromId(7),',
+      'add     AlertChannel.fromId(8),',
+    ])
+  })
+
+  it('draws nothing when the private locations did not move or are not given', () => {
+    expect(render(deployedCheck(), { privateLocationIds: [RACK] })).toEqual([])
+    expect(render(deployedCheck(), { alertChannelIds: [8], privateLocationIds: [RACK] })).toEqual([])
+    expect(render(deployedCheck())).toEqual([])
+  })
+
+  it('draws the moved private locations beside a change named only by its cause, which follows as a note', () => {
+    const lines = text(render(deployedCheck(), { privateLocationIds: [OFFICE] }, {
+      changes: [{ path: '/codeBundle', cause: 'code bundle' }],
+    }))
+    expect(changed(lines)).toEqual([
+      `remove     PrivateLocation.fromId('${OFFICE}'),`,
+      `add     PrivateLocation.fromId('${RACK}'),`,
+    ])
+    expect(lines.at(-1)).toBe('note /codeBundle: changed (code bundle)')
+  })
+
+  it('notes the moved private locations when the resource cannot be rendered', () => {
+    expect(text(render(null, { privateLocationIds: [OFFICE] }))).toEqual([
+      'reason (the resource as deployed is not available)',
+      'note /privateLocations: changed',
+    ])
+  })
+
+  it('notes only the moved private locations when the construct diff is too large to show', () => {
+    expect(text(render(deployedCheck(), { privateLocationIds: [OFFICE] }, { maxLines: 3 })))
+      .toEqual(['note /privateLocations: changed'])
+  })
+
+  it('takes a current row that is not an object for no relation rather than throwing', () => {
+    const lines = text(renderDriftDiff({
+      entry: {
+        type: 'check',
+        logicalId: 'orders-api',
+        action: 'UPDATE',
+        changes: [],
+        before: { ...current, privateLocationAssignments: [null], alertChannelSubscriptions: [null] },
+        redactions: [],
+      },
+      deployed: null,
+      ids,
+      projectDefaults: undefined,
+      deployedAlertChannelIds: [],
+      deployedPrivateLocationIds: [RACK],
+    }))
+    expect(lines).toEqual([
+      'reason (the resource as deployed is not available)',
+      'note /privateLocations: changed',
+    ])
+  })
+
+  it('notes each kind that moved when the construct diff is not shown', () => {
+    expect(text(render(null, { alertChannelIds: [7], privateLocationIds: [OFFICE] }))).toEqual([
+      'reason (the resource as deployed is not available)',
+      'note /alertChannels: changed',
+      'note /privateLocations: changed',
+    ])
+    expect(text(render(null, { alertChannelIds: [8], privateLocationIds: [OFFICE] }))).toEqual([
+      'reason (the resource as deployed is not available)',
+      'note /privateLocations: changed',
+    ])
+  })
+})
+
+describe('gRPC streaming settings', () => {
+  const grpc = (grpcConfig: Record<string, unknown>) => ({
+    checkType: 'GRPC',
+    name: 'Stream',
+    request: { url: 'grpc.example.com', port: 443, grpcConfig: { mode: 'BEHAVIOR', method: 'a.B/C', ...grpcConfig } },
+  })
+  const json = (value: unknown) => ({ $json: JSON.stringify(value) })
+  const text = (deployed: object, live: object, changes: DiffChange[]) => renderDriftDiff({
+    entry: {
+      type: 'check', logicalId: 'stream', action: 'UPDATE', before: { id: 'chk', ...grpc({ ...live }) }, redactions: [], changes,
+    },
+    deployed: grpc({ ...deployed }),
+    ids,
+  } as Parameters<typeof renderDriftDiff>[0]).filter(line => line.kind === 'add' || line.kind === 'remove')
+    .map(line => `${line.kind} ${line.text.trim()}`)
+
+  it('shows the deployed messages and limits, not the JSON text they are reported as', () => {
+    expect(text(
+      { messages: [{ n: 1 }], streamTermination: { maxMessages: 5 } },
+      { messages: [{ n: 2 }], streamTermination: { maxMessages: 6 } },
+      [
+        remote({ path: '/request/grpcConfig/messages', before: json([{ n: 1 }]), after: json([{ n: 2 }]) }),
+        remote({ path: '/request/grpcConfig/streamTermination', before: json({ maxMessages: 5 }), after: json({ maxMessages: 6 }) }),
+      ],
+    )).toEqual(['remove n: 1,', 'add n: 2,', 'remove maxMessages: 5,', 'add maxMessages: 6,'])
+  })
+
+  it('shows no keys as moved when the sides hold them in different orders', () => {
+    expect(text(
+      { messages: [{ id: 1, name: { a: 1, bb: 2 } }], streamTermination: { durationSeconds: 10, maxMessages: 5 } },
+      { messages: [{ name: { bb: 2, a: 1 }, id: 1 }], streamTermination: { maxMessages: 6, durationSeconds: 10 } },
+      [remote({
+        path: '/request/grpcConfig/streamTermination',
+        before: json({ durationSeconds: 10, maxMessages: 5 }),
+        after: json({ durationSeconds: 10, maxMessages: 6 }),
+      })],
+    )).toEqual(['remove maxMessages: 5,', 'add maxMessages: 6,'])
+  })
+
+  it('takes a message that looks like a reference as it is', () => {
+    expect(text(
+      { messages: [{ $ref: 'a' }] },
+      { messages: [{ $ref: 'b' }] },
+      [remote({ path: '/request/grpcConfig/messages', before: json([{ $ref: 'a' }]), after: json([{ $ref: 'b' }]) })],
+    )).toEqual(['remove $ref: \'a\',', 'add $ref: \'b\','])
+  })
+
+  it('lists a change by its values', () => {
+    const change = remote({ path: '/request/grpcConfig/messages', before: json([{ n: 1 }]), after: json([{ n: 2 }]) })
+    expect(listing([change], () => '').map(line => line.text))
+      .toEqual([expect.stringContaining('/request/grpcConfig/messages: [{"n":1}] -> [{"n":2}]')])
   })
 })

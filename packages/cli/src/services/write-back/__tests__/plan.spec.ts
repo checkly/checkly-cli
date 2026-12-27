@@ -25,8 +25,8 @@ import { GrpcMonitor } from '../../../constructs/grpc-monitor.js'
 import { Monitor } from '../../../constructs/monitor.js'
 import * as literalEdit from '../literal-edit.js'
 import {
-  applyWriteBack, type ConstructClass, hasWritableChanges, planWriteBack, type Rule, RULES_BY_CLASS, setIdentityDigest,
-  type WriteBackSkip, WRITTEN_BY_CLASS,
+  applyWriteBack, type ConstructClass, hasWritableChanges, planWriteBack, RELATION_PROPERTIES, type Rule,
+  RULES_BY_CLASS, setIdentityDigest, type WriteBackSkip, WRITTEN_BY_CLASS,
 } from '../plan.js'
 
 /** A skip as one line: the resource, the property if any, and the reason. */
@@ -410,6 +410,7 @@ describe('planWriteBack', () => {
       'check api request.basicAuth: contains a locked or secret value that Checkly does not return',
       'check api request.url: Checkly reported two different current values',
       'check api activated: Checkly reported two different current values',
+      'check api alertChannels: Checkly did not report which alert channel it is; edit alertChannels by hand',
     ])
   })
 
@@ -624,6 +625,44 @@ new HeartbeatMonitor('beat', { name: 'Beat', period: 1, periodUnit: unit, grace:
       'check beat periodUnit: periodUnit is the variable unit, not a plain literal',
     ])
     expect(plan.applied.map(line => [line.property, line.rendered])).toEqual([['grace', '10']])
+  })
+
+  it('writes a heartbeat\'s cron expression and timezone, but not a switch between a cron expression and a period', async () => {
+    await declare('beat.check.ts', `import { HeartbeatMonitor } from 'checkly/constructs'
+new HeartbeatMonitor('cron', { name: 'Cron', expression: '0 15 * * 1-5', grace: 5, graceUnit: 'minutes' })
+new HeartbeatMonitor('period', { name: 'Period', period: 1, periodUnit: 'hours', grace: 5, graceUnit: 'minutes' })
+`, () => {
+      new HeartbeatMonitor('cron', { name: 'Cron', expression: '0 15 * * 1-5', grace: 5, graceUnit: 'minutes' })
+      new HeartbeatMonitor('period', { name: 'Period', period: 1, periodUnit: 'hours', grace: 5, graceUnit: 'minutes' })
+    })
+    const heartbeat = (logicalId: string, changes: unknown[], after: Record<string, unknown>) => ({
+      type: 'check',
+      logicalId,
+      action: 'UPDATE',
+      changes,
+      before: { checkType: 'HEARTBEAT', name: logicalId, heartbeat: { grace: 5, graceUnit: 'minutes', ...after } },
+      redactions: [],
+    })
+    const plan = await planWriteBack({
+      diff: [
+        heartbeat('cron', [
+          { path: '/heartbeat/expression', origin: 'remote', before: '0 15 * * 1-5', after: '0 9 * * *' },
+          { path: '/heartbeat/timezone', origin: 'remote', before: 'UTC', after: 'Europe/Berlin' },
+        ], { expression: '0 9 * * *', timezone: 'Europe/Berlin' }),
+        heartbeat('period', [
+          { path: '/heartbeat/period', origin: 'remote', before: 1, after: null },
+          { path: '/heartbeat/periodUnit', origin: 'remote', before: 'hours', after: null },
+          { path: '/heartbeat/expression', origin: 'remote', before: null, after: '0 15 * * 1-5' },
+        ], { expression: '0 15 * * 1-5', timezone: 'UTC' }),
+      ] as DiffEntry[],
+      project,
+      cwd: dir,
+    })
+    expect(plan.applied.map(line => [line.logicalId, line.property, line.previous, line.rendered])).toEqual([
+      ['cron', 'expression', '\'0 15 * * 1-5\'', '\'0 9 * * *\''],
+      ['cron', 'timezone', undefined, '\'Europe/Berlin\''],
+    ])
+    expect(plan.skipped.map(skip => skip.logicalId)).toEqual(['period', 'period', 'period'])
   })
 
   it('lists every construct class checkly/constructs exports, or excludes it on purpose', () => {
@@ -1053,7 +1092,9 @@ new CheckGroupV1('own', { name: 'Own', alertEscalationPolicy: AlertEscalationBui
     // class's written list; this holds the rule table to the same list.
     for (const [cls, rules] of RULES_BY_CLASS) {
       const targets = new Set(rules.filter(rule => rule.companion === undefined).map(rule => rule.target[0]))
-      expect([...targets].sort(), cls.name).toEqual([...new Set(WRITTEN_BY_CLASS.get(cls))].sort())
+      // The relation lists are edited from the relations, not by rules.
+      const written = WRITTEN_BY_CLASS.get(cls)?.filter(key => !RELATION_PROPERTIES.includes(key))
+      expect([...targets].sort(), cls.name).toEqual([...new Set(written)].sort())
     }
     expect(WRITTEN_BY_CLASS.size).toBe(RULES_BY_CLASS.size)
   })
@@ -1333,6 +1374,154 @@ new SslMonitor('ssl', {
 
 new TracerouteMonitor('trace', { name: 'Trace', request: { url: 'example.com', maxHops: 20 } })
 `)
+  })
+
+  describe('gRPC streaming settings', () => {
+    const json = (value: unknown) => ({ $json: JSON.stringify(value) })
+
+    /** The plan for a monitor whose code holds `code` (spelled as `source`) while Checkly holds `held`. */
+    const planFor = async (source: string, code: object, held: object, changes: object[]) => {
+      await declare('stream.check.ts', `import { GrpcMonitor } from 'checkly/constructs'
+
+new GrpcMonitor('grpc', {
+  name: 'Grpc',
+  request: { url: 'grpc.example.com', port: 443, grpcConfig: ${source} },
+})
+`, () => {
+        new GrpcMonitor('grpc', { name: 'Grpc', request: { url: 'grpc.example.com', port: 443, grpcConfig: code } })
+      })
+      return await planWriteBack({
+        diff: [{
+          type: 'check',
+          logicalId: 'grpc',
+          action: 'UPDATE',
+          changes: changes.map(change => ({ origin: 'remote', ...change })) as any,
+          before: { checkType: 'GRPC', name: 'Grpc', request: { url: 'grpc.example.com', port: 443, grpcConfig: held } },
+          redactions: [],
+        }],
+        project,
+        cwd: dir,
+      })
+    }
+    const applied = (plan: Awaited<ReturnType<typeof planWriteBack>>) =>
+      plan.applied.map(line => [line.property, line.rendered])
+
+    it('writes changed messages and limits', async () => {
+      const messages = [{ name: 'first' }, { name: 'second' }]
+      const streamTermination = { durationSeconds: 10, maxMessages: 5 }
+      const plan = await planFor(
+        `{ method: 'a.B/C', messages: [{ name: 'first' }], streamTermination: { maxMessages: 5 } }`,
+        { method: 'a.B/C', messages: [{ name: 'first' }], streamTermination: { maxMessages: 5 } },
+        { method: 'a.B/C', messages, streamTermination },
+        [
+          { path: '/request/grpcConfig/messages', before: json([{ name: 'first' }]), after: json(messages) },
+          { path: '/request/grpcConfig/streamTermination', before: json({ maxMessages: 5 }), after: json(streamTermination) },
+        ],
+      )
+      expect(plan.skipped.map(describeSkip)).toEqual([])
+      expect(applied(plan)).toEqual([
+        ['request.grpcConfig.messages', '[{ name: \'first\' }, { name: \'second\' }]'],
+        ['request.grpcConfig.streamTermination', '{ durationSeconds: 10, maxMessages: 5 }'],
+      ])
+    })
+
+    it('writes limits the code does not set', async () => {
+      const plan = await planFor(
+        `{ method: 'a.B/C', message: '{}' }`,
+        { method: 'a.B/C', message: '{}' },
+        { method: 'a.B/C', message: '{}', streamTermination: { maxMessages: 5 } },
+        [{ path: '/request/grpcConfig/streamTermination', after: json({ maxMessages: 5 }) }],
+      )
+      expect(plan.skipped.map(describeSkip)).toEqual([])
+      expect(applied(plan)).toEqual([['request.grpcConfig.streamTermination', '{ maxMessages: 5 }']])
+    })
+
+    it('writes a message whose keys look like the API\'s stand-ins', async () => {
+      const messages = [{ $ref: 'a', $json: 'b', $hash: 'c' }]
+      const plan = await planFor(
+        `{ method: 'a.B/C', messages: [{}] }`,
+        { method: 'a.B/C', messages: [{}] },
+        { method: 'a.B/C', messages },
+        [{ path: '/request/grpcConfig/messages', before: json([{}]), after: json(messages) }],
+      )
+      expect(plan.skipped.map(describeSkip)).toEqual([])
+      expect(applied(plan)).toEqual([['request.grpcConfig.messages', '[{ $ref: \'a\', $json: \'b\', $hash: \'c\' }]']])
+    })
+
+    it('writes a switch to HEALTH mode, naming the streaming settings left in the code', async () => {
+      const plan = await planFor(
+        `{ mode: 'BEHAVIOR', method: 'a.B/C', messages: [{ n: 1 }] }`,
+        { mode: 'BEHAVIOR', method: 'a.B/C', messages: [{ n: 1 }] },
+        { mode: 'HEALTH', method: '', service: 'svc', message: '' },
+        [
+          { path: '/request/grpcConfig/mode', before: 'BEHAVIOR', after: 'HEALTH' },
+          { path: '/request/grpcConfig/method', before: 'a.B/C', after: '' },
+          { path: '/request/grpcConfig/service', before: '', after: 'svc' },
+          { path: '/request/grpcConfig/messages', before: json([{ n: 1 }]) },
+        ],
+      )
+      expect(applied(plan)).toEqual(expect.arrayContaining([
+        ['request.grpcConfig.mode', '\'HEALTH\''],
+        ['request.grpcConfig.method', '\'\''],
+        ['request.grpcConfig.service', '\'svc\''],
+      ]))
+      expect(plan.applied).toHaveLength(3)
+      expect(plan.skipped.map(describeSkip)).toEqual([expect.stringContaining('request.grpcConfig.messages')])
+    })
+
+    it('writes a changed message over an object message as the text Checkly holds', async () => {
+      const plan = await planFor(
+        `{ method: 'a.B/C', message: { n: 1 } }`,
+        { method: 'a.B/C', message: { n: 1 } },
+        { method: 'a.B/C', message: '{"n":2}' },
+        [{ path: '/request/grpcConfig/message', before: '{"n":1}', after: '{"n":2}' }],
+      )
+      expect(plan.skipped.map(describeSkip)).toEqual([])
+      expect(applied(plan)).toEqual([['request.grpcConfig.message', '\'{"n":2}\'']])
+    })
+
+    it('writes a switch from message to messages whole', async () => {
+      const plan = await planFor(
+        `{ method: 'a.B/C', message: '{}' }`,
+        { method: 'a.B/C', message: '{}' },
+        { method: 'a.B/C', message: '', messages: [{ n: 1 }] },
+        [
+          { path: '/request/grpcConfig/message', before: '{}', after: '' },
+          { path: '/request/grpcConfig/messages', after: json([{ n: 1 }]) },
+        ],
+      )
+      expect(plan.skipped.map(describeSkip)).toEqual([])
+      expect(applied(plan).map(([property]) => property).sort()).toEqual([
+        'request.grpcConfig.message', 'request.grpcConfig.messages',
+      ])
+    })
+
+    it.each<[string, string, object, object, object[]]>([
+      [
+        'to message, as messages cannot be removed from the code',
+        `{ method: 'a.B/C', messages: [{ n: 1 }] }`,
+        { method: 'a.B/C', messages: [{ n: 1 }] },
+        { method: 'a.B/C', message: '{"n":2}' },
+        [
+          { path: '/request/grpcConfig/message', before: '', after: '{"n":2}' },
+          { path: '/request/grpcConfig/messages', before: json([{ n: 1 }]) },
+        ],
+      ],
+      [
+        'to messages, when the code computes message',
+        `{ method: 'a.B/C', message: JSON.stringify({}) }`,
+        { method: 'a.B/C', message: '{}' },
+        { method: 'a.B/C', message: '', messages: [{ n: 1 }] },
+        [
+          { path: '/request/grpcConfig/message', before: '{}', after: '' },
+          { path: '/request/grpcConfig/messages', after: json([{ n: 1 }]) },
+        ],
+      ],
+    ])('writes neither side of a switch %s', async (_, source, code, held, changes) => {
+      const plan = await planFor(source, code, held, changes)
+      expect(plan.applied).toEqual([])
+      expect(plan.skipped).toHaveLength(2)
+    })
   })
 
   it('refuses what the monitor request rules do not cover', async () => {
@@ -3110,7 +3299,7 @@ const hidden = new CheckGroupV2('hidden', { name: 'Hidden' })
     ])
   })
 
-  it('spells a group the project only references by id, or does not declare, with fromId', async () => {
+  it('writes a group the project holds as an exported fromId() variable by it, importing it', async () => {
     await declare('refs.ts', `import { CheckGroupV2 } from 'checkly/constructs'
 
 export const shared = CheckGroupV2.fromId(42)
@@ -3121,6 +3310,26 @@ export const shared = CheckGroupV2.fromId(42)
       project,
       cwd: dir,
     })
+    expect(byRef.skipped.map(describeSkip)).toEqual([])
+    expect(byRef.applied.map(line => line.rendered)).toEqual(['shared'])
+    expect(byRef.files[0].text).toContain('import { shared } from \'./refs\'\n')
+    // Reported by its physical id, it is the same resource.
+    const byPhysicalId = await planWriteBack({ diff: [checkEntry(42, { $id: '42' })], project, cwd: dir })
+    expect(byPhysicalId.applied.map(line => line.rendered)).toEqual(['shared'])
+  })
+
+  it('spells a group the project references by id without a variable it can import, or does not declare, with fromId', async () => {
+    await declare('refs.ts', `import { CheckGroupV2 } from 'checkly/constructs'
+
+const shared = CheckGroupV2.fromId(42)
+`, () => CheckGroupV2.fromId(42))
+    await declareCheck(`\n  group: CheckGroupV2.fromId(1),`)
+    const byRef = await planWriteBack({
+      diff: [checkEntry(42, { $ref: 'check-group-42' }), known('check-group', 'check-group-42', 42)],
+      project,
+      cwd: dir,
+    })
+    // Not exported: written as the reference it is, never refused.
     expect(byRef.skipped.map(describeSkip)).toEqual([])
     expect(byRef.applied.map(line => line.rendered)).toEqual(['CheckGroupV2.fromId(42)'])
     // A numeric id arrives as a string.
@@ -3502,6 +3711,27 @@ new MaintenanceWindow('mw', {
       expect(result.skipped).toEqual([])
       expect(statusPagesLine(result)).toBe('[page]')
     })
+
+    it('writes a page the project holds as a StatusPage.fromId() variable above the window by that variable', async () => {
+      const unlinkedAcme: DiffChange = {
+        path: `/statusPageVisibility/statusPageIds/${key({ $ref: 'acme' })}`, origin: 'remote', before: { $ref: 'acme' },
+      }
+      const result = await planWriteBack({ diff: [ACME, window([unlinkedAcme], [V2_PAGE_ID])], project, cwd: dir })
+      expect(result.skipped).toEqual([])
+      expect(statusPagesLine(result)).toBe('[legacy]')
+    })
+  })
+
+  describe('held in the code as an inline StatusPage.fromId()', () => {
+    beforeEach(() => declareWindow(
+      'const page = new StatusPageV3(\'acme\', { name: \'ACME\', url: \'acme\' })',
+      `statusPages: [page, StatusPage.fromId('${V2_PAGE_ID}')],\n    services: [StatusPageService.fromId('${SERVICE_ID}')],`,
+      () => {
+        const page = new StatusPageV3('acme', { name: 'ACME', url: 'acme' })
+        return { statusPages: [page, StatusPage.fromId(V2_PAGE_ID)], services: [StatusPageService.fromId(SERVICE_ID)] }
+      },
+    ))
+    const ACME = known('status-page', 'acme', 'acme-uuid')
 
     it('writes a page the project references by StatusPage.fromId() by that class, without an auxiliary entry', async () => {
       const unlinkedAcme: DiffChange = {

@@ -198,20 +198,22 @@ export function formatBatchStats (rows: StatsRow[], range: string, format: Outpu
   return heading + '\n\n' + renderAdaptiveTable(columns, rows, format)
 }
 
+/** `statsCommand` is the shell-quoted invocation that reproduces the current page's flags. */
 export function formatBatchStatsNavigationHints (
   pagination: PaginationInfo,
   range: string,
   activeFilters: string[],
+  statsCommand = 'checkly checks stats',
 ): string {
   const { page, limit, total } = pagination
   const totalPages = Math.ceil(total / limit)
   const hints: CommandHint[] = []
 
   if (page < totalPages) {
-    hints.push({ label: 'Next page', command: `checkly checks stats --page ${page + 1}` })
+    hints.push({ label: 'Next page', command: `${statsCommand} --page ${page + 1}` })
   }
   if (page > 1) {
-    hints.push({ label: 'Prev page', command: `checkly checks stats --page ${page - 1}` })
+    hints.push({ label: 'Prev page', command: `${statsCommand} --page ${page - 1}` })
   }
   hints.push({ label: 'View check', command: 'checkly checks get <id>' })
   hints.push({

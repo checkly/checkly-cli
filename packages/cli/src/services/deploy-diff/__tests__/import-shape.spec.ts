@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { ApiCheck } from '../../../constructs/api-check.js'
+import { CheckGroupRef } from '../../../constructs/check-group-ref.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
 import { ConstructCodegen, type Resource } from '../../../constructs/construct-codegen.js'
 import { Dashboard } from '../../../constructs/dashboard.js'
@@ -23,6 +24,8 @@ import { Program } from '../../../sourcegen/index.js'
 import {
   blankRedacted,
   carriesMarker,
+  compareRelationIds,
+  inOrderOf,
   fillUnchangedFromBefore,
   markChanged,
   MASK,
@@ -31,6 +34,8 @@ import {
   registerProject,
   relationResourcesForAfter,
   relationResourcesFromBefore,
+  movedRelationNotes,
+  substitute,
   toImportResource,
   UnshapeableError,
 } from '../import-shape.js'
@@ -307,6 +312,33 @@ describe('toImportResource', () => {
   })
 })
 
+/** Whether `movedRelationNotes` reports the subscriptions moved. */
+const subscriptionsMoved = (type: string, before: unknown, alertChannelIds: readonly (string | number)[]) =>
+  movedRelationNotes(type, before, { alertChannelIds }).includes('/alertChannels: changed')
+
+/** Whether `movedRelationNotes` reports the assignments moved. */
+const assignmentsMoved = (type: string, before: unknown, privateLocationIds: readonly string[]) =>
+  movedRelationNotes(type, before, { privateLocationIds }).includes('/privateLocations: changed')
+
+describe('movedRelationNotes', () => {
+  const RACK = 'bbbbbbbb-0000-4000-8000-000000000002'
+  const before = {
+    alertChannelSubscriptions: [{ id: 1, alertChannelId: 8, checkId: 'chk-uuid', activated: true }],
+    privateLocationAssignments: [{ id: 5, privateLocationId: RACK, checkId: 'chk-uuid' }],
+  }
+
+  it('names each kind of relation whose deployed set differs from the current rows', () => {
+    expect(movedRelationNotes('check', before, {})).toEqual([])
+    expect(movedRelationNotes('check', before, { alertChannelIds: [8], privateLocationIds: [RACK] })).toEqual([])
+    expect(movedRelationNotes('check', before, { alertChannelIds: [7] })).toEqual(['/alertChannels: changed'])
+    expect(movedRelationNotes('check', before, { privateLocationIds: [] })).toEqual(['/privateLocations: changed'])
+    expect(movedRelationNotes('check-group', before, { alertChannelIds: [], privateLocationIds: [] }))
+      .toEqual(['/alertChannels: changed', '/privateLocations: changed'])
+    expect(movedRelationNotes('alert-channel', before, { alertChannelIds: [], privateLocationIds: [] })).toEqual([])
+    expect(movedRelationNotes('check', null, { alertChannelIds: [7], privateLocationIds: [RACK] })).toEqual([])
+  })
+})
+
 describe('relations', () => {
   const before = {
     id: 'check-uuid',
@@ -335,13 +367,112 @@ describe('relations', () => {
 
   it('reads the deployed side\'s relations off the parent\'s before, in target order', () => {
     expect(relationResourcesFromBefore('check', before).map(resource => [resource.type, resource.payload])).toEqual([
-      // By target, not by row: channel 55 sorts before 7 and 99 as a string.
-      ['alert-channel-subscription', before.alertChannelSubscriptions[2]],
+      // By target, not by row, ids by value: channel 7, then 55, then 99.
       ['alert-channel-subscription', before.alertChannelSubscriptions[0]],
+      ['alert-channel-subscription', before.alertChannelSubscriptions[2]],
       ['alert-channel-subscription', before.alertChannelSubscriptions[1]],
       ['private-location-check-assignment', before.privateLocationAssignments[0]],
     ])
     expect(relationResourcesFromBefore('alert-channel', before)).toEqual([])
+  })
+
+  it('builds the subscriptions from the deployed channel ids, beside the current assignments, in target order', () => {
+    expect(relationResourcesFromBefore('check', before, { alertChannelIds: [55, 7] }).map(resource => [resource.type, resource.logicalId, resource.payload])).toEqual([
+      [
+        'alert-channel-subscription',
+        'deployed:alert-channel-subscription:deployed-7',
+        { id: 'deployed-7', alertChannelId: 7, checkId: 'check-uuid', activated: true },
+      ],
+      [
+        'alert-channel-subscription',
+        'deployed:alert-channel-subscription:deployed-55',
+        { id: 'deployed-55', alertChannelId: 55, checkId: 'check-uuid', activated: true },
+      ],
+      ['private-location-check-assignment', 'deployed:private-location-check-assignment:a1', before.privateLocationAssignments[0]],
+    ])
+    expect(relationResourcesFromBefore('check-group', { id: 42 }, { alertChannelIds: [7] }).map(resource => resource.payload))
+      .toEqual([{ id: 'deployed-7', alertChannelId: 7, groupId: 42, activated: true }])
+    expect(relationResourcesFromBefore('alert-channel', before, { alertChannelIds: [7] })).toEqual([])
+  })
+
+  const RACK = 'bbbbbbbb-0000-4000-8000-000000000002'
+  const OFFICE = 'cccccccc-0000-4000-8000-000000000003'
+
+  it('builds the assignments from the deployed private location ids, beside the current subscriptions, in target order', () => {
+    expect(relationResourcesFromBefore('check', before, { privateLocationIds: [OFFICE, RACK] })
+      .map(resource => [resource.type, resource.logicalId, resource.payload])).toEqual([
+      ['alert-channel-subscription', 'deployed:alert-channel-subscription:1', before.alertChannelSubscriptions[0]],
+      ['alert-channel-subscription', 'deployed:alert-channel-subscription:3', before.alertChannelSubscriptions[2]],
+      ['alert-channel-subscription', 'deployed:alert-channel-subscription:2', before.alertChannelSubscriptions[1]],
+      [
+        'private-location-check-assignment',
+        `deployed:private-location-check-assignment:deployed-${RACK}`,
+        { id: `deployed-${RACK}`, privateLocationId: RACK, checkId: 'check-uuid' },
+      ],
+      [
+        'private-location-check-assignment',
+        `deployed:private-location-check-assignment:deployed-${OFFICE}`,
+        { id: `deployed-${OFFICE}`, privateLocationId: OFFICE, checkId: 'check-uuid' },
+      ],
+    ])
+    expect(relationResourcesFromBefore('check-group', { id: 42 }, { privateLocationIds: [RACK] })
+      .map(resource => [resource.type, resource.payload]))
+      .toEqual([['private-location-group-assignment', { id: `deployed-${RACK}`, privateLocationId: RACK, groupId: 42 }]])
+    expect(relationResourcesFromBefore('check', before, { privateLocationIds: [] })
+      .filter(resource => resource.type === 'private-location-check-assignment')).toEqual([])
+    expect(relationResourcesFromBefore('alert-channel', before, { privateLocationIds: [RACK] })).toEqual([])
+  })
+
+  it('builds both kinds from the deployed ids together', () => {
+    expect(relationResourcesFromBefore('check', before, { alertChannelIds: [8], privateLocationIds: [RACK] })
+      .map(resource => resource.payload)).toEqual([
+      { id: 'deployed-8', alertChannelId: 8, checkId: 'check-uuid', activated: true },
+      { id: `deployed-${RACK}`, privateLocationId: RACK, checkId: 'check-uuid' },
+    ])
+  })
+
+  it('skips a row that is not an object', () => {
+    const broken = { id: 'check-uuid', alertChannelSubscriptions: [null, 7], privateLocationAssignments: [null, 'pl'] }
+    expect(relationResourcesFromBefore('check', broken)).toEqual([])
+    expect(subscriptionsMoved('check', broken, [])).toBe(false)
+    expect(assignmentsMoved('check', broken, [RACK])).toBe(true)
+  })
+
+  it('reads the rows of before when no deployed ids are given', () => {
+    expect(relationResourcesFromBefore('check', before, {})).toEqual(relationResourcesFromBefore('check', before))
+  })
+
+  it('tells whether the assignments differ from the deployed private locations, as sets of ids', () => {
+    const assigned = {
+      privateLocationAssignments: [
+        { id: 'a1', privateLocationId: RACK, checkId: 'check-uuid' },
+        { id: 'a2', privateLocationId: OFFICE, checkId: 'check-uuid' },
+      ],
+    }
+    expect(assignmentsMoved('check', assigned, [OFFICE, RACK])).toBe(false)
+    expect(assignmentsMoved('check', assigned, [RACK])).toBe(true)
+    expect(assignmentsMoved('check', assigned, [RACK, OFFICE, 'dddddddd-0000-4000-8000-000000000004'])).toBe(true)
+    expect(assignmentsMoved('check', {}, [])).toBe(false)
+    expect(assignmentsMoved('check', {}, [RACK])).toBe(true)
+    expect(assignmentsMoved('check-group', { privateLocationAssignments: [{ id: 'g1', privateLocationId: RACK, groupId: 42 }] }, []))
+      .toBe(true)
+    expect(assignmentsMoved('alert-channel', assigned, [])).toBe(false)
+    // Subscriptions play no part in it.
+    expect(assignmentsMoved('check', before, ['pl-uuid'])).toBe(false)
+  })
+
+  it('tells whether the active subscriptions differ from the deployed channels, as sets of ids', () => {
+    expect(subscriptionsMoved('check', before, [55, 7, 99])).toBe(false)
+    expect(subscriptionsMoved('check', before, ['7', '99', '55'])).toBe(false)
+    expect(subscriptionsMoved('check', before, [7, 55])).toBe(true)
+    expect(subscriptionsMoved('check', before, [7, 55, 99, 100])).toBe(true)
+    // A subscription switched off is no subscription.
+    const switchedOff = { alertChannelSubscriptions: [{ id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: false }] }
+    expect(subscriptionsMoved('check', switchedOff, [])).toBe(false)
+    expect(subscriptionsMoved('check', switchedOff, [7])).toBe(true)
+    expect(subscriptionsMoved('check', {}, [])).toBe(false)
+    expect(subscriptionsMoved('check', {}, [7])).toBe(true)
+    expect(subscriptionsMoved('alert-channel', before, [])).toBe(false)
   })
 
   it('renders the local side with its own relations plus the deployed ones the deploy keeps', () => {
@@ -356,7 +487,7 @@ describe('relations', () => {
         foldedInto: { type: 'check', logicalId: 'api' },
       },
     ]
-    const result = relationResourcesForAfter({ ids, local, entry, diff, pruneRelations: false })
+    const result = relationResourcesForAfter({ ids, local, entry, diff })
     expect(result.map(resource => resource.payload)).toEqual([
       // The local construct, shaped; it also covers the deployed row for channel 7.
       { id: expect.any(Number), alertChannelId: 7, checkId: 'check-uuid', activated: true },
@@ -364,18 +495,42 @@ describe('relations', () => {
       { id: 2, alertChannelId: 99, checkId: 'check-uuid', activated: true },
       { id: 'a1', privateLocationId: 'pl-uuid', checkId: 'check-uuid' },
     ])
-    // The same order the deployed side gets, whichever side a row came from:
-    // by target, so a local construct and a deployed row interleave alike.
+    // The deployed side in the same order, whichever side a row came from,
+    // so that what both sides have lines up; what only it has follows.
     const targets = (resources: Resource[]) =>
       resources.map(resource => {
         const row = resource.payload as { alertChannelId?: unknown, privateLocationId?: unknown }
         return row.alertChannelId !== undefined ? `alert-channel:${row.alertChannelId}` : `private-location:${row.privateLocationId}`
       })
-    expect(targets(result)).toEqual([...targets(result)].sort())
-    expect(targets(relationResourcesFromBefore('check', before))).toEqual([...targets(relationResourcesFromBefore('check', before))].sort())
+    expect(targets(inOrderOf(relationResourcesFromBefore('check', before), result))).toEqual([
+      ...targets(result),
+      // Removed by the code.
+      'alert-channel:55',
+    ])
+    const deployedTargets = targets(relationResourcesFromBefore('check', before))
+    expect(deployedTargets).toEqual([...deployedTargets].sort(compareRelationIds))
   })
 
-  it('drops the unmanaged relations --prune-unmanaged-relations will delete', () => {
+  it('puts the code\'s own relations first, in their order, then the kept ones by id, as pull writes them', () => {
+    const between = {
+      ...before,
+      alertChannelSubscriptions: [
+        { id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true },
+        { id: 2, alertChannelId: 4615, checkId: 'check-uuid', activated: true },
+        { id: 3, alertChannelId: 5, checkId: 'check-uuid', activated: true },
+      ],
+      privateLocationAssignments: [],
+    }
+    const result = relationResourcesForAfter({
+      ids, local, entry: { ...entry, before: between }, diff: [],
+    })
+    expect(result.map(resource => (resource.payload as { alertChannelId: unknown }).alertChannelId))
+      .toEqual([7, 5, 4615])
+  })
+
+  it('drops the unmanaged relations the plan prunes, and keeps the others', () => {
+    const kept = relationResourcesForAfter({ ids, local, entry, diff: [entry] })
+    expect(kept.map(resource => (resource.payload as { id: unknown }).id)).toContain(2)
     const diff: DiffEntry[] = [
       entry,
       {
@@ -387,10 +542,20 @@ describe('relations', () => {
         foldedInto: { type: 'check', logicalId: 'api' },
       },
     ]
-    const kept = relationResourcesForAfter({ ids, local, entry, diff, pruneRelations: false })
-    expect(kept.map(resource => (resource.payload as { id: unknown }).id)).toContain(2)
-    const pruned = relationResourcesForAfter({ ids, local, entry, diff, pruneRelations: true })
+    const pruned = relationResourcesForAfter({ ids, local, entry, diff })
     expect(pruned.map(resource => (resource.payload as { id: unknown }).id)).not.toContain(2)
+  })
+
+  it('keeps the deploy preview\'s relations to the rows before carries, whatever was deployed', () => {
+    // The deploy preview renders what the account has now: the rows of
+    // before, never relations built from deployed ids.
+    const result = relationResourcesForAfter({ ids, local, entry, diff: [] })
+    expect(result.map(resource => [resource.type, resource.logicalId, resource.payload])).toEqual([
+      ['alert-channel-subscription', 'sub', { id: expect.any(Number), alertChannelId: 7, checkId: 'check-uuid', activated: true }],
+      ['alert-channel-subscription', 'deployed:alert-channel-subscription:3', before.alertChannelSubscriptions[2]],
+      ['alert-channel-subscription', 'deployed:alert-channel-subscription:2', before.alertChannelSubscriptions[1]],
+      ['private-location-check-assignment', 'deployed:private-location-check-assignment:a1', before.privateLocationAssignments[0]],
+    ])
   })
 
   it('treats a detached relation like a deleted one, and de-duplicates an assignment a construct covers', () => {
@@ -422,12 +587,13 @@ describe('relations', () => {
         foldedInto: { type: 'check-group', logicalId: 'grp' },
       },
     ]
-    const result = relationResourcesForAfter({ ids, local: groupLocal, entry: groupEntry, diff, pruneRelations: false })
+    const result = relationResourcesForAfter({ ids, local: groupLocal, entry: groupEntry, diff })
     expect(result.map(resource => [resource.type, (resource.payload as { id: unknown }).id])).toEqual([
-      // The other assignment is unmanaged and stays; the detached subscription does not.
-      ['private-location-group-assignment', 'g2'],
       // The construct covers the deployed row for pl-uuid, so that row is not repeated.
       ['private-location-group-assignment', expect.any(String)],
+      // The other assignment is unmanaged and stays, after the code's own; the
+      // detached subscription does not.
+      ['private-location-group-assignment', 'g2'],
     ])
   })
 
@@ -442,7 +608,7 @@ describe('relations', () => {
       sharedEntry,
       { type: 'alert-channel-subscription', logicalId: 'gone', physicalId: 5, action: 'DELETE', foldedInto: { type: 'check', logicalId: 'api' } },
     ]
-    const result = relationResourcesForAfter({ ids, local: [], entry: sharedEntry, diff, pruneRelations: false })
+    const result = relationResourcesForAfter({ ids, local: [], entry: sharedEntry, diff })
     expect(result.map(resource => resource.type)).toEqual(['private-location-check-assignment'])
   })
 
@@ -451,7 +617,7 @@ describe('relations', () => {
       entry,
       { type: 'alert-channel-subscription', logicalId: 'gone', action: 'DELETE', foldedInto: { type: 'check', logicalId: 'api' } },
     ]
-    expect(() => relationResourcesForAfter({ ids, local, entry, diff, pruneRelations: false }))
+    expect(() => relationResourcesForAfter({ ids, local, entry, diff }))
       .toThrow(UnshapeableError)
   })
 
@@ -459,13 +625,13 @@ describe('relations', () => {
     const broken: ResourceSync[] = [
       { type: 'alert-channel-subscription', logicalId: 'sub', member: true, payload: { alertChannelId: { ref: 'nope' }, checkId: { ref: 'api' } } },
     ]
-    expect(() => relationResourcesForAfter({ ids, local: broken, entry, diff: [entry], pruneRelations: false }))
+    expect(() => relationResourcesForAfter({ ids, local: broken, entry, diff: [entry] }))
       .toThrow(UnshapeableError)
   })
 
   it('has nothing to say for a type that carries no relations', () => {
     const dashboard: DiffEntry = { type: 'dashboard', logicalId: 'd', physicalId: 'd1', action: 'UPDATE' }
-    expect(relationResourcesForAfter({ ids, local, entry: dashboard, diff: [], pruneRelations: false })).toEqual([])
+    expect(relationResourcesForAfter({ ids, local, entry: dashboard, diff: [] })).toEqual([])
   })
 })
 
@@ -598,11 +764,24 @@ describe('registerProject and the render round trip', () => {
       })),
     )
 
-  const render = (resource: Resource, planIds: ReadonlyMap<string, string | number>) => {
+  const render = (
+    resource: Resource,
+    planIds: ReadonlyMap<string, string | number>,
+    names?: ReadonlyMap<string, string>,
+  ) => {
     const prog = program()
     const context = new Context()
-    registerProject(context, prog, project, planIds)
+    registerProject(context, prog, project, planIds, names)
     return renderConstruct(new ConstructCodegen(prog), resource.logicalId, resource, { context })
+  }
+
+  /** The check `api`, in group `group`, rendered with `names` registered. */
+  const renderCheckIn = (group: CheckGroupV2 | CheckGroupRef, names: ReadonlyMap<string, string>) => {
+    new ApiCheck('api', { name: 'API', group, request: { url: 'https://example.com', method: 'GET' } })
+    const local = localResources()
+    const planIds = physicalIdsFromPlan([], local)
+    const check = local.find(resource => resource.logicalId === 'api') as ResourceSync
+    return render(toImportResource('check', 'api', check.payload, planIds), planIds, names)
   }
 
   it('renders a reference as the construct\'s variable, and the same way on both sides', () => {
@@ -627,6 +806,33 @@ describe('registerProject and the render round trip', () => {
     const check = local.find(resource => resource.logicalId === 'api') as ResourceSync
     const rendered = render(toImportResource('check', 'api', check.payload, planIds), planIds)
     expect(rendered).toContain('fromId(4242)')
+  })
+
+  it('renders a reference construct the code holds in a variable by that variable', () => {
+    const referenced = CheckGroupV2.fromId(4242)
+    const rendered = renderCheckIn(referenced, new Map([[idKey('check-group', referenced.logicalId), 'existing']]))
+    expect(rendered).toContain('group: existing')
+    expect(rendered).not.toContain('fromId')
+  })
+
+  it('renders a resource the project declares by its construct, not by a reference to it', () => {
+    new CheckGroupV2('grp', { name: 'Website Group' })
+    const referenced = new CheckGroupRef('shared-ref', 4242)
+    // Both named, the reference registered after the construct.
+    const names = new Map([[idKey('check-group', 'grp'), 'websiteTeam'], [idKey('check-group', 'shared-ref'), 'shared']])
+    new ApiCheck('api', { name: 'API', group: referenced, request: { url: 'https://example.com', method: 'GET' } })
+    const local = localResources()
+    const planIds = new Map([...physicalIdsFromPlan([], local), [idKey('check-group', 'grp'), 4242]])
+    const check = local.find(resource => resource.logicalId === 'api') as ResourceSync
+    expect(render(toImportResource('check', 'api', check.payload, planIds), planIds, names))
+      .toContain('group: websiteTeam')
+  })
+
+  it('renders a resource several references name by the name of the first by logical id', () => {
+    new CheckGroupRef('b-ref', 4242)
+    const first = new CheckGroupRef('a-ref', 4242)
+    const names = new Map([[idKey('check-group', 'b-ref'), 'second'], [idKey('check-group', 'a-ref'), 'first']])
+    expect(renderCheckIn(first, names)).toContain('group: first')
   })
 
   it('tells two constructs with the same name apart', () => {
@@ -768,5 +974,13 @@ describe('markChanged', () => {
     expect(markChanged(payload, '/environmentVariables', [{ key: 'TOKEN', value: 'plain' }], 'X')).toBe(false)
     expect(carriesMarker([{ key: 'TOKEN', value: SAME }])).toBe(true)
     expect(carriesMarker([{ key: 'TOKEN', value: 'x' }])).toBe(false)
+  })
+})
+
+describe('substitute with the messages of a gRPC monitor', () => {
+  it('takes them as they are, whatever their keys look like', () => {
+    const messages = [{ ref: 'orders' }, { groupId: { ref: 'g' }, cards: [{ name: 'a' }], services: [{ ref: 's' }] }]
+    const payload = { request: { grpcConfig: { messages } } }
+    expect(substitute(payload, undefined, new Map())).toEqual(payload)
   })
 })

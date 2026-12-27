@@ -6,7 +6,7 @@ import { loadFile } from './fileloader.js'
 export const PLAYWRIGHT_CONFIG_FILES = ['playwright.config.ts', 'playwright.config.js']
 
 export interface PackageJson {
-  name: string
+  name?: string
   devDependencies: {
     [key: string]: string
   }
@@ -68,15 +68,30 @@ export function copyTemporaryFiles (filesToKeep: string[], dirPath: string, temp
   fs.rmSync(tempPath, { recursive: true })
 }
 
-export function usePackageName (packageName: string) {
-  const filePath = './checkly.config.ts'
+// Mirrors the logical IDs the CLI accepts.
+const LOGICAL_ID_PATTERN = /^[A-Za-z0-9_\-/#.]+$/
+
+function toLogicalId (name: string): string {
+  if (LOGICAL_ID_PATTERN.test(name)) {
+    return name
+  }
+  // Same result as `checkly init`, e.g. acme-web for @acme/web.
+  return name.replace(/[^A-Za-z0-9-]+/g, '-').replace(/-{2,}/g, '-').replace(/^-|-$/g, '') || generateProjectName()
+}
+
+export function usePackageName (dirPath: string, packageName: string | undefined) {
+  // A package.json needs no name; the folder name stands in, as for `npm init`.
+  const name = String(packageName || path.basename(path.resolve(dirPath)) || generateProjectName())
+  const filePath = path.join(dirPath, 'checkly.config.ts')
   const checklyConfig = fs.readFileSync(filePath, 'utf-8')
 
   fs.writeFileSync(filePath, checklyConfig
-    .replace(/Boilerplate Project/, packageName)
-    .replace(/boilerplate-project/, packageName),
+    // The ID goes first: it cannot contain the other placeholder, but the name can.
+    .replace(/boilerplate-project/, () => toLogicalId(name))
+    .replace(/Boilerplate Project/, () => name.replace(/[\\']/g, '\\$&')),
   )
 }
+
 export function hasGitIgnore (dirPath: string) {
   return fs.existsSync(path.join(dirPath, '.gitignore'))
 }

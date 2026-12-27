@@ -1,6 +1,25 @@
+import { inspect } from 'node:util'
+
 import { Comment, TrailingCommentValue } from './comment.js'
 import { Output } from './output.js'
 import { Value } from './value.js'
+
+/** A name that can be bound, or be an object key without quotes. */
+export const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
+
+/**
+ * A property name as an object literal spells it, quoted unless it is an
+ * identifier. `__proto__` is computed: quoted or not, the plain form sets the
+ * prototype instead of a property.
+ */
+function propertyName (name: string): string {
+  if (name === '__proto__') {
+    return `['__proto__']`
+  }
+  // On one line: a long value with line breaks may be split into a sum of
+  // strings, which a key cannot be.
+  return IDENTIFIER.test(name) ? name : inspect(name, { breakLength: Infinity, maxStringLength: null })
+}
 
 export interface ObjectPropertyOptions {
   order?: number
@@ -89,7 +108,7 @@ export class ObjectValue extends Value {
           collapse: true,
         })
       }
-      output.append(name)
+      output.append(propertyName(name))
       output.append(':')
       output.cosmeticWhitespace()
       value.render(output)

@@ -48,6 +48,7 @@ describe('help', () => {
     expect(stdout).toContain(`CORE COMMANDS
   deploy    Deploy your project to your Checkly account.
   init      Initialize Checkly in your project
+  pull      Update your code with the changes made in Checkly.
   pw-test   Test your Playwright Tests on Checkly.
   test      Test your checks on Checkly.
   trigger   Trigger your existing checks on Checkly.

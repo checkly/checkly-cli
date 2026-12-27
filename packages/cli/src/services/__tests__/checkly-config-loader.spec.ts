@@ -1,6 +1,8 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 import { loadChecklyConfig, defaultFilenames, resolveDependencyCacheVersion } from '../checkly-config-loader.js'
 import { InvalidConfigError } from '../config-diagnostics.js'
@@ -533,5 +535,32 @@ describe('resolveDependencyCacheVersion()', () => {
       ...baseConfig,
       runner: { cache: { install: { version: 'v2' } } },
     })).toBe('v2')
+  })
+})
+
+describe('loadChecklyConfig() for a file that does not exist', () => {
+  let dir: string
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'missing-config-'))
+    await fs.writeFile(path.join(dir, 'playwright.config.ts'), 'export default {}')
+  })
+
+  afterEach(() => fs.rm(dir, { recursive: true, force: true }))
+
+  it.each(['checkly.config.ts', 'checkly.config.js'])('leaves an existing %s alone and names the missing file', async existing => {
+    await fs.writeFile(path.join(dir, existing), 'my config')
+
+    await expect(loadChecklyConfig(dir, ['checkly.stagin.config.ts'])).rejects.toThrow('checkly.stagin.config.ts')
+
+    expect(await fs.readFile(path.join(dir, existing), 'utf8')).toBe('my config')
+    expect((await fs.readdir(dir)).sort()).toEqual([existing, 'playwright.config.ts'])
+  })
+
+  it('still generates a config from the Playwright config when there is none', async () => {
+    const { config } = await loadChecklyConfig(dir)
+
+    expect(config.checks?.playwrightConfigPath).toBe('./playwright.config.ts')
+    expect(await fs.readFile(path.join(dir, 'checkly.config.ts'), 'utf8')).toContain('./playwright.config.ts')
   })
 })

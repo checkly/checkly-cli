@@ -65,6 +65,10 @@ done
 - [ ] **`vitest`** — do not move to v4. As of this writing, vitest 4 has incompatibilities with our setup and cannot be adopted yet. Updates *within the current major* (3.x) are fine; the jump to 4.x is blocked until the incompatibilities are resolved. Re-evaluate periodically.
 - [ ] **`oxc-parser`** — stay on `0.159.0`. The `linux-x64-gnu` binding of 0.160.0 and 0.161.0 uses BMI1/BMI2 instructions without a fallback, so the CLI and any project that hoists it (Nuxt loads it) die with `Illegal instruction` (SIGILL) on x86-64 CPUs without BMI2, such as Ivy Bridge (https://github.com/oxc-project/oxc/issues/30164). Only the `linux-x64-gnu` binding regressed; the musl, darwin, win32 and freebsd x64 bindings of 0.161.0 have no BMI instructions. Move past 0.159.0 only to a release that passes the native CPU feature check in Phase 4 (raise the pin, run the check, and verify any hit under emulation as described there).
 
+### Exception to the Node floor
+
+- [ ] **`skills`** (root devDependency): every recent version requires Node >= 22.20.0, above our floor. It only runs in CI, in `pnpm run check:skill-install` and in `pnpm run test:scripts`, never in the published packages, so hold it to the Node version in `.nvmrc` instead and take its latest version past the embargo. On an older Node, `pnpm install` prints an engine warning for it but succeeds. Keep the pin exact, and run `node --test scripts/check-skill-install.test.mjs` and `pnpm run check:skill-install` after a bump.
+
 If `$ARGUMENTS` explicitly asks to update one of these, stop and confirm with the user, explaining the above before proceeding.
 
 ## Phase 3: Apply the updates

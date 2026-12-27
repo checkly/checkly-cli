@@ -288,11 +288,11 @@ export class MaintenanceWindowCodegen extends Codegen<MaintenanceWindowResource>
       unique: true,
     })
 
-    const file = this.program.generatedConstructFile(filePath.fullPath)
+    const file = this.program.generatedConstructFile(context.constructFilePath(filePath.fullPath))
 
     file.namedImport(construct, 'checkly/constructs')
 
-    file.section(expr(ident(construct), builder => {
+    context.declareConstruct(file, () => expr(ident(construct), builder => {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {

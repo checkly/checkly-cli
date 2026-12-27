@@ -26,6 +26,14 @@ jobs:
           filters: |
             cli:
               - 'packages/cli/**'
+              # The published copy itself, and what the install check runs.
+              - 'skills/**'
+              # Any other skill in the repository can change which one users get.
+              - '**/SKILL.md'
+              - 'scripts/check-skill-install*'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - '.github/workflows/check-ai-context.yml'
       - if: steps.changes.outputs.cli == 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - if: steps.changes.outputs.cli == 'true'
@@ -48,13 +56,19 @@ jobs:
             echo "::error::skills/ is out of date. Run 'pnpm run sync:skills' and commit the result."
             exit 1
           }
+      # Users install the skill from main, so one the skills CLI rejects breaks on merge.
+      - name: Check that the skill installs
+        if: steps.changes.outputs.cli == 'true'
+        run: |
+          node --test scripts/check-skill-install.test.mjs
+          pnpm run check:skill-install
       # Keeps at most one "out of date" comment per PR in line with the skills/ verdict: posted or
-      # updated when the diff step fails, deleted when it passes or the PR no longer touches
-      # packages/cli. The condition keys off the diff step's own outcome rather than failure(), so a
-      # failing install or sync (which skips the diff step) neither posts a misleading comment nor
-      # deletes a valid one. Fork PRs are skipped: their token can't write comments. Comment upkeep
-      # never decides the required check's result (continue-on-error), so an API hiccup can't block
-      # a merge.
+      # updated when the diff step fails, deleted when it passes or the PR no longer touches any
+      # path in the filter above. The condition keys off the diff step's own outcome rather than
+      # failure(), so a failing install or sync (which skips the diff step) neither posts a
+      # misleading comment nor deletes a valid one. Fork PRs are skipped: their token can't write
+      # comments. Comment upkeep never decides the required check's result (continue-on-error), so
+      # an API hiccup can't block a merge.
       - name: Post or clear the skills/ out-of-date comment
         continue-on-error: true
         if: >-

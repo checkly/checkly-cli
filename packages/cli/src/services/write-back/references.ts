@@ -6,11 +6,12 @@ import type { TSESTree } from '@typescript-eslint/types'
 
 import type { Construct } from '../../constructs/construct.js'
 import {
-  constructVariableName, Context, type ContextOptions, VARIABLE_BASES,
+  constructVariableName, Context, type ContextOptions, type ReferencedNames, VARIABLE_BASES,
 } from '../../constructs/internal/codegen/index.js'
 import type { FriendVariableLocator } from '../../constructs/internal/codegen/context.js'
 import {
-  type FriendRegistration, type FriendType, registerFriend, registerValidAuxiliaryStatusPages,
+  type FriendRegistration, type FriendType, registerFriend, registerValidAuxiliaryPrivateLocationSlugs,
+  registerValidAuxiliaryStatusPages,
 } from '../../codegen/generate.js'
 import type { Project, ProjectData } from '../../constructs/project.js'
 import { type ConstructExport, Session } from '../../constructs/session.js'
@@ -20,12 +21,11 @@ import {
 } from '../deploy-diff/import-shape.js'
 import { registerProjectStatusPageVersions } from '../deploy-diff/render.js'
 import { SourceIndex } from '../deploy-diff/source-index.js'
-import { exportsAsDefault, ownExportName } from '../deploy-diff/variable-names.js'
+import { exportsAsDefault, exportsOf, ownExportName } from '../deploy-diff/variable-names.js'
 import { isCommonJs } from '../module-syntax.js'
-import { isRelative, loadedModules, moduleCandidates, resolvesTo } from './imports.js'
+import { isRelative, loadedModules, moduleBinding, moduleCandidates, resolvesTo } from './imports.js'
 import {
-  exportedNamesOf,
-  findConstructDeclaration,
+  findDeclarationOf,
   IDENTIFIER,
   parseSource,
   type ParsedSource,
@@ -38,18 +38,24 @@ import {
 /**
  * What the write-back needs to write a reference to another resource the
  * way `checkly import` would: a construct of the project by its variable,
- * imported from the file that exports it, and anything else as
- * `<Class>.fromId(…)`.
+ * imported from the file that exports it, and so a resource the code holds
+ * in a variable as a reference (`export const onCall = AlertChannel.fromId(5)`);
+ * anything else as a private location's slug or as `<Class>.fromId(…)`.
  *
  * The codegen does the spelling. It looks a physical id up among the
  * "friends" registered on its `Context` (constructs other code may import)
- * and falls back to `fromId` for an id it does not find. Falling back is
- * right for a resource the project does not declare, and wrong for one it
- * does: the code would stop referring to its own construct. So every id is
- * classified first (`classify`), and a construct of the project that cannot
- * be referred to from the edited file (not exported, declared further down
- * that file, in a file that imports the edited one, directly or through
- * others) is refused with the reason rather than written as `fromId`.
+ * and falls back to the slug or `fromId` for an id it does not find. Falling
+ * back is right for a resource the project does not declare, and wrong for
+ * one it does: the code would stop referring to its own construct. So every
+ * id is classified first (`classify`), and a construct of the project that
+ * cannot be referred to from the edited file (not exported, declared further
+ * down that file, in a file that imports the edited one, directly or through
+ * others) is refused with the reason rather than written as `fromId`. A
+ * reference construct is no construct of the project: when its variable
+ * cannot be referred to, the reference is written as the fallback, which
+ * still means the same resource. The deploy preview shows such a reference
+ * by its variable all the same (`constructVariableNames`), so the code
+ * update may spell it otherwise than the preview did.
  */
 
 /** A construct other code can refer to by name: where it is declared, the name, and its class for messages. */
@@ -58,12 +64,16 @@ export interface ReferenceFriend extends ConstructExport {
 }
 
 export type Classification =
-  /** Not a construct of the project: the codegen writes `<Class>.fromId(…)`. */
+  /**
+   * Not a construct of the project, nor held in a variable the edited file
+   * can refer to: the codegen writes a private location's slug or
+   * `<Class>.fromId(…)`.
+   */
   | { kind: 'fromId' }
   /**
-   * A construct of the project the edited file can refer to by
-   * `friend.exportName`, or for a default export (`'default'`) by a default
-   * import bound to `friend.local`.
+   * A construct of the project, or a reference construct's variable, the
+   * edited file can refer to by `friend.exportName`, or for a default export
+   * (`'default'`) by a default import bound to `friend.local`.
    */
   | { kind: 'variable', friend: ReferenceFriend }
   | { kind: 'refused', reason: string }
@@ -169,7 +179,10 @@ interface Member {
   exportName?: string
   construct: Construct
   className: string
-  /** The file that declares it, resolved; undefined when it is not known. */
+  /**
+   * The file that declares it, resolved; undefined when it is not known. For
+   * a reference construct, also another file that exports it.
+   */
   file?: string
 }
 
@@ -183,7 +196,7 @@ interface Declaration {
 }
 
 function declarationOf (source: ParsedSource, construct: Construct): Declaration | undefined {
-  const found = findConstructDeclaration(source, construct.logicalId, exportedNamesOf(construct))
+  const found = findDeclarationOf(source, construct)
   if (found === undefined) {
     return undefined
   }
@@ -277,12 +290,20 @@ export interface WriteBackReferencesOptions {
  * variable in its source. A construct the file exports by no name, but as
  * its default export (as loading saw it), has the name `'default'`.
  *
+ * Each reference construct (`fromId`) is kept apart, the same way, as a
+ * variable the code may hold the resource in. Every `fromId()` of a resource
+ * makes the same logical id and the project keeps the first, which need not
+ * be the one assigned to a variable, so the names other files export the
+ * reference by (as loading saw them) are candidates as well.
+ *
  * Files are read from disk, except those the write-back has already edited
  * in this run (`setText`): an import it added to one of them can close an
  * import cycle.
  */
 export class WriteBackReferences {
   readonly #members: readonly Member[]
+  /** The reference constructs' variables, to try in order: by logical id, the declaring file before others. */
+  readonly #references: readonly Member[]
   readonly #project: Project
   readonly #ids: PhysicalIds
   readonly #auxiliary: readonly AuxiliaryResourceSync[] | undefined
@@ -300,24 +321,48 @@ export class WriteBackReferences {
     const ids = physicalIdsFromPlan(diff, [])
     this.#ids = ids
     const members: Member[] = []
+    const references: Member[] = []
+    // One candidate per reference and file.
+    const seen = new Set<string>()
     for (const type of REFERENCEABLE_TYPES as (keyof typeof VARIABLE_BASES)[]) {
       const constructs = project.data[type as keyof ProjectData] as Record<string, Construct>
       for (const [logicalId, construct] of Object.entries(constructs)) {
-        const physicalId = ids.get(idKey(type, logicalId))
-        if (construct.member === false || physicalId === undefined) {
+        const reference = construct.member === false
+        // A reference carries its id, which the plan need not list.
+        const physicalId = ids.get(idKey(type, logicalId)) ?? (reference ? construct.physicalId : undefined)
+        if (physicalId === undefined) {
           continue
         }
         const declaredIn = construct.checkFileAbsolutePath
         const file = declaredIn === undefined ? undefined : path.resolve(declaredIn)
         const resourceId = NUMERIC_ID_TYPES.has(type) ? Number(physicalId) : String(physicalId)
         const resource = { type, logicalId, physicalId: resourceId }
-        members.push({
+        const member: Member = {
           type, logicalId, physicalId, resource: resource as FriendResourceSync, construct,
           className: construct.constructor.name, file,
-        })
+        }
+        if (!reference) {
+          members.push(member)
+          continue
+        }
+        references.push(member)
+        seen.add(JSON.stringify([type, logicalId, file]))
+        // The names other files export the reference by: one of them may
+        // hold another `fromId()` of the resource than the one the project kept.
+        for (const { filePath, exportName } of exportsOf(exports, type, logicalId)) {
+          const other = path.resolve(filePath)
+          const key = JSON.stringify([type, logicalId, other])
+          if (!seen.has(key)) {
+            seen.add(key)
+            references.push({ ...member, file: other, exportName })
+          }
+        }
       }
     }
-    for (const member of members) {
+    for (const member of [...members, ...references]) {
+      if (member.exportName !== undefined) {
+        continue
+      }
       const declared = () => {
         const source = member.file === undefined ? undefined : this.#source(member.file)
         return source === undefined ? undefined : declarationOf(source, member.construct)
@@ -328,6 +373,8 @@ export class WriteBackReferences {
         ?? declared()?.exportName
         ?? (exportsAsDefault(exports, member.type, member.logicalId, member.file) ? 'default' : undefined)
     }
+    // Sorted by logical id, a reference's own file staying ahead of the others.
+    this.#references = references.sort((a, b) => a.type.localeCompare(b.type) || a.logicalId.localeCompare(b.logicalId))
     this.#members = members
   }
 
@@ -369,19 +416,33 @@ export class WriteBackReferences {
    * (`WriteBackContext`), so the codegen spells only what the project does
    * not declare as `fromId`. A context is not shared between constructs,
    * because what it spells out is fixed when it is made and what it
-   * registers cannot be taken back.
+   * registers cannot be taken back. `referencedNames` are the names a
+   * `fromId()` reference carries as a comment.
    */
-  forConstruct (source: ParsedSource, options: TSESTree.ObjectExpression): ConstructReferences {
+  forConstruct (
+    source: ParsedSource,
+    options: TSESTree.ObjectExpression,
+    referencedNames?: ReferencedNames,
+  ): ConstructReferences {
     const classify = (type: string, physicalId: string | number) =>
       this.classify(type, physicalId, source, options.range[0])
-    const context = new WriteBackContext({ spelledOut: spelledOutPaths(options) }, classify)
+    const context = new WriteBackContext({ spelledOut: spelledOutPaths(options), referencedNames }, classify)
     // A status page's generation picks the class of a `fromId()` written for
     // it, as in the deploy preview: the project's own pages by their class
     // first, then the pages the preview reported.
     registerProjectStatusPageVersions(context, this.#project, this.#ids)
     registerValidAuxiliaryStatusPages(context, this.#auxiliary)
+    // A private location the code does not hold as a variable is written by
+    // its slug, as `checkly pull` writes it.
+    registerValidAuxiliaryPrivateLocationSlugs(context, this.#auxiliary)
     const friends: ReferenceFriend[] = []
-    for (const member of this.#members) {
+    const registered = new Set<string>()
+    for (const member of [...this.#members, ...this.#references]) {
+      const key = idKey(member.type, String(member.physicalId))
+      if (registered.has(key)) {
+        continue
+      }
+      registered.add(key)
       const classification = classify(member.type, member.physicalId)
       if (classification.kind === 'variable') {
         const register = registerFriend[member.resource.type] as FriendRegistration<FriendType>
@@ -392,12 +453,21 @@ export class WriteBackReferences {
     return { context, friends, classify }
   }
 
+  /** Whether the resource of `type` with `physicalId` is a construct of the project, which is never written as `fromId()`. */
+  isMember (type: string, physicalId: string | number): boolean {
+    return this.#members.some(member => member.type === type && String(member.physicalId) === String(physicalId))
+  }
+
   /**
    * How the construct at `constructOffset` in `editedFile` can refer to the
    * resource of `type` with `physicalId`, or why it cannot: a construct of
    * the edited file by its variable when declared above that offset, one of
    * another file by the name that file exports it by (or by a default
    * import, for its default export), unless that file imports the edited one.
+   * A resource the project only refers to by id goes by the first variable
+   * of a reference construct it can refer to that way, else by a `fromId()`
+   * of it the edited file holds in a variable above the construct, and is
+   * never refused: without either, it is written as the fallback (`fromId`).
    */
   classify (
     type: string,
@@ -405,11 +475,35 @@ export class WriteBackReferences {
     editedFile: ParsedSource,
     constructOffset: number,
   ): Classification {
-    const member = this.#members.find(candidate =>
-      candidate.type === type && String(candidate.physicalId) === String(physicalId))
-    if (member === undefined) {
+    const matches = (candidate: Member) =>
+      candidate.type === type && String(candidate.physicalId) === String(physicalId)
+    const member = this.#members.find(matches)
+    if (member !== undefined) {
+      return this.#classifyMember(member, editedFile, constructOffset)
+    }
+    const references = this.#references.filter(matches)
+    if (references.length === 0) {
       return { kind: 'fromId' }
     }
+    // A `fromId()` of the resource the edited file holds in a variable above
+    // the construct, which need not be the one the project kept, goes first:
+    // importing another file's variable of the same name would clash with it.
+    const declaration = declarationOf(editedFile, references[0].construct)
+    if (declaration !== undefined && declaration.end <= constructOffset) {
+      const file = path.resolve(editedFile.path)
+      return { kind: 'variable', friend: friendOf({ ...references[0], file }, declaration.variable) }
+    }
+    for (const reference of references) {
+      const classification = this.#classifyMember(reference, editedFile, constructOffset)
+      if (classification.kind === 'variable' && bindable(classification.friend, editedFile, constructOffset)) {
+        return classification
+      }
+    }
+    return { kind: 'fromId' }
+  }
+
+  /** `classify` for one construct the edited file may refer to. */
+  #classifyMember (member: Member, editedFile: ParsedSource, constructOffset: number): Classification {
     const { className, logicalId } = member
     const label = `${className} '${logicalId}'`
     if (member.file === undefined) {
@@ -532,6 +626,25 @@ export class WriteBackReferences {
     }
     return `the ${label} in ${shown} is not exported; export it (${how}) and deploy again to write this change`
   }
+}
+
+/**
+ * Whether the edited file can bind a reference's variable `friend` above
+ * `before`: one of its own, or an import that takes no name the file
+ * already uses. A reference that cannot be bound is written as its fallback
+ * rather than refused.
+ */
+function bindable (friend: ReferenceFriend, editedFile: ParsedSource, before: number): boolean {
+  if (friend.filePath === path.resolve(editedFile.path)) {
+    return true
+  }
+  const need = {
+    name: friend.exportName,
+    alias: friend.exportName === 'default' ? friend.local : undefined,
+    from: friend.filePath,
+    label: `${friend.className} '${friend.logicalId}'`,
+  }
+  return moduleBinding(editedFile, need, before).kind !== 'refused'
 }
 
 /** The name `checkly import` would give a construct's variable, for one that has none. */

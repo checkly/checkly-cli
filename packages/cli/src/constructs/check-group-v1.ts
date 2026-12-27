@@ -28,6 +28,12 @@ import { PrivateLocationGroupAssignment } from './private-location-group-assignm
 import { Ref } from './ref.js'
 import { Session } from './session.js'
 import { validateRemovedDoubleCheck, validateRetiredLocations } from './internal/common-diagnostics.js'
+import {
+  alertChannelsOf,
+  privateLocationsOf,
+  validateAlertChannels,
+  validatePrivateLocations,
+} from './internal/construct-lists.js'
 import { validateNumericAssertions } from './internal/assertion-validation.js'
 import { numericBuilderForApiAssertion } from './internal/numeric-assertion.js'
 import { SINGLE_RETRY_ELSEWHERE } from './internal/default-retry-strategy.js'
@@ -391,6 +397,9 @@ export class CheckGroupV1 extends Construct {
 
     validateRetiredLocations(diagnostics, this.locations)
 
+    validatePrivateLocations(diagnostics, this.privateLocations)
+    validateAlertChannels(diagnostics, this.alertChannels)
+
     if (this.environmentVariables) {
       this.environmentVariables.forEach(ev => {
         // only empty string is checked because the KeyValuePair.value doesn't allow undefined or null.
@@ -479,10 +488,7 @@ export class CheckGroupV1 extends Construct {
   }
 
   private __addSubscriptions () {
-    if (!this.alertChannels) {
-      return
-    }
-    for (const alertChannel of this.alertChannels) {
+    for (const alertChannel of alertChannelsOf(this.alertChannels)) {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const subscription = new AlertChannelSubscription(`check-group-alert-channel-subscription#${this.logicalId}#${alertChannel.logicalId}`, {
         alertChannelId: Ref.from(alertChannel.logicalId),
@@ -493,15 +499,7 @@ export class CheckGroupV1 extends Construct {
   }
 
   private __addPrivateLocationGroupAssignments () {
-    if (!this.privateLocations) {
-      return
-    }
-    for (const privateLocation of this.privateLocations) {
-      // slugName strings are processed in loadAllPrivateLocations()
-      if (typeof privateLocation === 'string') {
-        continue
-      }
-
+    for (const privateLocation of privateLocationsOf(this.privateLocations)) {
       // use private location assignment for instances
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const assignment = new PrivateLocationGroupAssignment(`private-location-group-assignment#${this.logicalId}#${privateLocation.logicalId}`, {

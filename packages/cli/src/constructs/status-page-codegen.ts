@@ -62,7 +62,7 @@ export class StatusPageCodegen extends Codegen<StatusPageResource> {
     context.registerStatusPage(
       resource.id,
       resource.name,
-      this.program.generatedConstructFile(filePath.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filePath.fullPath)),
     )
   }
 
@@ -124,7 +124,7 @@ export class StatusPageCodegen extends Codegen<StatusPageResource> {
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

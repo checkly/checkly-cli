@@ -1,30 +1,46 @@
 ---
 name: checkly
-description: Set up, create, test and manage monitoring checks using the Checkly CLI. Use when working with API Checks, Browser Checks, URL Monitors, ICMP Monitors, Playwright Check Suites, Heartbeat Monitors, Alert Channels, Dashboards, or Status Pages. Access Checkly account plan, entitlements, feature limits, members, and pending invites. Includes generic API pass-through (`checkly api`) for endpoints without dedicated commands.
-allowed-tools: Bash(npx checkly:*), Bash(npm install:*)
+description: Set up, create, test and manage monitoring checks using the Checkly CLI. Use when working with API Checks, Browser Checks, URL Monitors, ICMP Monitors, Playwright Check Suites, Heartbeat Monitors, Alert Channels, Dashboards, or Status Pages. Access Checkly account plan, entitlements, feature limits, members, and pending invites. Includes generic API pass-through (`checkly api`) for endpoints without dedicated commands. Also use in chat apps without a shell; routes to the Checkly MCP server when there is no Checkly project or CLI.
+allowed-tools: Bash(npx checkly whoami), Bash(npx checkly skills), Bash(npx checkly account plan --output json)
 metadata:
   author: checkly
 ---
 
 # Checkly
 
-## CLI or MCP? Establish your path first
+## CLI or MCP? Pick your path before any `npx` command
 
-This skill drives the `npx checkly` CLI in a shell. The Checkly MCP server covers a subset — live account work: check status and results, test sessions, root cause analyses (RCA), triggering existing checks, and incidents. Only the CLI can author, test, and deploy Monitoring as Code.
+This skill drives the `npx checkly` CLI in a shell. The Checkly MCP server needs neither a shell nor a project: it covers live account work (check status and results, test sessions, root cause analyses (RCA), triggering checks, incidents) and creates API checks, monitors and check groups. Only the CLI does Monitoring as Code: Playwright Check Suites, and check code kept, tested and deployed from the repo.
 
-Before your first command that talks to the Checkly API, establish your path:
+Run this gate before your first `npx` command:
 
-1. **No shell access** (chat-only session): stop following this skill and use the Checkly MCP tools if they're connected; if not, tell the user you need either a shell or the Checkly MCP server to work with Checkly.
-2. **Shell access**: run `npx checkly whoami` once.
+1. **Is there a shell?** If not:
+   - Checkly MCP tools connected → use them. Call the MCP `whoami` tool first, tell the user which account you're on, and stop following the rest of this skill: it is CLI-only.
+   - Not connected → stop and tell the user they need a shell or the Checkly MCP server to work with Checkly.
+2. **Is there a Checkly project?** Check with your file tools, not by running `npx`: a `checkly.config.ts`, `.js` or `.mjs` in the working directory or a parent, or `checkly` in `package.json`.
+   - **Yes** → CLI path (step 3), even when the Checkly MCP tools are also connected.
+   - **No, MCP tools connected** → use the MCP server for everything, including creating API checks, monitors and check groups. Call the MCP `whoami` tool first, name the account, and stop following the CLI parts of this skill. The one exception is a task that needs Monitoring as Code: ask whether to set up a Checkly project here with `npm create checkly@latest`, and wait for the answer.
+   - **No, MCP tools not connected** → for live account work, continue with step 3: `npx checkly` works without a project. For authoring, testing or deploying, ask whether to set up a Checkly project here with `npm create checkly@latest`, and wait for the answer.
+3. **CLI path**: run `npx checkly whoami` once.
    - **Succeeds** → use the CLI for everything and keep following this skill, even when Checkly MCP tools are also connected.
    - **Fails with an auth error, or prints an `action_required` login line** (not logged in) → route by task:
      - *Authoring, testing, or deploying checks*: MCP cannot do this. Log in through the CLI yourself (see "Logging in as an agent" below), or, when the user prefers keys, ask for `CHECKLY_API_KEY` + `CHECKLY_ACCOUNT_ID` in the environment or `.env`. Then re-run `whoami`. Don't work around a missing login.
      - *Live account work* (status, results, test sessions, RCA, triggering, incidents): fall back to the Checkly MCP tools if they're connected; ignore the login code. Call the MCP `whoami` tool first and tell the user which account you're operating on. If MCP isn't connected either, ask the user to authenticate the CLI as above.
 
-Two rules that survive any fallback:
+Two rules that hold on every path:
 
-- **Account parity.** CLI auth and the MCP session can point at different accounts — users often belong to several. Never mix CLI and MCP results in one task without confirming both use the same account ID, and always name the account after a fallback.
-- **Writes still need confirmation.** The CLI's confirmation protocol (below) does not travel with you to MCP. If you fall back for a write action (e.g. creating an incident), present the intended change and get the user's approval before calling the tool.
+- **Account parity.** CLI auth and the MCP session can point at different accounts — users often belong to several. Never mix CLI and MCP results in one task without confirming both use the same account ID, and always name the account whenever you use MCP.
+- **Writes still need confirmation.** The CLI's confirmation protocol (below) does not travel with you to MCP. Before any MCP write action (e.g. creating a check or an incident), present the intended change and get the user's approval before calling the tool.
+
+## Always load the current action list first (CLI path)
+
+**Required on the CLI path:** Before answering any Checkly question, run `npx checkly skills` to get the current and up-to-date action list. Do not rely on memory or prior context — the CLI is the source of truth and actions might change between releases. `npx checkly skills` runs locally — it needs no authentication or API access. On the MCP path, skip this: the MCP server's own tool list is the source of truth.
+
+Then run `npx checkly skills <action>` to load up-to-date details for the action you need.
+
+Use `npx checkly skills install` to install this skill into your project (supports Claude Code, Cursor, Codex and more).
+
+For recorded test-session investigations, run `npx checkly skills investigate test-sessions`.
 
 ## Logging in as an agent
 
@@ -51,16 +67,6 @@ A `checkly login` belongs to the user, not to one account, so it works with ever
 - **Change the default:** only when the user asks for it, run `npx checkly switch --account-id <id>`. It applies at once (no confirmation step, nothing to undo but switching back) and prints a plain `Account switched to …` line; check with `npx checkly whoami`. Without `--account-id`, `switch` prints a `select_account` line with the stored `defaultAccount` (or `null`) and the `choices`.
 - **Not found?** When a lookup by ID finds nothing, the message names the account that was searched; with `--output json` the error also has `hint` and `searchedAccount` fields. If the resource may be in another account, run the command again with `CHECKLY_ACCOUNT_ID=<id>` for each likely account.
 
-## Always load the current action list first
-
-**Required:** Before answering any Checkly question, run `npx checkly skills` to get the current and up-to-date action list. Do not rely on memory or prior context — the CLI is the source of truth and actions might change between releases. `npx checkly skills` runs locally — it needs no authentication or API access, so it works before you've established your path above.
-
-Then run `npx checkly skills <action>` to load up-to-date details for the action you need.
-
-Use `npx checkly skills install` to install this skill into your project (supports Claude Code, Cursor, Codex and more).
-
-For recorded test-session investigations, run `npx checkly skills investigate test-sessions`.
-
 ## Progressive Disclosure via `npx checkly skills`
 
 The skill is structured for efficient context usage:
@@ -79,9 +85,9 @@ Run `npx checkly skills manage` for the full reference.
 
 ## Confirmation Protocol
 
-Write commands (e.g. `incidents create`, `deploy`, `destroy`) return exit code 3 with a `confirmation_required` JSON envelope instead of executing. **Always present the `changes` to the user and wait for approval before running the `confirmCommand`.** This applies to every write command individually — updates and resolutions need confirmation too, not just the initial create. The one exception is a `checkly deploy` whose plan has no changes: there is nothing to approve, so it prints `No changes.`, records the deployment, schedules no checks unless `--schedule-on-deploy --schedule-on-deploy-scope=all` is passed, and exits with code 0. A deploy schedules checks only when `--schedule-on-deploy` is passed: then only the checks it changed, or with `--schedule-on-deploy-scope=all` every check, unless there are more of them than the scheduling threshold allows (`--schedule-on-deploy-threshold`, by default set by Checkly), leaving out the checks that run more often than the minimum frequency for deploys (`--schedule-on-deploy-min-frequency`, by default set by Checkly).
+Write commands (e.g. `incidents create`, `deploy`, `destroy`) return exit code 3 with a `confirmation_required` JSON envelope instead of executing. **Always present the `changes` to the user and wait for approval before running the `confirmCommand`.** This applies to every write command individually — updates and resolutions need confirmation too, not just the initial create. The one exception is a `checkly deploy` whose plan has no changes: there is nothing to approve, so it prints `No changes.`, records the deployment, schedules no checks unless `--schedule-on-deploy --schedule-on-deploy-scope=all` is passed, and exits with code 0. Likewise a `checkly pull` with nothing it can write prints what it found and exits with code 0. A deploy schedules checks only when `--schedule-on-deploy` is passed: then only the checks it changed, or with `--schedule-on-deploy-scope=all` every check, unless there are more of them than the scheduling threshold allows (`--schedule-on-deploy-threshold`, by default set by Checkly), leaving out the checks that run more often than the minimum frequency for deploys (`--schedule-on-deploy-min-frequency`, by default set by Checkly).
 
-The `confirmCommand` is the approved command, ready to run verbatim: it starts with `npx checkly` so the project's own CLI runs, repeats the flags you passed (and, for `deploy`, pins the plan it showed with `--plan-token`) and already ends in `--force`. Run it as-is once the user approves — don't add `--force` to a command yourself, don't drop the `npx`, and don't add flags the user didn't ask for.
+The `confirmCommand` is the approved command, ready to run verbatim: it starts with `npx checkly` so the project's own CLI runs, repeats the flags you passed (and, for `deploy` and `pull`, pins the plan it showed with `--plan-token`) and already ends in `--force`. Run it as-is once the user approves — don't add `--force` to a command yourself, don't drop the `npx`, and don't add flags the user didn't ask for.
 
 Run `npx checkly skills communicate` for the full protocol details, or `npx checkly skills configure` for what `deploy` confirms.
 
