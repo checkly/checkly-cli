@@ -52,6 +52,18 @@ describe('pull', () => {
     return [...source.matchAll(/new (\w+)\([^]*?retryStrategy: RetryStrategyBuilder\.(\w+\([^]*?\)),\r?\n/g)]
       .map(([, construct, strategy]) => `${construct} ${strategy.replace(/\s+/g, ' ')}`)
   }
+  /** The project's webhook alert channel as Checkly holds it. */
+  const webhook = async () => {
+    for (let page = 1; ; page++) {
+      const { data } = await api.get('/v1/alert-channels', { params: { limit: 100, page } })
+      const channel = data.find(({ config }: { config: { name?: string } }) => config.name?.endsWith(projectLogicalId))
+      if (channel !== undefined) {
+        return channel
+      }
+      // Past the last page without the channel.
+      expect(data).not.toHaveLength(0)
+    }
+  }
 
   beforeAll(async () => {
     fixt = await FixtureSandbox.create({
@@ -106,5 +118,33 @@ describe('pull', () => {
       expect(deployed.get(type)?.retryStrategy.onlyOn ?? []).toEqual([])
     }
     expect(await run('pull', '--force')).toContain('Nothing was changed in Checkly since the last deploy')
+  }, 240_000)
+
+  it('should keep the Errors template of a webhook that was set outside the code', async () => {
+    const errorTemplate = '{"title":"{{ALERT_TITLE}}","status":"{{ALERT_STATUS}}"}'
+    await run('deploy', '--force')
+
+    // Set in Checkly, as the web app does.
+    const {
+      id, type, config, sendRecovery, sendFailure, sendDegraded, sslExpiry, sslExpiryThreshold,
+    } = await webhook()
+    expect(config).not.toHaveProperty('errorTemplate')
+    await api.put(`/v1/alert-channels/${id}`, {
+      type, config: { ...config, errorTemplate }, sendRecovery, sendFailure, sendDegraded, sslExpiry, sslExpiryThreshold,
+    })
+    expect((await webhook()).config.errorTemplate).toBe(errorTemplate)
+    expect(await run('deploy', '--preview')).toContain('errorTemplate')
+
+    // The pulled code holds the template, so the deploy keeps it.
+    await run('pull', '--force')
+    await run('deploy', '--force')
+    expect((await webhook()).config.errorTemplate).toBe(errorTemplate)
+    const source = await fs.readFile(fixt.abspath('webhook.check.ts'), 'utf8')
+    expect(source).toContain(`errorTemplate: '${errorTemplate}'`)
+
+    // The code decides: a deploy without the template removes it.
+    await fs.writeFile(fixt.abspath('webhook.check.ts'), source.replace(/^\s*errorTemplate: .*\n/m, ''))
+    await run('deploy', '--force')
+    expect((await webhook()).config).not.toHaveProperty('errorTemplate')
   }, 240_000)
 })
