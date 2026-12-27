@@ -107,7 +107,7 @@ describe('GithubMdBuilder', () => {
       ])],
     ])
     const markdown = new GithubMdBuilder({ numChecks: 1, runLocation, checkFilesMap: map }).render()
-    expect(markdown).toContain('|⊘ Cancelled|Checkout journey|PLAYWRIGHT|')
+    expect(markdown).toContain('|⚪ Cancelled|Checkout journey|PLAYWRIGHT|')
   })
   test('shows the retry count in the status cell of a check that needed retries', () => {
     const row = (name: string, hasFailures: boolean, numRetries: number) => [`seq-${name}`, {

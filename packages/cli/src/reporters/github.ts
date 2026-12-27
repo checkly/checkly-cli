@@ -12,7 +12,7 @@ const resultStatusLabels: Partial<Record<CheckStatus, string>> = {
   [CheckStatus.FAILED]: '❌ Fail',
   [CheckStatus.DEGRADED]: '⚠️ Degraded',
   [CheckStatus.TIMED_OUT]: '⏱️ Timed out',
-  [CheckStatus.CANCELLED]: '⊘ Cancelled',
+  [CheckStatus.CANCELLED]: '⚪ Cancelled',
 }
 
 type GithubMdBuilderOptions = {
