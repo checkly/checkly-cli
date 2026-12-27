@@ -57,6 +57,9 @@ export interface WebhookAlertChannelProps extends AlertChannelProps, ErrorsNotif
    * The body of Errors notifications, sent instead of `template` when
    * an error group is created, regresses or is resolved.
    *
+   * When unset, a webhook with a `template` of its own receives no Errors
+   * notifications, and one without sends Checkly's built-in Errors payload.
+   *
    * Used only when `webhookType` is unset: a webhook with a `webhookType`
    * always sends its integration's built-in Errors payload.
    *
