@@ -2,6 +2,7 @@ import { Args, Flags } from '@oclif/core'
 import chalk from 'chalk'
 import { AuthCommand } from '../authCommand.js'
 import { outputFlag, forceFlag, dryRunFlag } from '../../helpers/flags.js'
+import { exitCodeFor } from '../../helpers/invalid-input-error.js'
 import * as api from '../../rest/api.js'
 import type { OutputFormat } from '../../formatters/render.js'
 import { formatIncidentUpdateDetail, formatIncidentSeverity } from '../../formatters/incidents.js'
@@ -31,9 +32,8 @@ export default class IncidentsUpdate extends AuthCommand {
       required: true,
     }),
     'status': Flags.string({
-      description: 'Incident progress status.',
+      description: 'Incident progress status. Keeps the current status when omitted.',
       options: incidentProgressStatusOptions,
-      default: 'investigating',
     }),
     'severity': Flags.string({
       description: 'Update the overall incident severity.',
@@ -53,11 +53,22 @@ export default class IncidentsUpdate extends AuthCommand {
     const { args, flags, metadata } = await this.parse(IncidentsUpdate)
     this.style.outputFormat = flags.output
 
-    const incident = await api.incidents.get(args.id)
+    let incident
+    try {
+      incident = await api.incidents.get(args.id)
+    } catch (err: any) {
+      this.style.longError('Failed to load incident.', err)
+      process.exitCode = exitCodeFor(err)
+      return
+    }
+
+    const status = flags.status
+      ? toIncidentProgressStatus(flags.status as IncidentProgressStatusOption)
+      : incident.lastUpdateStatus
 
     const changes = [
       `Will post update to incident "${incident.name}" (${args.id})`,
-      `Status: ${flags.status}`,
+      `Status: ${status.toLowerCase()}${flags.status ? '' : ' (unchanged)'}`,
       ...(flags.severity ? [`Severity: ${flags.severity}`] : []),
       flags['notify-subscribers']
         ? 'Will notify subscribers'
@@ -87,7 +98,7 @@ export default class IncidentsUpdate extends AuthCommand {
 
       const update = await api.incidents.createUpdate(args.id, {
         description: flags.message,
-        status: toIncidentProgressStatus(flags.status as IncidentProgressStatusOption),
+        status,
         notifySubscribers: flags['notify-subscribers'],
       })
 
@@ -118,7 +129,7 @@ export default class IncidentsUpdate extends AuthCommand {
       this.log(output.join('\n'))
     } catch (err: any) {
       this.style.longError('Failed to post incident update.', err)
-      process.exitCode = 1
+      process.exitCode = exitCodeFor(err)
     }
   }
 }

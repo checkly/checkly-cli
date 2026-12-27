@@ -465,7 +465,7 @@ export abstract class Check extends Construct {
       const retryStrategy = this.retryStrategy as RetryStrategy
       if (retryStrategy.onlyOn) {
         if (retryStrategy.onlyOn === 'NETWORK_ERROR') {
-          if (!this.supportsOnlyOnNetworkErrorRetryStrategy()) {
+          if (!(this.constructor as typeof Check).supportsOnlyOnNetworkError()) {
             diagnostics.add(new InvalidPropertyValueDiagnostic(
               'retryStrategy',
               new Error(
@@ -486,7 +486,15 @@ export abstract class Check extends Construct {
     }
   }
 
-  protected supportsOnlyOnNetworkErrorRetryStrategy (): boolean {
+  /**
+   * Whether the check's retry strategy may say `onlyOn: 'NETWORK_ERROR'`.
+   * Checkly applies the condition only when retrying checks of the classes
+   * that return true; the others reject it. Codegen and deploy write-back
+   * read it too, to leave the condition out of code for the others.
+   *
+   * @internal
+   */
+  static supportsOnlyOnNetworkError (): boolean {
     return false
   }
 
@@ -788,8 +796,13 @@ export abstract class Check extends Construct {
    * Creates private location assignments for this check.
    * Links the check to its configured private locations so it can run on them.
    * Only processes PrivateLocation instances, not string slugs.
+   * Creates none for a test-only check: a deploy leaves the check out, and
+   * Checkly refuses an assignment that refers to a check it does not contain.
    */
   addPrivateLocationCheckAssignments () {
+    if (this.testOnly) {
+      return
+    }
     for (const privateLocation of privateLocationsOf(this.privateLocations)) {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const assignment = new PrivateLocationCheckAssignment(`private-location-check-assignment#${this.logicalId}#${privateLocation.logicalId}`, {

@@ -2,6 +2,7 @@ import * as path from 'path'
 import * as fs from 'fs/promises'
 import * as fsSync from 'fs'
 import { execFileSync } from 'child_process'
+import { createHash } from 'node:crypto'
 import gitRepoInfo from 'git-repo-info'
 import { parse } from 'dotenv'
 
@@ -9,6 +10,7 @@ import { glob } from 'glob'
 import { ChecklyConfig, PlaywrightSlimmedProp } from './checkly-config-loader.js'
 import JSON5 from 'json5'
 import { existsSync } from 'fs'
+import { LOGICAL_ID_PATTERN } from '../constants.js'
 
 export interface GitInformation {
   /** Absent when the repository has no commits yet but a repo URL is known. */
@@ -333,13 +335,37 @@ export function escapeValue (value: string | undefined) {
     : ''
 }
 
-export async function getEnvs (envFile: string | undefined, envArgs: Array<string>) {
+export async function getEnvs (
+  envFile: string | undefined,
+  envArgs: Array<string>,
+): Promise<Record<string, string>> {
   if (envFile) {
     const envsString = await fs.readFile(envFile, { encoding: 'utf8' })
     return parse(envsString)
   }
-  const envsString = `${envArgs.join('\n')}`
-  return parse(envsString)
+  return Object.assign({}, ...envArgs.map(parseEnvArg)) as Record<string, string>
+}
+
+/**
+ * Reads the value of `--env NAME=value`. The shell has already taken the value
+ * apart, so a `#` or a line break in it belongs to the value, unlike in a
+ * dotenv file. What only makes sense as dotenv is still read as such: a quoted
+ * value, a comment after a space, and an argument that holds several variables
+ * (`--env "$(cat .env)"`).
+ */
+function parseEnvArg (envArg: string): Record<string, string> {
+  const [, name, text] = /^\s*(?:export\s+)?([\w.-]+)\s*=([^]*)$/.exec(envArg) ?? []
+  const value = text?.trim()
+  if (!value || /^['"`]/.test(value)) {
+    return parse(envArg)
+  }
+  const [, ...nextLines] = text.trimEnd().split(/\r\n|\n|\r/)
+  if (!nextLines.length) {
+    return { [name]: text.trimEnd().replace(/\s#.*$/, '').trim() }
+  }
+  const isPem = /^-----BEGIN [^-]+-----\s*[\r\n][^]+-----END [^-]+-----$/.test(value)
+  const isDotenv = nextLines.some(line => /^\s*#/.test(line) || Object.keys(parse(line)).length > 0)
+  return isPem || !isDotenv ? { [name]: value } : parse(envArg)
 }
 
 export async function findFilesWithPattern (
@@ -361,19 +387,33 @@ export async function findFilesWithPattern (
   return files.sort()
 }
 
+/**
+ * Replaces the characters a logical ID may not contain, such as spaces. A hash
+ * of the name keeps folders apart that would otherwise get the same ID, since
+ * deploying one project would then replace the other.
+ */
+function toLogicalId (directoryName: string): string {
+  if (LOGICAL_ID_PATTERN.test(directoryName)) {
+    return directoryName
+  }
+  const readable = directoryName.replace(/[^A-Za-z0-9_\-/#.]+/g, '-').replace(/^-+|-+$/g, '') || 'checkly-project'
+  return `${readable.slice(0, 200)}-${createHash('sha256').update(directoryName).digest('hex').slice(0, 8)}`
+}
+
 export function getDefaultChecklyConfig (
   directoryName: string,
   playwrightConfigPath: string,
   playwrightCheck: PlaywrightSlimmedProp | null = null,
 ): ChecklyConfig {
+  const logicalId = toLogicalId(directoryName)
   const check = playwrightCheck || {
-    logicalId: directoryName,
+    logicalId,
     name: directoryName,
     frequency: 10,
     locations: ['us-east-1'],
   }
   return {
-    logicalId: directoryName,
+    logicalId,
     projectName: directoryName,
     checks: {
       playwrightConfigPath,

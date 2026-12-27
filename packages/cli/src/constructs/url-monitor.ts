@@ -147,7 +147,8 @@ export class UrlMonitor extends Monitor {
     return `UrlMonitor:${this.logicalId}`
   }
 
-  protected supportsOnlyOnNetworkErrorRetryStrategy (): boolean {
+  /** @internal */
+  static supportsOnlyOnNetworkError (): boolean {
     return true
   }
 

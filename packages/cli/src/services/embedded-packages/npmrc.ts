@@ -72,8 +72,8 @@ export class NpmrcEnvVarError extends Error {
 
 /**
  * Parses a single `.npmrc` file's content. Only the simple `key=value`
- * subset of npm's ini format is supported (comments with `#`/`;`,
- * whitespace trimming); ini sections do not occur in npm configs.
+ * subset of npm's ini format is supported (comments with `#`/`;`, also
+ * after a value, whitespace trimming); ini sections do not occur in npm configs.
  */
 export function parseNpmrc (content: string): NpmrcConfig {
   const config: NpmrcConfig = new Map()
@@ -92,6 +92,10 @@ export function parseNpmrc (content: string): NpmrcConfig {
     // npm's ini parser strips matching quotes around values.
     if (value.length >= 2 && (value[0] === '"' || value[0] === '\'') && value.endsWith(value[0])) {
       value = value.slice(1, -1)
+    } else {
+      // An unquoted value ends at a comment. npm does not need the space before
+      // it, but without one, as in `https://host/#x`, it may well be a mistake.
+      value = value.replace(/(^|\s)[;#].*$/, '').trimEnd()
     }
     if (key !== '') {
       config.set(key, value)
@@ -301,9 +305,19 @@ export function defaultNpmrcPaths (options: NpmrcPathsOptions): NpmrcFile[] {
 }
 
 function expandValue (key: string, value: string, env: NodeJS.ProcessEnv): string {
-  return value.replace(/\$\{([^}]+)\}/g, (_, varName: string) => {
+  return value.replace(/\$\{([^}]+)\}/g, (_, expression: string) => {
+    // A name may itself contain a hyphen.
+    if (env[expression] !== undefined) {
+      return env[expression]
+    }
+    // What to use for a variable that is not set: pnpm has `${NAME-default}`, and
+    // `${NAME:-default}` for an empty variable too; npm has `${NAME?}` for nothing.
+    const [, varName, colon, fallback] = /^([^:?-]+)(?:(:?)-([^${}]*)|\?)$/.exec(expression) ?? [undefined, expression]
     const envValue = env[varName]
-    if (envValue === undefined) {
+    if (envValue === undefined || (envValue === '' && colon)) {
+      if (varName !== expression) {
+        return fallback ?? ''
+      }
       throw new NpmrcEnvVarError(key, varName)
     }
     return envValue

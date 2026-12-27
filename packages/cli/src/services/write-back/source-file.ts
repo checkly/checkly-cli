@@ -18,9 +18,8 @@ import { loadOxcParser, parseWithOxc, type ParseSync } from '../oxc-parser.js'
  * them. Both produce ESTree nodes carrying `range` (oxc's TypeScript nodes
  * are the ones `@typescript-eslint/types` describes), and only `range` and
  * the node types below are read. Recast (which edits `checkly.config.ts` elsewhere in the CLI) is not
- * used: its acorn parser cannot read TypeScript, and reprinting a touched
- * node re-quotes it, whereas splicing by range leaves every other byte of the
- * file exactly as the user wrote it.
+ * used: reprinting a touched node re-quotes it, whereas splicing by range
+ * leaves every other byte of the file exactly as the user wrote it.
  */
 
 /** The extensions of the JavaScript files a construct may be declared in. */

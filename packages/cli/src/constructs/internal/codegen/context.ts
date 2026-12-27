@@ -70,6 +70,12 @@ export type FriendExport = ConstructExport & { sameFileOnly?: boolean }
  */
 const normalizedFilePath = (filePath: string): string => path.posix.normalize(filePath.replace(/\\/g, '/'))
 
+/**
+ * File systems allow 255 bytes per name. A resource name can be as long, and
+ * the file still needs its extension and a counter that makes it unique.
+ */
+const MAX_FILENAME_LENGTH = 240
+
 const CHECKLY_IMPORT_FILENAME_TAG_PREFIX = 'checkly-import-filename:'
 
 export interface FilenameOptions {
@@ -608,6 +614,10 @@ export class Context {
 
   filePath (parent: string, hint: string, options?: FilenameOptions): FilePath {
     let filename = cased(hint, options?.case ?? 'kebab-case')
+    // Files with a content key are snippets, which scripts require by name.
+    if (options?.contentKey === undefined) {
+      filename = filename.slice(0, MAX_FILENAME_LENGTH).replace(/-+$/, '')
+    }
 
     if (options?.tags !== undefined) {
       for (const tag of options.tags) {

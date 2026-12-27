@@ -98,7 +98,22 @@ export function assetManifestFiltersFromSelection (
   return Object.keys(filters).length > 0 ? filters : undefined
 }
 
-export function fetchAssetManifest (
+export async function fetchAssetManifest (
+  source: AssetSource,
+  filters?: AssetManifestFilters,
+): Promise<AssetManifest> {
+  const manifest = await requestAssetManifest(source, filters)
+  // The API only knows patterns, so it does not find `shot[1].png` by its own
+  // name. A `?` stands for any character, including the special one.
+  const name = filters?.name?.replace(/^#|[[\]]/g, '?')
+  const isPattern = /[*?]/.test(filters?.name ?? '')
+  if (manifest.assets.length > 0 || isPattern || name === filters?.name) {
+    return manifest
+  }
+  return requestAssetManifest(source, { ...filters, name })
+}
+
+function requestAssetManifest (
   source: AssetSource,
   filters?: AssetManifestFilters,
 ): Promise<AssetManifest> {
@@ -139,13 +154,20 @@ export function filterAssetsBySelector (
 ): AssetManifestEntry[] {
   if (!selector) return assets
 
-  if (hasGlobCharacters(selector)) {
-    return assets.filter(asset =>
-      minimatch(asset.archive?.entryName ?? '', selector, assetNameGlobOptions)
-      || minimatch(asset.name, selector, assetNameGlobOptions),
-    )
-  }
+  const globMatches = filterAssetsByGlob(assets, selector)
+  return globMatches.length > 0 ? globMatches : filterAssetsByName(assets, selector)
+}
 
+function filterAssetsByGlob (assets: AssetManifestEntry[], selector: string): AssetManifestEntry[] {
+  if (!hasGlobCharacters(selector)) return []
+
+  return assets.filter(asset =>
+    minimatch(asset.archive?.entryName ?? '', selector, assetNameGlobOptions)
+    || minimatch(asset.name, selector, assetNameGlobOptions),
+  )
+}
+
+function filterAssetsByName (assets: AssetManifestEntry[], selector: string): AssetManifestEntry[] {
   const normalizedSelector = selector.toLowerCase()
   return assets.filter(asset =>
     asset.archive?.entryName.toLowerCase() === normalizedSelector
@@ -161,11 +183,10 @@ export function selectAssets (
   const selector = options.asset
   if (!selector) return byType
 
-  if (hasGlobCharacters(selector)) {
-    return filterAssetsBySelector(byType, selector)
-  }
+  const globMatches = filterAssetsByGlob(byType, selector)
+  if (globMatches.length > 0) return globMatches
 
-  const exactMatches = filterAssetsBySelector(byType, selector)
+  const exactMatches = filterAssetsByName(byType, selector)
 
   if (exactMatches.length > 1) {
     const values = [...new Set(exactMatches.map(assetSelectorValue))]

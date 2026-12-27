@@ -407,7 +407,6 @@ export default class Test extends AuthCommand {
       repoInfo,
       ciInfo.environment,
       updateSnapshots,
-      configDirectory,
       testRetryStrategy,
       undefined,
       refreshCache,

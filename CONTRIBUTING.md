@@ -78,6 +78,8 @@ When modifying AI context sources (`src/ai-context/skill.md`, `src/ai-context/re
 
 The `skills/checkly/SKILL.md` file is the published copy that agents load. If you forget to regenerate it, CI will flag it as out of date.
 
+Users install the skill from `main`, so a broken skill reaches them on merge, not on release. CI installs it with the skills CLI on every PR that can affect it. Run the same check locally with `pnpm run check:skill-install`.
+
 ## Pull request review: Ship / Show / Ask
 
 This repo supports the [Ship / Show / Ask](https://martinfowler.com/articles/ship-show-ask.html)

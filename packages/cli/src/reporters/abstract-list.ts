@@ -251,12 +251,12 @@ export default abstract class AbstractListReporter implements Reporter {
           counts.numRunning++
         } else if (checkStatus === CheckStatus.TIMED_OUT) {
           counts.numTimedOut++
+        } else if (result.isCancelled) {
+          counts.numCancelled++
         } else if (result.hasFailures) {
           counts.numFailed++
         } else if (result.isDegraded) {
           counts.numDegraded++
-        } else if (result.isCancelled) {
-          counts.numCancelled++
         } else {
           counts.numPassed++
         }
@@ -346,12 +346,12 @@ export default abstract class AbstractListReporter implements Reporter {
           counts.numPending++
         } else if (checkStatus === CheckStatus.TIMED_OUT) {
           counts.numTimedOut++
+        } else if (result.isCancelled) {
+          counts.numCancelled++
         } else if (result.hasFailures) {
           counts.numFailed++
         } else if (result.isDegraded) {
           counts.numDegraded++
-        } else if (result.isCancelled) {
-          counts.numCancelled++
         } else {
           counts.numPassed++
         }

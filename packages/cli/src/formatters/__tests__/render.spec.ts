@@ -12,6 +12,7 @@ import {
   formatDate,
   resolveResultStatus,
   truncateError,
+  truncateSingleLine,
   escapeMdCell,
   renderDetailFields,
   renderTable,
@@ -111,6 +112,10 @@ describe('timeAgo', () => {
 
   it('shows seconds ago', () => {
     expect(timeAgo('2025-06-15T11:59:30.000Z')).toBe('30s ago')
+  })
+
+  it('shows a time just ahead of the local clock as now', () => {
+    expect(timeAgo('2025-06-15T12:00:02.000Z')).toBe('0s ago')
   })
 
   it('shows minutes ago', () => {
@@ -250,6 +255,12 @@ describe('truncateError', () => {
     const result = truncateError(long, 50)
     expect(result.length).toBe(50)
     expect(result.endsWith('…')).toBe(true)
+  })
+
+  it('does not cut an emoji in half', () => {
+    expect(truncateError('abc🚀def', 5)).toBe('abc…')
+    expect(truncateError('abc🚀def', 6)).toBe('abc🚀…')
+    expect(truncateSingleLine('abc🚀defg', 7)).toBe('abc...')
   })
 
   it('strips ANSI codes and normalizes whitespace', () => {

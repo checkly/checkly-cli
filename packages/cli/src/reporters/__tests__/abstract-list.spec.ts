@@ -334,6 +334,48 @@ describe('AbstractListReporter', () => {
     })
   })
 
+  describe('when checks were cancelled', () => {
+    function makeCancelledReporter () {
+      const reporter = new ListReporter(PUBLIC_RUN_LOCATION, false)
+      const stopped = { name: 'Stopped Check', getSourceFile: () => SOURCE_FILE }
+      const stoppedFailing = { name: 'Stopped Failing Check', getSourceFile: () => SOURCE_FILE }
+      const stoppedDegraded = { name: 'Stopped Degraded Check', getSourceFile: () => SOURCE_FILE }
+      reporter.onBegin([
+        { check: stopped, sequenceId: 'seq-stopped' },
+        { check: stoppedFailing, sequenceId: 'seq-stopped-failing' },
+        { check: stoppedDegraded, sequenceId: 'seq-stopped-degraded' },
+      ])
+      reporter.onCheckEnd('seq-stopped', { ...makePassingResult(), name: 'Stopped Check', isCancelled: true })
+      reporter.onCheckEnd('seq-stopped-failing', {
+        ...makePassingResult(), name: 'Stopped Failing Check', hasFailures: true, isCancelled: true,
+      })
+      reporter.onCheckEnd('seq-stopped-degraded', {
+        ...makePassingResult(), name: 'Stopped Degraded Check', isDegraded: true, isCancelled: true,
+      })
+      printLnMock.mockClear()
+      return reporter
+    }
+
+    it('counts and titles them as cancelled in the summary', () => {
+      withTty(process.stdout, false, () => {
+        makeCancelledReporter()._printSummary()
+
+        const summary = outputOf(printLnMock)
+        expect(summary).toContain('⊘ Stopped Check')
+        expect(summary).toContain('⊘ Stopped Failing Check')
+        expect(summary).toContain('⊘ Stopped Degraded Check')
+        expect(summary).toContain('3 cancelled, 3 total')
+      })
+    })
+
+    it('counts them as cancelled in the brief summary', () => {
+      makeCancelledReporter()._printBriefSummary()
+
+      const summary = outputOf(printLnMock)
+      expect(summary).toContain('3 cancelled, 3 total')
+    })
+  })
+
   describe('after the run stopped at the max failures limit', () => {
     function makeStoppedReporter (
       reporter = new ListReporter(PUBLIC_RUN_LOCATION, false),

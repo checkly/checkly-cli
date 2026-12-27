@@ -9,8 +9,11 @@ import type { OutputFormat } from '../../formatters/render.js'
 import type { StatsRow } from '../../formatters/batch-stats.js'
 import { formatBatchStats, formatBatchStatsNavigationHints } from '../../formatters/batch-stats.js'
 import { allCheckTypes } from '../../constants.js'
+import { shellJoin } from '../../services/shell.js'
 
 const MAX_BATCH_SIZE = 100
+const DEFAULT_LIMIT = 25
+const DEFAULT_RANGE: BatchQuickRange = 'last24Hours'
 
 export default class ChecksStats extends AuthCommand {
   static hidden = false
@@ -32,12 +35,12 @@ export default class ChecksStats extends AuthCommand {
       char: 'r',
       description: 'Time range for stats.',
       options: batchQuickRangeValues,
-      default: 'last24Hours',
+      default: DEFAULT_RANGE,
     }),
     limit: Flags.integer({
       char: 'l',
       description: 'Number of checks to return (1-100).',
-      default: 25,
+      default: DEFAULT_LIMIT,
     }),
     page: Flags.integer({
       char: 'p',
@@ -127,7 +130,10 @@ export default class ChecksStats extends AuthCommand {
         analytics: analyticsMap.get(c.id),
       }))
 
-      const pagination: PaginationInfo = { page, limit, total: totalChecks }
+      // Requested IDs are all shown at once, whatever --page and --limit say.
+      const pagination: PaginationInfo = explicitIds.length > 0
+        ? { page: 1, limit: totalChecks, total: totalChecks }
+        : { page, limit, total: totalChecks }
 
       // JSON output
       if (flags.output === 'json') {
@@ -179,7 +185,13 @@ export default class ChecksStats extends AuthCommand {
       if (flags.search) activeFilters.push(`search="${flags.search}"`)
       if (flags.type) activeFilters.push(`type=${flags.type}`)
 
-      output.push(formatBatchStatsNavigationHints(pagination, range, activeFilters))
+      const args = ['checkly', 'checks', 'stats']
+      if (range !== DEFAULT_RANGE) args.push('--range', range)
+      if (limit !== DEFAULT_LIMIT) args.push('--limit', String(limit))
+      for (const tag of flags.tag ?? []) args.push('--tag', tag)
+      if (flags.search) args.push('--search', flags.search)
+      if (flags.type) args.push('--type', flags.type)
+      output.push(formatBatchStatsNavigationHints(pagination, range, activeFilters, shellJoin(args)))
 
       this.log(output.join('\n'))
     } catch (err: any) {

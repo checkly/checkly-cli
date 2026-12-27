@@ -50,7 +50,7 @@ export async function installWithinProject (
     })
 
     copyTemporaryFiles(FILE_TO_KEEP, projectDirectory, temporaryDir)
-    usePackageName(packageJson.name)
+    usePackageName(projectDirectory, packageJson.name)
 
     debug('Create custom Browser check')
     await createCustomBrowserCheck({ projectDirectory, onCancel })
