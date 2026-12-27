@@ -335,13 +335,37 @@ export function escapeValue (value: string | undefined) {
     : ''
 }
 
-export async function getEnvs (envFile: string | undefined, envArgs: Array<string>) {
+export async function getEnvs (
+  envFile: string | undefined,
+  envArgs: Array<string>,
+): Promise<Record<string, string>> {
   if (envFile) {
     const envsString = await fs.readFile(envFile, { encoding: 'utf8' })
     return parse(envsString)
   }
-  const envsString = `${envArgs.join('\n')}`
-  return parse(envsString)
+  return Object.assign({}, ...envArgs.map(parseEnvArg)) as Record<string, string>
+}
+
+/**
+ * Reads the value of `--env NAME=value`. The shell has already taken the value
+ * apart, so a `#` or a line break in it belongs to the value, unlike in a
+ * dotenv file. What only makes sense as dotenv is still read as such: a quoted
+ * value, a comment after a space, and an argument that holds several variables
+ * (`--env "$(cat .env)"`).
+ */
+function parseEnvArg (envArg: string): Record<string, string> {
+  const [, name, text] = /^\s*(?:export\s+)?([\w.-]+)\s*=([^]*)$/.exec(envArg) ?? []
+  const value = text?.trim()
+  if (!value || /^['"`]/.test(value)) {
+    return parse(envArg)
+  }
+  const [, ...nextLines] = text.trimEnd().split(/\r\n|\n|\r/)
+  if (!nextLines.length) {
+    return { [name]: text.trimEnd().replace(/\s#.*$/, '').trim() }
+  }
+  const isPem = /^-----BEGIN [^-]+-----\s*[\r\n][^]+-----END [^-]+-----$/.test(value)
+  const isDotenv = nextLines.some(line => /^\s*#/.test(line) || Object.keys(parse(line)).length > 0)
+  return isPem || !isDotenv ? { [name]: value } : parse(envArg)
 }
 
 export async function findFilesWithPattern (
