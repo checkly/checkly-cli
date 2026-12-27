@@ -34,7 +34,7 @@ export class SmsAlertChannelCodegen extends Codegen<SmsAlertChannelResource> {
     context.registerAlertChannel(
       resource.id,
       name ? `${name} sms` : fallbackName,
-      this.program.generatedConstructFile(filename.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filename.fullPath)),
     )
   }
 
@@ -61,7 +61,7 @@ export class SmsAlertChannelCodegen extends Codegen<SmsAlertChannelResource> {
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

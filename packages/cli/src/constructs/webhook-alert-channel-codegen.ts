@@ -157,7 +157,7 @@ export class WebhookAlertChannelCodegen extends Codegen<WebhookAlertChannelResou
     context.registerAlertChannel(
       resource.id,
       `${name} webhook`,
-      this.program.generatedConstructFile(filename.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filename.fullPath)),
     )
   }
 
@@ -196,7 +196,7 @@ export class WebhookAlertChannelCodegen extends Codegen<WebhookAlertChannelResou
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

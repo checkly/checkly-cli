@@ -10,11 +10,11 @@ import { HeartbeatMonitorCodegen, HeartbeatMonitorResource } from './heartbeat-m
 import { valueForKeyValuePair } from './key-value-pair-codegen.js'
 import { MultiStepCheckCodegen, MultiStepCheckResource } from './multi-step-check-codegen.js'
 import { PlaywrightCheckCodegen, PlaywrightCheckResource } from './playwright-check-codegen.js'
-import { RetryStrategyResource, valueForRetryStrategy } from './retry-strategy-codegen.js'
+import { RetryStrategyResource, valueForRetryStrategy, withoutOnlyOn } from './retry-strategy-codegen.js'
 import { TcpMonitorCodegen, TcpMonitorResource } from './tcp-monitor-codegen.js'
 import { UrlMonitorCodegen, UrlMonitorResource } from './url-monitor-codegen.js'
 import { valueForPrivateLocationReference } from './private-location-codegen.js'
-import { valueForAlertChannelFromId } from './alert-channel-codegen.js'
+import { valueForAlertChannelReference } from './alert-channel-codegen.js'
 import { DnsMonitorCodegen, DnsMonitorResource } from './dns-monitor-codegen.js'
 import { IcmpMonitorCodegen, IcmpMonitorResource } from './icmp-monitor-codegen.js'
 import { GrpcMonitorCodegen, GrpcMonitorResource } from './grpc-monitor-codegen.js'
@@ -119,6 +119,14 @@ export interface BuildCheckPropsOptions {
    * and TcpMonitor are the only current consumers.
    */
   includeShouldFail?: boolean
+
+  /**
+   * Emit the retry strategy's `onlyOn` for constructs that support it
+   * (`Check.supportsOnlyOnNetworkError()`); the others reject it, while
+   * their row can still hold one Checkly ignores. ApiCheck and UrlMonitor
+   * are the only current consumers.
+   */
+  includeRetryOnlyOn?: boolean
 
   /**
    * Shared props the construct's own props type omits, which are never
@@ -333,23 +341,7 @@ export function buildCheckProps (
   } else {
     builder.array('alertChannels', builder => {
       for (const alertChannelId of alertChannelIds) {
-        try {
-          const alertChannelVariable = context.lookupAlertChannel(alertChannelId)
-          const id = context.importVariable(alertChannelVariable, genfile)
-          builder.value(id)
-        } catch {
-          try {
-            const alertChannelVariable = context.lookupFriendAlertChannel(alertChannelId)
-            const id = context.importFriendVariable(alertChannelVariable, genfile)
-            builder.value(id)
-          } catch {
-            builder.value(valueForAlertChannelFromId(
-              genfile,
-              alertChannelId,
-              context.referencedName('alert-channel', alertChannelId),
-            ))
-          }
-        }
+        builder.value(valueForAlertChannelReference(genfile, alertChannelId, context))
       }
     })
   }
@@ -370,7 +362,7 @@ export function buildCheckProps (
   if (!omitted.has('retryStrategy')) {
     builder.value('retryStrategy', valueForRetryStrategy(
       genfile,
-      resource.retryStrategy,
+      options.includeRetryOnlyOn ? resource.retryStrategy : withoutOnlyOn(resource.retryStrategy),
       context.spelledOutUnder('retryStrategy'),
     ))
   }

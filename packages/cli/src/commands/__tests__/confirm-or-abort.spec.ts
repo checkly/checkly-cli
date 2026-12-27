@@ -309,6 +309,27 @@ describe('confirmOrAbort with alternatives', () => {
     expect(ctx.exit).not.toHaveBeenCalled()
   })
 
+  it('titles the apply choice and starts on it when the command says so', async () => {
+    vi.mocked(prompts).mockResolvedValue({ action: 'apply' })
+    const ctx = createMockCommand()
+    const startingOnApply: CommandPreview = {
+      ...withAlternative,
+      terminal: { ...withAlternative.terminal!, applyTitle: 'Yes, deploy', initialChoice: 'apply' },
+    }
+
+    await AuthCommand.prototype.confirmOrAbort.call(ctx as any, startingOnApply, { force: false })
+
+    expect(vi.mocked(prompts).mock.calls[0][0]).toMatchObject({
+      choices: [
+        { title: 'Yes, deploy', value: 'apply' },
+        { title: 'Do the other thing', value: 'alternative:0' },
+        { title: 'Cancel', value: 'cancel' },
+      ],
+      initial: 0,
+    })
+    expect(ctx.exit).not.toHaveBeenCalled()
+  })
+
   it('runs the chosen alternative and then ends the command without applying', async () => {
     vi.mocked(prompts).mockResolvedValue({ action: 'alternative:0' })
     const ctx = createMockCommand()

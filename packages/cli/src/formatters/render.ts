@@ -1,5 +1,6 @@
 import chalk from 'chalk'
 import stringWidth from 'string-width'
+import { shellQuote } from '../services/shell.js'
 
 export type OutputFormat = 'terminal' | 'md'
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
@@ -62,7 +63,8 @@ export function timeAgo (dateStr: string): string {
   const now = Date.now()
   const then = new Date(dateStr).getTime()
   const diffMs = now - then
-  const diffSec = Math.floor(diffMs / 1000)
+  // Not negative when the local clock is behind the server's.
+  const diffSec = Math.max(0, Math.floor(diffMs / 1000))
 
   if (diffSec < 60) return `${diffSec}s ago`
   const diffMin = Math.floor(diffSec / 60)
@@ -104,16 +106,21 @@ export function resolveResultStatus (
   return chalk.green(label)
 }
 
+/** The start of the text, without leaving half of a surrogate pair (as in emoji) at the end. */
+export function sliceText (text: string, length: number): string {
+  return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, '')
+}
+
 export function truncateError (msg: string, maxLen: number): string {
   const clean = stripAnsi(msg).replace(/\n/g, ' ').replace(/\s+/g, ' ').trim()
   if (clean.length <= maxLen) return clean
-  return clean.substring(0, maxLen - 1) + '…'
+  return sliceText(clean, maxLen - 1) + '…'
 }
 
 export function truncateSingleLine (text: string, max: number): string {
   const singleLine = text.replace(/\s+/g, ' ').trim()
   if (singleLine.length <= max) return singleLine
-  return singleLine.slice(0, max - 3) + '...'
+  return sliceText(singleLine, max - 3) + '...'
 }
 
 // --- Typed field/column definitions ---
@@ -353,4 +360,18 @@ export function renderAdaptiveTable<T> (
   )
 
   return [headerParts.join(''), ...dataRows].join('\n')
+}
+
+// A "Next page" hint for cursor-paginated list commands: `baseCommand` is the
+// shell-quoted invocation that reproduces the current page's flags.
+export function formatNextPageHint (
+  nextId: string | null, baseCommand: string, format: OutputFormat,
+): string {
+  if (nextId === null) return ''
+  const command = `${baseCommand} --cursor ${shellQuote(nextId)}`
+  if (format === 'md') {
+    const delimiter = '`'.repeat(Math.max(1, ...Array.from(command.matchAll(/`+/g), match => match[0].length + 1)))
+    return `Next page: ${delimiter}${command}${delimiter}`
+  }
+  return renderCommandHints([{ label: 'Next page', command }], { gap: 1 })
 }

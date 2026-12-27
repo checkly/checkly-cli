@@ -24,6 +24,7 @@ import {
   renderAdaptiveTable,
   truncateSingleLine,
   stripAnsi,
+  sliceText,
 } from './render.js'
 import { assertionSymbols, type AssertionLike, formatAssertionLine } from './assertion-line.js'
 import { formatStatus } from './test-sessions.js'
@@ -333,7 +334,7 @@ function formatApiResultMd (api: ApiCheckResult): string[] {
     if (response.body) {
       lines.push('')
       lines.push('```json')
-      lines.push(response.body.slice(0, 2000))
+      lines.push(sliceText(response.body, 2000))
       lines.push('```')
     }
 

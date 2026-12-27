@@ -13,6 +13,15 @@ export interface Project {
   name: string
   logicalId: string
   repoUrl?: string
+  /**
+   * Sent by a deploy only: the project's base path (the folder a check's
+   * stored script paths and a Playwright check suite's working directory are
+   * relative to) relative to the git repository root, with posix separators,
+   * `''` for the root. Absent outside a git repository, when the base path
+   * lies outside the repository, or when an API refused the field; omitted,
+   * the backend clears it and Export to Code infers the folder.
+   */
+  basePath?: string
 }
 
 type ProjectResponse = Project & { id: string, created_at: string }
@@ -51,7 +60,8 @@ export interface DiffChange {
   /**
    * `unmanaged` marks an alert channel or private location attached to this
    * project's check or group from outside the project: reported on the resource
-   * it belongs to, and only deleted with `--prune-unmanaged-relations`.
+   * it belongs to. The deploy deletes it only when the plan holds a pruned
+   * entry for it (a `DELETE` relation entry with `origin: 'unmanaged'`).
    */
   origin: 'code' | 'remote' | 'both' | 'unmanaged'
   before?: unknown
@@ -102,6 +112,14 @@ export interface DiffEntry extends Change {
    * listing it separately.
    */
   foldedInto?: { type: string, logicalId: string }
+  /**
+   * Set on the entry of a reference: a resource the project points at by id
+   * (`AlertChannel.fromId()`, `CheckGroupV2.fromId()` and the like, sent
+   * with `member: false`), which the deploy never writes or deletes. A
+   * DELETE or DETACH of such an entry drops only the project's reference;
+   * the resource stays in Checkly. Absent from an API that predates it.
+   */
+  member?: false
   /** The file Checkly has recorded for the resource, or null if none. */
   sourceFile?: string | null
   /**
@@ -159,11 +177,43 @@ export interface ProjectPreviewResponse {
   planToken: string
   diff: DiffEntry[]
   /**
-   * Under `detail: 'full'`: the status pages the maintenance windows' `before`
-   * payloads link (`status-page`, with the payload `{ id, name, version }`),
-   * so a rendering refers to each with the class of its version.
+   * Under `detail: 'full'`, the account data the plan refers to, one entry
+   * per resource of each requested type (absent from an API that predates a
+   * type):
+   * - `status-page`: the pages the maintenance windows' `before` payloads
+   *   link, payload `{ id, name, version }`, so a rendering refers to each
+   *   with the class of its version;
+   * - `alert-channel`: the channels the plan names by id, payload
+   *   `{ id, name }` with the name Checkly shows for the channel;
+   * - `private-location`: the locations the plan names by id, payload
+   *   `{ id, name, slugName }`.
    */
   auxiliary?: AuxiliaryResourceSync[]
+  /**
+   * The checks the deploy would leave with no location at all, because the
+   * plan prunes the private locations they run from; absent when there are
+   * none, and from an API that predates the check. Checkly refuses to deploy
+   * such a plan.
+   */
+  stranded?: StrandedCheck[]
+}
+
+/**
+ * A check a deploy would leave with no location. A check of the project is
+ * named by its logical id; one outside the project (a member of one of its
+ * groups) by its name and id. Private locations are named by their slug, or
+ * their id without one.
+ */
+export interface StrandedCheck {
+  /** `check`. */
+  type: string
+  logicalId?: string
+  physicalId?: string
+  name?: string
+  /** The pruned private locations that were the check's own. */
+  privateLocations: string[]
+  /** The check's group, when the group's pruned private locations are what the check would run from. */
+  group?: { logicalId: string, privateLocations: string[] }
 }
 
 export interface ResourceSync {
@@ -187,6 +237,39 @@ export interface DeployResourceSync extends ResourceSync {
    * importing file, so the backend should verify before editing.
    */
   sourceFile?: string
+  /**
+   * The variable the user's code binds the construct to: for a
+   * referenceable construct (an alert channel, a group, a private location,
+   * a status page, service or component), for code Checkly generates to
+   * refer to it by; for a check, dashboard, maintenance window or status page
+   * automation rule, for code Checkly generates to declare it under. Absent
+   * when the construct has none, or outside a git repository. Unlike `sourceFile`,
+   * an absent value tells Checkly the construct has no variable.
+   */
+  constructVariable?: DeployConstructVariable
+}
+
+/** A construct's variable as the deploy envelope carries it (`DeployResourceSync.constructVariable`). */
+export interface DeployConstructVariable {
+  /** A JavaScript identifier: the export name for `named`, else the variable's own name. */
+  name: string
+  /**
+   * The file that exports the variable (`named`, `default`) or declares it
+   * (`local`), relative to the git repository root with posix separators.
+   */
+  file: string
+  /**
+   * How other files reach it: import `name`, import the default export, or
+   * not at all. The one declaration of the kinds the CLI uses.
+   */
+  kind: 'named' | 'default' | 'local'
+  /**
+   * For `named` only, and only when it differs from `name`: the variable
+   * the exporting file itself binds the construct to
+   * (`const backendGroup = …; export { backendGroup as backend }`). Code in
+   * that file refers to the construct by `local`, other files import `name`.
+   */
+  local?: string
 }
 
 export interface AlertChannelFriendResource {
@@ -463,8 +546,8 @@ export class ProjectPlanSupersededError extends ProjectPlanStaleError {
 }
 
 /**
- * The preview could not be computed because another operation is holding the
- * project. Transient: the operation holding it finishes.
+ * There is no preview to work with: another operation is holding the project
+ * (transient: it finishes), or the answer was not a plan.
  */
 export class ProjectPreviewUnavailableError extends Error {
   constructor (message: string, options?: ErrorOptions) {
@@ -671,7 +754,7 @@ class Projects extends RestResource {
    *
    * @throws {ProjectPreviewNotSupportedError} If the API has no preview endpoint.
    * @throws {ProjectPlanDisabledError} If the API has deploy plans switched off.
-   * @throws {ProjectPreviewUnavailableError} If the project stayed busy.
+   * @throws {ProjectPreviewUnavailableError} If the project stayed busy, or the answer has no list of changes.
    */
   async preview (
     resources: ProjectSync,
@@ -689,6 +772,11 @@ class Projects extends RestResource {
     } = {},
   ): Promise<ProjectPreviewResponse> {
     const query = new URLSearchParams({ detail })
+    // The code owns a check's or group's whole set of private locations, so
+    // the plan removes the assignments the code doesn't declare. The deploy
+    // asks for the same pruning (see submitDeployment): the plan token covers
+    // the flag, so a preview and the deploy applying it must agree. An API
+    // that does not know the flag refuses the request.
     // Only sent when opted in, like deploy's: false is the default and the
     // endpoint's contract is easier to keep stable if the CLI omits defaults.
     if (preserveResources) {
@@ -697,10 +785,15 @@ class Projects extends RestResource {
     if (pruneRelations) {
       query.set('pruneRelations', 'true')
     }
+    query.set('prunePrivateLocations', 'true')
     // The deployed side a full preview renders refers to the status pages its
     // maintenance windows link; their versions pick the construct to name them by.
+    // The alert channels and private locations it refers to by id come with
+    // their names, which code written from the preview shows beside `fromId()`.
     if (detail === 'full') {
-      query.set('auxiliaryTypes', 'status-page')
+      for (const type of ['status-page', 'alert-channel', 'private-location']) {
+        query.append('auxiliaryTypes', type)
+      }
     }
 
     for (let attempt = 1; ; attempt++) {
@@ -710,6 +803,12 @@ class Projects extends RestResource {
           resources,
           { transformRequest: compressJSONPayload },
         )
+        // Something other than the preview endpoint can answer with a 200, a
+        // proxy in between for one. Every caller reads the changes, so an
+        // answer without them is no plan, least of all an empty one.
+        if (!Array.isArray(data?.diff)) {
+          throw new ProjectPreviewUnavailableError('The Checkly API answered without a list of changes.')
+        }
         return data
       } catch (err) {
         if (err instanceof NotFoundError) {
@@ -779,7 +878,8 @@ class Projects extends RestResource {
        * Apply a plan: compare every resource with what was last deployed and
        * with its current state, and write only the ones that differ. Without
        * it the deploy writes every resource. `pruneRelations` and `planToken`
-       * are refused by the API unless this is set.
+       * are refused by the API unless this is set. A planned deploy also
+       * removes the private location assignments the code does not declare.
        */
       plan?: boolean
       /**
@@ -913,21 +1013,36 @@ class Projects extends RestResource {
     const preserveParam = preserveResources ? '&preserveResources=true' : ''
     const planParam = plan ? '&plan=true' : ''
     const pruneParam = pruneRelations ? '&pruneRelations=true' : ''
+    // The code owns a check's or group's whole set of private locations, so a
+    // planned deploy asks the API to remove the assignments the code doesn't
+    // declare, as every preview does. The API refuses the flag without a plan,
+    // and an API that does not know it refuses the request, so an unplanned
+    // deploy leaves it out.
+    const prunePrivateLocationsParam = plan ? '&prunePrivateLocations=true' : ''
     const tokenParam = planToken ? `&planToken=${encodeURIComponent(planToken)}` : ''
     const { data } = await this.api.post<ProjectDeployResponse | ProjectDeployment>(
       `/v1/projects/deploy?dryRun=${dryRun}&scheduleOnDeploy=${scheduleOnDeploy}`
-      + `${scopeParam}${thresholdParam}${minFrequencyParam}${preserveParam}${planParam}${pruneParam}${tokenParam}`,
+      + `${scopeParam}${thresholdParam}${minFrequencyParam}${preserveParam}${planParam}${pruneParam}`
+      + `${prunePrivateLocationsParam}${tokenParam}`,
       resources,
       { transformRequest: compressJSONPayload },
     )
 
-    // A dry run responds synchronously with the preview diff.
+    // A dry run responds synchronously with the preview diff. Without one, the
+    // answer is not a dry run's (see `preview`), and must not read as an empty one.
     if (dryRun) {
-      return { data: data as ProjectDeployResponse }
+      const result = data as ProjectDeployResponse
+      if (!Array.isArray(result?.diff)) {
+        throw new Error('The Checkly API answered without a list of changes.')
+      }
+      return { data: result }
     }
 
     // A real deploy responds with a deployment to follow to completion.
     const deployment = data as ProjectDeployment
+    if (!deployment?.id) {
+      throw new Error('The Checkly API answered without a deployment to follow.')
+    }
     const completed = await this.streamDeploymentEvents(resources.project.logicalId, deployment.id, { onProgress })
 
     if (completed.status === 'CANCELLED') {

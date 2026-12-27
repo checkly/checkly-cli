@@ -7,6 +7,7 @@ import { CheckConfigDefaults } from '../services/checkly-config-loader.js'
 import { type EngineDetectionResult } from '../services/engine-detector.js'
 import { Parser } from '../services/check-parser/parser.js'
 import { Construct } from './construct.js'
+import { sessionAccount } from './session-account.js'
 import { PrivateLocationApi } from '../rest/private-locations.js'
 import type { Account } from '../rest/accounts.js'
 import {
@@ -129,7 +130,14 @@ export class Session {
    * The authenticated account, for constructs that validate against it.
    * Undefined when the command does not authenticate.
    */
-  static account?: Account
+  static get account (): Account | undefined {
+    return sessionAccount.current
+  }
+
+  static set account (account: Account | undefined) {
+    sessionAccount.current = account
+  }
+
   static privateLocations: PrivateLocationApi[]
   static parsers = new Map<string, Parser>()
   static playwrightProjectBundler?: PlaywrightProjectBundler
@@ -241,6 +249,30 @@ export class Session {
     } finally {
       this.#loadingFiles--
       this.#exportSearches.splice(searchesFrom)
+    }
+  }
+
+  /**
+   * Loads a Playwright config. Playwright compiles JavaScript configs too, so
+   * one may use `import` in a `"type": "commonjs"` package, which Node refuses.
+   */
+  static async loadPlaywrightConfig<T = unknown> (filePath: string): Promise<T> {
+    try {
+      return await this.loadFile<T>(filePath)
+    } catch (err: any) {
+      // Node refuses a file with such syntax before running any of it.
+      const isModuleSyntaxError = err.cause instanceof SyntaxError
+        && /Cannot use import statement|Unexpected token 'export'/.test(err.cause.message)
+      if (path.extname(filePath) !== '.js' || !isModuleSyntaxError) {
+        throw err
+      }
+    }
+
+    try {
+      const moduleExports = await new JitiFileLoader().loadFile<any>(filePath)
+      return moduleExports?.default ?? moduleExports
+    } catch (err: any) {
+      throw new Error(`Error loading file '${filePath}'\n${err.stack}`, { cause: err })
     }
   }
 

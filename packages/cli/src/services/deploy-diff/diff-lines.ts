@@ -51,11 +51,36 @@ export interface DiffLinesOptions {
    * construct's `new ApiCheck('api', {`. Off by default.
    */
   keepFirstLine?: boolean
+  /**
+   * End with a hunk boundary when the text goes on past the last hunk, so
+   * that a diff of part of a text does not read as the whole of it: the
+   * closing lines of a construct left out read as left out, not as missing.
+   * Off by default.
+   */
+  gapAtEnd?: boolean
+  /**
+   * Leave out the leading context lines of a hunk, below a gap, that hold
+   * only brackets, commas or nothing (see {@link STRUCTURAL}), so that a
+   * hunk does not open with the closing `],` of a property it does not
+   * show. Off by default.
+   */
+  openOnContent?: boolean
+  /**
+   * Lines of `after`, by index, that hold something the other text has too
+   * but that is to be pointed out all the same: such a line is a `kept`
+   * line rather than context, and is shown like a change. A line in the set
+   * that the comparison finds added stays an addition. See
+   * {@link addedLineIndexes} for finding them.
+   */
+  kept?: ReadonlySet<number>
 }
 
-/** One line of the edit script: kept on both sides, or on one side only. */
+/**
+ * One line of the edit script: kept on both sides, or on one side only. A
+ * `kept` line is context that is shown like a change (see `DiffLinesOptions.kept`).
+ */
 interface Edit {
-  kind: 'context' | 'remove' | 'add'
+  kind: 'context' | 'remove' | 'add' | 'kept'
   line: string
 }
 
@@ -307,6 +332,8 @@ function pairSpans (removed: string[], added: string[]): Edit[] {
 
 interface Hunk {
   edits: Edit[]
+  /** The index of the hunk's last edit in the edit script. */
+  to: number
 }
 
 /**
@@ -316,7 +343,7 @@ interface Hunk {
  * repeating the same lines under two headers. With `keepFirstLine` the first
  * line starts out as a range of its own, which a change near it absorbs.
  */
-function toHunks (edits: Edit[], context: number, keepFirstLine = false): Hunk[] {
+function toHunks (edits: Edit[], context: number, keepFirstLine = false, openOnContent = false): Hunk[] {
   const ranges: Array<[number, number]> = keepFirstLine && edits.length > 0 ? [[0, 0]] : []
   edits.forEach((edit, index) => {
     if (edit.kind === 'context') {
@@ -331,13 +358,52 @@ function toHunks (edits: Edit[], context: number, keepFirstLine = false): Hunk[]
       ranges.push([from, to])
     }
   })
-  return ranges.map(([from, to]) => ({ edits: edits.slice(from, to + 1) }))
+  return ranges.map(([from, to]) => {
+    // Only below a gap: a hunk that starts at the first line shows the text's start.
+    const bracketsOnly = (edit: Edit) => edit.kind === 'context' && STRUCTURAL.test(edit.line)
+    while (openOnContent && from > 0 && from < to && bracketsOnly(edits[from])) {
+      from += 1
+    }
+    return { edits: edits.slice(from, to + 1), to }
+  })
 }
 
 /** One line of a diff: a hunk boundary (with no text of its own), or a line of either side. */
 export interface DiffLine {
-  kind: 'context' | 'add' | 'remove' | 'hunk'
+  kind: 'context' | 'add' | 'remove' | 'kept' | 'hunk'
   text: string
+}
+
+/**
+ * The indexes of the lines of `after` that `before` does not have, aligned
+ * the way {@link diffLines} aligns the source of an object literal (with
+ * `pairProperties`). For the `kept` option: the lines a text gains when
+ * something is added to it. Undefined when the texts are too large to
+ * compare.
+ */
+export function addedLineIndexes (before: string, after: string): Set<number> | undefined {
+  const beforeLines = toLines(before)
+  const afterLines = toLines(after)
+  if (beforeLines.length > DEFAULT_MAX_LINES || afterLines.length > DEFAULT_MAX_LINES) {
+    return undefined
+  }
+  const edits = editScript(beforeLines, afterLines, false)
+  if (edits === undefined) {
+    return undefined
+  }
+  const added = new Set<number>()
+  // Every line of `after` is a context or an added line, in its own order,
+  // whatever order the pairing gives the lines of `before`.
+  let index = 0
+  for (const edit of pairProperties(edits)) {
+    if (edit.kind === 'add') {
+      added.add(index)
+    }
+    if (edit.kind !== 'remove') {
+      index += 1
+    }
+  }
+  return added
 }
 
 /**
@@ -372,9 +438,12 @@ export function diffLines (
     maxLines = DEFAULT_MAX_LINES,
     pairProperties: byProperty = false,
     keepFirstLine = false,
+    gapAtEnd = false,
+    openOnContent = false,
+    kept,
   } = options
 
-  if (before === after) {
+  if (before === after && (kept === undefined || kept.size === 0)) {
     return []
   }
 
@@ -389,7 +458,18 @@ export function diffLines (
     return undefined
   }
 
-  const hunks = toHunks(byProperty ? pairProperties(edits) : edits, context, keepFirstLine)
+  const paired = byProperty ? pairProperties(edits) : edits
+  // Every line of `after` is a context or an added line, in its own order.
+  let afterIndex = 0
+  const marked = paired.map(edit => {
+    if (edit.kind === 'remove') {
+      return edit
+    }
+    const index = afterIndex
+    afterIndex += 1
+    return edit.kind === 'context' && kept?.has(index) === true ? { ...edit, kind: 'kept' as const } : edit
+  })
+  const hunks = toHunks(marked, context, keepFirstLine, openOnContent)
   if (!hunks.some(hunk => hunk.edits.some(edit => edit.kind !== 'context'))) {
     // The texts differ only by the trailing newline that `toLines` dropped.
     return []
@@ -401,6 +481,9 @@ export function diffLines (
     for (const edit of hunk.edits) {
       lines.push({ kind: edit.kind, text: edit.line })
     }
+  }
+  if (gapAtEnd && hunks[hunks.length - 1].to < marked.length - 1) {
+    lines.push({ kind: 'hunk', text: '' })
   }
   return lines
 }

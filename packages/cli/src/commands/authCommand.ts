@@ -1,12 +1,11 @@
 import { BaseCommand } from './baseCommand.js'
 import * as api from '../rest/api.js'
 import { Account } from '../rest/accounts.js'
-import { Session } from '../constructs/session.js'
+import { sessionAccount } from '../constructs/session-account.js'
 import { Diagnostics } from '../constructs/diagnostics.js'
 import { canLogInInline, detectCliMode } from '../helpers/cli-mode.js'
 import config from '../services/config.js'
 import { shellJoin } from '../services/shell.js'
-import Login from './login.js'
 import type { Project } from '../constructs/project.js'
 import type { CommandPreview } from '../helpers/command-preview.js'
 import { formatPreviewForAgent, formatPreviewForTerminal } from '../helpers/command-preview.js'
@@ -49,6 +48,9 @@ async function loginInlineIfNeeded (command: BaseCommand): Promise<boolean> {
     command.logToStderr('No Checkly credentials found. Let\'s log in first.\n')
   }
 
+  // Loaded only here: login imports every construct, which no other
+  // command should pay for on startup.
+  const { default: Login } = await import('./login.js')
   const ok = await new Login([], command.config).login({ inline: true, command: commandLine(command) })
   if (!ok) {
     return command.exit(1)
@@ -110,8 +112,8 @@ export abstract class AuthCommand extends BaseCommand {
     this.#account = await api.validateAuthentication()
     config.pinEnvironment()
     // Constructs validate against account-specific limits and have no access to
-    // the command instance.
-    Session.account = this.#account
+    // the command instance. They read this as `Session.account`.
+    sessionAccount.current = this.#account
   }
 
   protected async validateProject (
@@ -192,10 +194,10 @@ export abstract class AuthCommand extends BaseCommand {
       }
 
       // With something else on offer, the yes/no question becomes a list. The
-      // cursor starts on Cancel, so Enter alone applies nothing — as the
-      // confirm's default of No did.
+      // cursor starts on Cancel unless the command says otherwise, so Enter
+      // alone applies nothing — as the confirm's default of No did.
       const choices = [
-        { title: 'Yes, apply these changes', value: 'apply' },
+        { title: preview.terminal?.applyTitle ?? 'Yes, apply these changes', value: 'apply' },
         ...alternatives.map((alternative, index) => ({ title: alternative.title, value: `alternative:${index}` })),
         { title: 'Cancel', value: 'cancel' },
       ]
@@ -204,7 +206,7 @@ export abstract class AuthCommand extends BaseCommand {
         type: 'select',
         message: question,
         choices,
-        initial: choices.length - 1,
+        initial: preview.terminal?.initialChoice === 'apply' ? 0 : choices.length - 1,
       })
       if (action === 'apply') {
         return

@@ -57,7 +57,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   delete process.env.CHECKLY_SKIP_AUTH
   baseInitSpy = vi.spyOn(BaseCommand.prototype, 'init').mockResolvedValue(undefined)
-  vi.mocked(Login).mockImplementation(() => loginInstance as any)
+  vi.mocked(Login).mockImplementation(function () {
+    return loginInstance as any
+  })
   loginInstance.login.mockResolvedValue(true)
   vi.mocked(api.validateAuthentication).mockResolvedValue({ id: 'acc-1', name: 'Acme', features: [] } as any)
   vi.mocked(config.hasValidCredentials).mockReturnValue(false)

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { AlertChannel } from '../../../constructs/alert-channel.js'
 import { ApiCheck } from '../../../constructs/api-check.js'
 import { RetryStrategyBuilder } from '../../../constructs/retry-strategy.js'
 import { CheckGroupV2 } from '../../../constructs/check-group-v2.js'
@@ -16,7 +17,7 @@ import { Session } from '../../../constructs/session.js'
 import { StatusPage } from '../../../constructs/status-page.js'
 import { StatusPageService } from '../../../constructs/status-page-service.js'
 import { StatusPageV3 } from '../../../constructs/status-page-v3.js'
-import type { AuxiliaryResourceSync, DiffEntry, ResourceSync } from '../../../rest/projects.js'
+import type { AuxiliaryResourceSync, DiffChange, DiffEntry, ResourceSync } from '../../../rest/projects.js'
 import { idKey, physicalIdsFromPlan } from '../import-shape.js'
 import { renderResourceDiff, type RenderedLine } from '../render.js'
 import { isShapeChangePath } from '../shape-changes.js'
@@ -109,6 +110,7 @@ function plain (lines: RenderedLine[]): string[] {
     switch (line.kind) {
       case 'add': return `+${line.text}`
       case 'remove': return `-${line.text}`
+      case 'kept': return `!${line.text}`
       case 'context': return ` ${line.text}`
       case 'nested': return `  ${plain([line.line])[0]}`
       case 'hunk': return '@@'
@@ -121,7 +123,6 @@ function render (
   entry: DiffEntry,
   local: ResourceSync[],
   extra: DiffEntry[] = [],
-  pruneRelations = false,
   auxiliary?: AuxiliaryResourceSync[],
 ) {
   const diff = plan(entry, ...extra)
@@ -132,7 +133,6 @@ function render (
     diff,
     project,
     ids: physicalIdsFromPlan(diff, local),
-    pruneRelations,
     auxiliary,
   }))
 }
@@ -387,7 +387,6 @@ describe('renderResourceDiff', () => {
         diff,
         project,
         ids: physicalIdsFromPlan(diff, local),
-        pruneRelations: false,
         spelledOut,
       }))
     }
@@ -441,7 +440,6 @@ describe('renderResourceDiff', () => {
         diff,
         project,
         ids: physicalIdsFromPlan(diff, local),
-        pruneRelations: false,
         spelledOut: new Set(['muted', 'request', 'request.headers', 'request.headers[x-a].locked']),
       }))
       expect(lines.filter(line => line.startsWith('+') || line.startsWith('-'))).toEqual([
@@ -478,7 +476,6 @@ describe('renderResourceDiff', () => {
         diff,
         project,
         ids: physicalIdsFromPlan(diff, local),
-        pruneRelations: false,
         variableNames,
       }))
     }
@@ -530,7 +527,6 @@ describe('renderResourceDiff', () => {
         diff,
         project,
         ids: physicalIdsFromPlan(diff, local),
-        pruneRelations: false,
         variableNames: new Map([[idKey('check-group', 'grp'), 'websiteTeam']]),
       }))
       expect(lines).toContain(' export const websiteTeam = new CheckGroupV2(\'grp\', {')
@@ -567,7 +563,6 @@ describe('renderResourceDiff', () => {
         diff: [entry],
         project,
         ids: physicalIdsFromPlan([entry], local),
-        pruneRelations: false,
         variableNames: variableNames && new Map([[idKey('check-group', 'website'), 'websiteGroup']]),
       }))
       expect(lines).toContain(` export const ${expected} = new CheckGroupV2('website', {`)
@@ -1246,7 +1241,121 @@ describe('renderResourceDiff', () => {
     )).toEqual(['/name: "API" -> "New"'])
   })
 
-  it('keeps an unmanaged subscription on both sides, and drops it under --prune-unmanaged-relations', () => {
+  it('keeps an unmanaged private location on both sides, and removes it when the plan prunes it', () => {
+    const { local } = scenario()
+    const entry: DiffEntry = {
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UNCHANGED',
+      changes: [{ path: '/privateLocations/x', origin: 'unmanaged', before: { privateLocation: { $id: 'pl-1' } } }],
+      before: deployed({
+        alertChannelSubscriptions: [{ id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true }],
+        privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-1', checkId: 'check-uuid' }],
+      }),
+      redactions: [],
+    }
+    const sides = (lines: string[]) => lines.filter(line => line.startsWith('-') || line.startsWith('+'))
+    const kept = render(entry, local)
+    expect(sides(kept)).toEqual([])
+    expect(kept).toContain('!    PrivateLocation.fromId(\'pl-1\'),')
+    const pruned = render(entry, local, [{
+      type: 'private-location-check-assignment',
+      logicalId: 'unmanaged:pa1',
+      physicalId: 'pa1',
+      action: 'DELETE',
+      origin: 'unmanaged',
+      foldedInto: { type: 'check', logicalId: 'api' },
+    }])
+    expect(sides(pruned)).toEqual(['-  privateLocations: [', '-    PrivateLocation.fromId(\'pl-1\'),', '-  ],'])
+  })
+
+  it('spells a private location by the slug the preview names, as pull writes it', () => {
+    const { local } = scenario()
+    const entry: DiffEntry = {
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UNCHANGED',
+      changes: [{ path: '/privateLocations/x', origin: 'unmanaged', before: { privateLocation: { $id: 'pl-1' } } }],
+      before: deployed({
+        alertChannelSubscriptions: [{ id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true }],
+        privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-1', checkId: 'check-uuid' }],
+      }),
+      redactions: [],
+    }
+    const auxiliary: AuxiliaryResourceSync[] = [
+      { type: 'private-location', physicalId: 'pl-1', payload: { id: 'pl-1', name: 'Basement', slugName: 'basement' } },
+    ]
+    expect(render(entry, local, [], auxiliary)).toContain('!    \'basement\',')
+  })
+
+  it('spells a private location the code holds as a fromId() variable by that variable, before its slug', () => {
+    const { local } = scenario()
+    const location = PrivateLocation.fromId('pl-1')
+    local.push({ type: 'private-location', logicalId: location.logicalId, physicalId: 'pl-1', member: false, payload: null })
+    const entry: DiffEntry = {
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UNCHANGED',
+      changes: [{ path: '/privateLocations/x', origin: 'unmanaged', before: { privateLocation: { $id: 'pl-1' } } }],
+      before: deployed({
+        alertChannelSubscriptions: [{ id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true }],
+        privateLocationAssignments: [{ id: 'pa1', privateLocationId: 'pl-1', checkId: 'check-uuid' }],
+      }),
+      redactions: [],
+    }
+    const diff = plan(entry)
+    const lines = plain(renderResourceDiff({
+      entry,
+      local: local.find(resource => resource.logicalId === 'api'),
+      localResources: local,
+      diff,
+      project,
+      ids: physicalIdsFromPlan(diff, local),
+      variableNames: new Map([[idKey('private-location', location.logicalId), 'atticLocation']]),
+      auxiliary: [
+        { type: 'private-location', physicalId: 'pl-1', payload: { id: 'pl-1', name: 'Attic', slugName: 'attic' } },
+      ],
+    }))
+    expect(lines).toContain('!    atticLocation,')
+    expect(lines.join('\n')).not.toContain('\'attic\'')
+  })
+
+  it('spells an alert channel the code holds as a fromId() variable by that variable', () => {
+    const { local } = scenario()
+    const channel = AlertChannel.fromId(99)
+    local.push({ type: 'alert-channel', logicalId: channel.logicalId, physicalId: 99, member: false, payload: null })
+    const entry: DiffEntry = {
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UNCHANGED',
+      changes: [{ path: '/alertChannels/x', origin: 'unmanaged', before: { alertChannel: { $id: 99 } } }],
+      before: deployed({
+        alertChannelSubscriptions: [
+          { id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true },
+          { id: 2, alertChannelId: 99, checkId: 'check-uuid', activated: true },
+        ],
+      }),
+      redactions: [],
+    }
+    const diff = plan(entry)
+    const lines = plain(renderResourceDiff({
+      entry,
+      local: local.find(resource => resource.logicalId === 'api'),
+      localResources: local,
+      diff,
+      project,
+      ids: physicalIdsFromPlan(diff, local),
+      variableNames: new Map([[idKey('alert-channel', channel.logicalId), 'onCall']]),
+    }))
+    expect(lines).toContain('!    onCall,')
+    expect(lines.join('\n')).not.toContain('fromId(99)')
+  })
+
+  it('keeps an unmanaged subscription on both sides, and drops it when the plan prunes it', () => {
     const { local } = scenario()
     const entry: DiffEntry = {
       type: 'check',
@@ -1266,13 +1375,301 @@ describe('renderResourceDiff', () => {
       redactions: [],
     }
     // Kept: both sides carry it, so the renderings agree and nothing about
-    // the channel is a changed line.
+    // the channel is a changed line. It is pointed out, and the change the
+    // renderings cannot show is still named after it.
     const kept = render(entry, local)
     expect(kept.filter(line => line.startsWith('-') || line.startsWith('+'))).toEqual([])
+    expect(kept).toContain('!    AlertChannel.fromId(99),')
+    expect(kept.at(-1)).toMatch(/^\/name: /)
+    expect(kept.join('\n')).not.toContain('alertChannels/x')
     const pruned = render(entry, local, [
       { type: 'alert-channel-subscription', logicalId: 'unmanaged/check/api/2', physicalId: 2, action: 'DELETE', origin: 'unmanaged', foldedInto: { type: 'check', logicalId: 'api' } },
-    ], true).join('\n')
+    ]).join('\n')
     expect(pruned).toContain('-    AlertChannel.fromId(99)')
+  })
+
+  it('shows a kept subscription after the code\'s own, as pull would write it, whatever its id', () => {
+    const { local } = scenario()
+    const entry: DiffEntry = {
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UNCHANGED',
+      changes: [{ path: '/alertChannels/x', origin: 'unmanaged', before: { alertChannel: { $id: '5' }, activated: true } }],
+      before: deployed({
+        alertChannelSubscriptions: [
+          { id: 2, alertChannelId: 5, checkId: 'check-uuid', activated: true },
+          { id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true },
+        ],
+      }),
+      redactions: [],
+    }
+    const lines = render(entry, local)
+    // Channel 5 sorts before the code's channel 7, yet follows it, and
+    // neither reads as moved.
+    expect(lines.filter(line => line.startsWith('-') || line.startsWith('+'))).toEqual([])
+    const list = lines.slice(lines.findIndex(line => line.includes('alertChannels: [')))
+    expect(list.slice(0, 4)).toEqual([
+      '   alertChannels: [',
+      '     emailAlert,',
+      '!    AlertChannel.fromId(5),',
+      '   ],',
+    ])
+  })
+
+  describe('the construct\'s first line, as the code declares it', () => {
+    const checkEntry: DiffEntry = {
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UPDATE',
+      changes: [{ path: '/muted', origin: 'code', before: false, after: true }],
+      before: deployed({ muted: false }),
+      redactions: [],
+    }
+
+    /** The check's diff, its construct opened with `declaredAs`. */
+    function renderCheck (declaredAs: string | undefined) {
+      const { local } = scenario({ muted: true })
+      const diff = plan(checkEntry)
+      return plain(renderResourceDiff({
+        entry: checkEntry,
+        local: local.find(resource => resource.type === 'check'),
+        localResources: local,
+        diff,
+        project,
+        ids: physicalIdsFromPlan(diff, local),
+        declaredAs,
+      }))
+    }
+
+    it.each([
+      ['an exported variable', 'export const homepageApi = ', ' export const homepageApi = new ApiCheck(\'api\', {'],
+      ['a variable the file does not export', 'const homepageApi = ', ' const homepageApi = new ApiCheck(\'api\', {'],
+      ['a let', 'let homepageApi = ', ' let homepageApi = new ApiCheck(\'api\', {'],
+      ['a typed variable', 'export const homepageApi: ApiCheck = ', ' export const homepageApi: ApiCheck = new ApiCheck(\'api\', {'],
+      ['the default export', 'export default ', ' export default new ApiCheck(\'api\', {'],
+      ['a bare call', '', ' new ApiCheck(\'api\', {'],
+      // A declaration that cannot be found keeps the codegen's line.
+      ['nothing known', undefined, ' new ApiCheck(\'api\', {'],
+    ])('opens a check declared as %s with that declaration, on both sides alike', (_case, declaredAs, first) => {
+      const lines = renderCheck(declaredAs)
+      expect(lines.slice(0, 2)).toEqual(['@@', first])
+      // The opening line is context: only the changed property differs.
+      expect(lines.filter(line => line.startsWith('+') || line.startsWith('-'))).toEqual(['+  muted: true,'])
+    })
+
+    const channelEntry: DiffEntry = {
+      type: 'alert-channel',
+      logicalId: 'email',
+      physicalId: 7,
+      action: 'UPDATE',
+      changes: [{ path: '/sendDegraded', origin: 'code', before: false, after: true }],
+      before: {
+        id: 7,
+        type: 'EMAIL',
+        config: { address: 'ops@example.com' },
+        sendRecovery: true,
+        sendFailure: true,
+        sendDegraded: false,
+        sslExpiry: false,
+        sslExpiryThreshold: 30,
+      },
+      redactions: [],
+    }
+
+    function renderChannel (declaredAs: string | undefined, variableNames?: Map<string, string>) {
+      const channel = new EmailAlertChannel('email', { address: 'ops@example.com', sendDegraded: true })
+      const local: ResourceSync[] = [{ type: 'alert-channel', logicalId: 'email', member: true, payload: channel.synthesize() }]
+      return plain(renderResourceDiff({
+        entry: channelEntry,
+        local: local[0],
+        localResources: local,
+        diff: [channelEntry],
+        project,
+        ids: physicalIdsFromPlan([channelEntry], local),
+        variableNames,
+        declaredAs,
+      }))
+    }
+
+    it.each([
+      ['a bare call', '', new Map([[idKey('alert-channel', 'email'), 'teamEmail']]), ' new EmailAlertChannel(\'email\', {'],
+      [
+        'an exported variable',
+        'export const teamEmail = ',
+        new Map([[idKey('alert-channel', 'email'), 'teamEmail']]),
+        ' export const teamEmail = new EmailAlertChannel(\'email\', {',
+      ],
+      [
+        'a variable the file exports separately, by another name',
+        'const teamEmail = ',
+        new Map([[idKey('alert-channel', 'email'), 'onCall']]),
+        ' const teamEmail = new EmailAlertChannel(\'email\', {',
+      ],
+      // Without the declaration, the codegen's own line, exported under the name it derives.
+      ['nothing known', undefined, undefined, ' export const emailAlert = new EmailAlertChannel(\'email\', {'],
+    ])('opens an alert channel declared as %s with that declaration, on both sides alike', (
+      _case, declaredAs, variableNames, first,
+    ) => {
+      const lines = renderChannel(declaredAs, variableNames)
+      expect(lines.slice(0, 2)).toEqual(['@@', first])
+      expect(lines.filter(line => line.startsWith('+') || line.startsWith('-'))).toEqual(['+  sendDegraded: true,'])
+    })
+  })
+
+  describe('a relation changed in Checkly, folded onto its check', () => {
+    const subscribed = { alertChannel: { $ref: 'email' }, activated: true }
+    /** The check with one folded change of its own and the subscription rows Checkly holds. */
+    const folded = (change: DiffChange, rows: unknown[]): DiffEntry => ({
+      type: 'check',
+      logicalId: 'api',
+      physicalId: 'check-uuid',
+      action: 'UPDATE',
+      changes: [change],
+      before: deployed({ alertChannelSubscriptions: rows }),
+      redactions: [],
+    })
+    const changed = (lines: string[]) => lines.filter(line => line.startsWith('+') || line.startsWith('-'))
+    const restored = ['+  alertChannels: [', '+    emailAlert,', '+  ],']
+
+    it('shows a subscription removed in Checkly as the code adding it back', () => {
+      const { local } = scenario()
+      expect(changed(render(folded({ path: '/alertChannels/k1', origin: 'remote', before: subscribed }, []), local)))
+        .toEqual(restored)
+      expect(changed(render(folded({
+        path: '/alertChannels/k1', origin: 'both', after: subscribed, remote: { before: subscribed },
+      }, []), local))).toEqual(restored)
+    })
+
+    it('shows a subscription switched off in Checkly the same way, not as a listing', () => {
+      const { local } = scenario()
+      expect(changed(render(folded(
+        { path: '/alertChannels/k1', origin: 'remote', before: subscribed, after: { ...subscribed, activated: false } },
+        [{ id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: false }],
+      ), local))).toEqual(restored)
+    })
+
+    it('renders a subscription the code switches off as none', () => {
+      const { local } = scenario()
+      const switchedOff = local.map(resource => resource.type === 'alert-channel-subscription'
+        ? { ...resource, payload: { ...resource.payload as object, activated: false } }
+        : resource)
+      expect(changed(render(folded({ path: '/activated', origin: 'code' }, [
+        { id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true },
+      ]), switchedOff))).toEqual(['-  alertChannels: [', '-    emailAlert,', '-  ],'])
+    })
+
+    it('shows the subscriptions --prune-unmanaged-relations deletes removed, named as Checkly names them', () => {
+      const { local } = scenario()
+      const unmanaged = (key: string, id: number): DiffChange =>
+        ({ path: `/alertChannels/${key}`, origin: 'unmanaged', before: { alertChannel: { $id: id }, activated: true } })
+      const entry: DiffEntry = {
+        type: 'check',
+        logicalId: 'api',
+        physicalId: 'check-uuid',
+        action: 'UNCHANGED',
+        changes: [unmanaged('k5', 5), unmanaged('k6', 6)],
+        before: deployed({
+          alertChannelSubscriptions: [
+            { id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true },
+            { id: 50, alertChannelId: 5, checkId: 'check-uuid', activated: true },
+            { id: 60, alertChannelId: 6, checkId: 'check-uuid', activated: true },
+          ],
+        }),
+        redactions: [],
+      }
+      const pruned = (id: number): DiffEntry => ({
+        type: 'alert-channel-subscription',
+        logicalId: `unmanaged:${id}`,
+        physicalId: id,
+        action: 'DELETE',
+        origin: 'unmanaged',
+        foldedInto: { type: 'check', logicalId: 'api' },
+      })
+      const auxiliary: AuxiliaryResourceSync[] = [
+        { type: 'alert-channel', physicalId: 5, payload: { id: 5, name: 'Email to on-call@example.com' } },
+      ]
+      const lines = render(entry, local, [pruned(50), pruned(60)], auxiliary)
+      expect(changed(lines)).toEqual([
+        '-    AlertChannel.fromId(5), // Email to on-call@example.com',
+        '-    AlertChannel.fromId(6),',
+      ])
+      // The code's own channel stays, on both sides.
+      expect(lines).toContain('     emailAlert,')
+    })
+
+    it('points out the subscriptions the deploy keeps that the code does not declare, named as Checkly names them', () => {
+      const { local } = scenario()
+      const unmanaged = (key: string, id: number): DiffChange =>
+        ({ path: `/alertChannels/${key}`, origin: 'unmanaged', before: { alertChannel: { $id: id }, activated: true } })
+      const entry: DiffEntry = {
+        type: 'check',
+        logicalId: 'api',
+        physicalId: 'check-uuid',
+        action: 'UNCHANGED',
+        changes: [unmanaged('k5', 5), unmanaged('k6', 6)],
+        before: deployed({
+          alertChannelSubscriptions: [
+            { id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true },
+            { id: 50, alertChannelId: 5, checkId: 'check-uuid', activated: true },
+            { id: 60, alertChannelId: 6, checkId: 'check-uuid', activated: true },
+          ],
+        }),
+        redactions: [],
+      }
+      const auxiliary: AuxiliaryResourceSync[] = [
+        { type: 'alert-channel', physicalId: 5, payload: { id: 5, name: 'Email to on-call@example.com' } },
+      ]
+      const lines = render(entry, local, [], auxiliary)
+      expect(lines.filter(line => line.startsWith('!'))).toEqual([
+        '!    AlertChannel.fromId(5), // Email to on-call@example.com',
+        '!    AlertChannel.fromId(6),',
+      ])
+      expect(changed(lines)).toEqual([])
+      // The code's own channel stays, on both sides.
+      expect(lines).toContain('     emailAlert,')
+    })
+
+    it('points out a whole list the code does not have', () => {
+      const { local } = scenario({ alertChannels: [] })
+      const withoutSubscription = local.filter(resource => resource.type !== 'alert-channel-subscription')
+      const entry: DiffEntry = {
+        type: 'check',
+        logicalId: 'api',
+        physicalId: 'check-uuid',
+        action: 'UNCHANGED',
+        changes: [{ path: '/alertChannels/k7', origin: 'unmanaged', before: { alertChannel: { $id: 7 }, activated: true } }],
+        before: deployed(),
+        redactions: [],
+      }
+      const lines = render(entry, withoutSubscription)
+      // Opened by the construct's first line, as `checkly pull` shows the code.
+      expect(lines.slice(0, 2)).toEqual(['@@', ' new ApiCheck(\'api\', {'])
+      expect(lines.filter(line => line.startsWith('!'))).toEqual([
+        '!  alertChannels: [',
+        '!    emailAlert,',
+        '!  ],',
+      ])
+      expect(changed(lines)).toEqual([])
+    })
+
+    it('shows a private location removed in Checkly as the code assigning it again', () => {
+      const { local } = scenario()
+      const lines = render(folded(
+        { path: '/privateLocations/k2', origin: 'remote', before: { privateLocation: { $id: 'pl-1' } } },
+        [{ id: 1, alertChannelId: 7, checkId: 'check-uuid', activated: true }],
+      ), [
+        ...local,
+        {
+          type: 'private-location-check-assignment',
+          logicalId: 'assignment',
+          member: true,
+          payload: { privateLocationId: 'pl-1', checkId: { ref: 'api' } },
+        },
+      ])
+      expect(changed(lines)).toEqual(['+  privateLocations: [', '+    PrivateLocation.fromId(\'pl-1\'),', '+  ],'])
+    })
   })
 
   // The `alertSettings` column defaults to `{}`, which every check deployed
@@ -1321,7 +1718,6 @@ describe('renderResourceDiff', () => {
       diff: [entry],
       project,
       ids: physicalIdsFromPlan([entry], local),
-      pruneRelations: false,
     }))
 
     it('renders a rotated incident.io API key as the masked key, marked', () => {
@@ -1503,7 +1899,6 @@ describe('renderResourceDiff for a Playwright check suite', () => {
       diff: [entry],
       project,
       ids: physicalIdsFromPlan([entry], local),
-      pruneRelations: false,
     }))
   }
 
@@ -1817,7 +2212,6 @@ describe('renderResourceDiff for a maintenance window linked to a v2 status page
       },
       sent(window, [service]),
       [],
-      false,
       auxiliary,
     )
     expect(lines.join('\n')).not.toContain('could not render')
@@ -1845,7 +2239,6 @@ describe('renderResourceDiff for a maintenance window linked to a v2 status page
       },
       sent(window, [page, service]),
       [],
-      false,
       [auxiliaryPage(3)],
     )
     expect(lines).toContain(`       StatusPage.fromId('${V2_PAGE_ID}'), // Legacy`)

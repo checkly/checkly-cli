@@ -5,6 +5,18 @@ import { RETRY_STRATEGY_DEFAULTS } from './internal/retry-strategy-defaults.js'
 export type RetryStrategyResource = RetryStrategy
 
 /**
+ * The strategy without its `onlyOn` condition, for a check whose construct
+ * does not support one (`Check.supportsOnlyOnNetworkError()`). Anything
+ * other than an object (null for no retries) is returned as it is.
+ */
+export function withoutOnlyOn<T> (strategy: T): T {
+  if (strategy === null || typeof strategy !== 'object' || Array.isArray(strategy)) {
+    return strategy
+  }
+  return Object.fromEntries(Object.entries(strategy).filter(([key]) => key !== 'onlyOn')) as T
+}
+
+/**
  * @param spelledOut Options to write even when they hold the builder's
  * default: the ones the code being rewritten already spells out, so that an
  * option its author wrote down does not vanish because Checkly's value for

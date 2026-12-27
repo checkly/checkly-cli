@@ -1,4 +1,5 @@
-import type { DiffEntry } from '../rest/projects.js'
+import type { DiffEntry, StrandedCheck } from '../rest/projects.js'
+import { shellQuote } from '../services/shell.js'
 
 export type CommandClassification = {
   readOnly: boolean
@@ -23,6 +24,8 @@ export type FlagMetadata = Record<string, { setFromDefault?: boolean } | undefin
 export type CommandPlanPreview = {
   planToken: string
   diff: DiffEntry[]
+  /** The checks the plan would leave with no location, which Checkly refuses to deploy. */
+  stranded?: StrandedCheck[]
 }
 
 /**
@@ -44,6 +47,14 @@ export type CommandTerminalPreview = {
    * command without applying anything.
    */
   alternatives?: CommandAlternative[]
+  /** The choice that applies the command, when there are alternatives. `Yes, apply these changes` when left out. */
+  applyTitle?: string
+  /**
+   * The choice the list starts on, so the one Enter picks. Cancel when left
+   * out; `apply` suits a command whose apply changes nothing the user has to
+   * weigh, asked only because an alternative is on offer.
+   */
+  initialChoice?: 'apply' | 'cancel'
 }
 
 export type CommandAlternative = {
@@ -80,7 +91,7 @@ export type AgentPreviewResponse = {
 const OMITTED_FLAGS: ReadonlySet<string> = new Set(['output', 'force', 'dry-run'])
 
 /**
- * A flag value as it can appear inside the double quotes of the command this
+ * A value as it can appear inside the double quotes of the command this
  * returns. The command is meant to be run in a shell, and a value can come from
  * anywhere — a path the user typed, or a token the API returned — so a quote or
  * a backslash in one must not end the quoting and let the rest be read as shell
@@ -102,7 +113,9 @@ export function buildConfirmCommand (
 
   if (args) {
     for (const value of Object.values(args)) {
-      parts.push(String(value))
+      // Double quotes, as for the flags below: cmd.exe does not know single ones.
+      const text = String(value)
+      parts.push(shellQuote(text) === text ? text : `"${quote(text)}"`)
     }
   }
 

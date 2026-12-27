@@ -1,3 +1,5 @@
+import { pathToPosix } from './util.js'
+
 export function filterByCheckNamePattern (checkNamePattern = '', checkName: string) {
   const re = new RegExp(checkNamePattern)
   return re.test(checkName)
@@ -5,9 +7,30 @@ export function filterByCheckNamePattern (checkNamePattern = '', checkName: stri
 
 export function filterByFileNamePattern (filePatterns: Array<string> = [], path: string | undefined) {
   return !!filePatterns.find(filePattern => {
-    const re = new RegExp(filePattern)
-    return re.test(path as any)
+    return isPathOf(filePattern, path) || fileNameRegExp(filePattern)?.test(path as any)
   })
+}
+
+/** Nothing for a path such as `src/[user-id]/a.check.ts`, which is no valid regular expression. */
+function fileNameRegExp (filePattern: string): RegExp | undefined {
+  try {
+    return new RegExp(filePattern)
+  } catch (err) {
+    if (/[\\/]/.test(filePattern)) {
+      return undefined
+    }
+    throw err
+  }
+}
+
+/**
+ * Whether the pattern, read as a plain path, is the file or a directory it is
+ * in. As a regular expression, `./a.check.ts` or `[id]/a.check.ts` does not
+ * match the file of that name.
+ */
+function isPathOf (filePattern: string, path: string | undefined): boolean {
+  const plainPath = pathToPosix(filePattern).replace(/\/$/, '')
+  return path === plainPath || !!path?.startsWith(`${plainPath}/`)
 }
 
 /** The files a check can be selected by with `checkly test <file>`. */
@@ -43,4 +66,12 @@ export function filterByTags (targetTags: string[][], tags: string[] | undefined
   } else {
     return true
   }
+}
+
+/**
+ * Whether a check runs on its schedule once deployed: neither the check nor
+ * its group is deactivated. An unset `activated` means activated.
+ */
+export function filterByActivated (checkActivated: boolean | undefined, groupActivated: boolean | undefined): boolean {
+  return checkActivated !== false && groupActivated !== false
 }

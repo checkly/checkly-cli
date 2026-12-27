@@ -215,6 +215,14 @@ function isRef (value: unknown): value is { ref: string } {
   )
 }
 
+/**
+ * Whether a value is a list of JSON of the user's own (a gRPC monitor's
+ * request messages): what looks like a reference or a card in it is data,
+ * taken as it is.
+ */
+export const isUserData = (key: string | undefined, value: unknown): boolean =>
+  key === 'messages' && Array.isArray(value)
+
 function resolveRef (ids: PhysicalIds, key: string, ref: { ref: string }): string | number {
   const id = ids.get(idKey(REFERENCE_KEYS[key], ref.ref))
   if (id === undefined) {
@@ -242,6 +250,10 @@ export function substitute (value: unknown, key: string | undefined, ids: Physic
       throw new UnshapeableError(`'${key}' holds an invalid date`)
     }
     return value.toISOString()
+  }
+  if (isUserData(key, value)) {
+    // As the deploy sends it.
+    return JSON.parse(JSON.stringify(value))
   }
   if (Array.isArray(value)) {
     if (key === 'services') {
@@ -383,33 +395,149 @@ function relationTarget (payload: RelationRow): string {
  */
 function inTargetOrder (resources: Resource[]): Resource[] {
   return [...resources].sort((a, b) =>
-    relationTarget(a.payload as RelationRow).localeCompare(relationTarget(b.payload as RelationRow)),
+    compareRelationIds(relationTarget(a.payload as RelationRow), relationTarget(b.payload as RelationRow)),
   )
+}
+
+/**
+ * The order of the alert channels and private locations a list gains, by
+ * id, numbers by value (`5` before `4615`): the deploy preview shows the
+ * relations it keeps in this order after the code's own, and the write-back
+ * appends them in it, so the preview shows what `checkly pull` writes.
+ */
+export function compareRelationIds (a: string, b: string): number {
+  return a.localeCompare(b, 'en', { numeric: true })
+}
+
+/** The logical id prefix of a relation resource read from a deployed row (see {@link relationResourcesFromBefore}). */
+const DEPLOYED_RELATION = 'deployed:'
+
+/**
+ * Whether a relation resource stands for a row of the account rather than
+ * for a construct of the code: in {@link relationResourcesForAfter}'s
+ * result, a row the deploy keeps though the code does not declare it.
+ */
+export function isDeployedRelation (resource: Resource): boolean {
+  return resource.logicalId.startsWith(DEPLOYED_RELATION)
+}
+
+/**
+ * What a parent's last deploy left it related to, for
+ * {@link relationResourcesFromBefore}: each list given replaces the rows of
+ * its kind that the parent's `before` carries.
+ */
+export interface DeployedRelationIds {
+  /** The ids of the alert channels the parent was subscribed to. */
+  alertChannelIds?: readonly (string | number)[]
+  /** The ids of the private locations the parent was assigned to. */
+  privateLocationIds?: readonly string[]
 }
 
 /**
  * The relation rows a parent's `before` carries — every live subscription
  * and assignment, the way the import format spells them — as the resources
- * whose `prepare()` registers them on the codegen context.
+ * whose `prepare()` registers them on the codegen context. A subscription
+ * switched off is left out: the codegen has no spelling for one, and would
+ * render it as subscribed.
+ *
+ * Given `deployed.alertChannelIds`, the subscriptions are built from those
+ * ids instead, each active and on the parent `before.id` names; given
+ * `deployed.privateLocationIds`, so are the assignments. A kind not given
+ * keeps the rows `before` carries.
  */
-export function relationResourcesFromBefore (type: string, before: Record<string, unknown>): Resource[] {
+export function relationResourcesFromBefore (
+  type: string,
+  before: Record<string, unknown>,
+  deployed: DeployedRelationIds = {},
+): Resource[] {
   const kinds = RELATIONS[type]
   if (!kinds) {
     return []
   }
-  const rows = (key: string): RelationRow[] => (Array.isArray(before[key]) ? (before[key] as RelationRow[]) : [])
+  const { alertChannelIds, privateLocationIds } = deployed
+  // A row that is not an object stands for no relation.
+  const rows = (key: string): RelationRow[] => (Array.isArray(before[key])
+    ? (before[key] as unknown[]).filter((row): row is RelationRow => typeof row === 'object' && row !== null && !Array.isArray(row))
+    : [])
+  const parent = { [kinds.parentKey]: before.id as string | number }
+  const subscriptions: RelationRow[] = alertChannelIds === undefined
+    ? rows('alertChannelSubscriptions')
+    : alertChannelIds.map(alertChannelId => ({
+        id: `deployed-${alertChannelId}`,
+        alertChannelId,
+        ...parent,
+        activated: true,
+      }))
+  const assignments: RelationRow[] = privateLocationIds === undefined
+    ? rows('privateLocationAssignments')
+    : privateLocationIds.map(privateLocationId => ({
+        id: `deployed-${privateLocationId}`,
+        privateLocationId,
+        ...parent,
+      }))
   return inTargetOrder([
-    ...rows('alertChannelSubscriptions').map(row => ({
+    ...subscriptions.filter(row => row.activated !== false).map(row => ({
       type: kinds.subscription,
-      logicalId: `deployed:${kinds.subscription}:${row.id}`,
+      logicalId: `${DEPLOYED_RELATION}${kinds.subscription}:${row.id}`,
       payload: row,
     })),
-    ...rows('privateLocationAssignments').map(row => ({
+    ...assignments.map(row => ({
       type: kinds.assignment,
-      logicalId: `deployed:${kinds.assignment}:${row.id}`,
+      logicalId: `${DEPLOYED_RELATION}${kinds.assignment}:${row.id}`,
       payload: row,
     })),
   ])
+}
+
+/**
+ * Whether the targets a check's or check group's current relation rows of
+ * one kind point at (read by `targetOf` off each row
+ * {@link relationResourcesFromBefore} keeps) differ, as a set of ids, from
+ * `deployedIds`. Always false for any other type.
+ */
+function relationsMoved (
+  type: string,
+  before: Record<string, unknown>,
+  deployedIds: readonly (string | number)[],
+  targetOf: (row: RelationRow) => string | number | undefined,
+): boolean {
+  if (!RELATIONS[type]) {
+    return false
+  }
+  const now = new Set(relationResourcesFromBefore(type, before)
+    .map(resource => targetOf(resource.payload as RelationRow))
+    .filter(id => id !== undefined)
+    .map(String))
+  const then = new Set(deployedIds.map(String))
+  return now.size !== then.size || [...now].some(id => !then.has(id))
+}
+
+/**
+ * One note per kind of relation whose deployed set (see
+ * {@link DeployedRelationIds}) differs from the current rows of `before`, a
+ * check's or check group's import-format payload: `/alertChannels: changed`
+ * when the active `alertChannelSubscriptions` point at other channels than
+ * `deployed.alertChannelIds`, `/privateLocations: changed` when the
+ * `privateLocationAssignments` point at other locations than
+ * `deployed.privateLocationIds`. A kind not given is not compared. Empty
+ * when no relation moved, or for any other type. These notes stand in for
+ * the moved relations wherever the construct diff that would draw them is
+ * not shown.
+ */
+export function movedRelationNotes (type: string, before: unknown, deployed: DeployedRelationIds): string[] {
+  if (!isPlainObject(before)) {
+    return []
+  }
+  const { alertChannelIds, privateLocationIds } = deployed
+  const notes: string[] = []
+  if (alertChannelIds !== undefined && relationsMoved(type, before, alertChannelIds, row => row.alertChannelId)) {
+    notes.push('/alertChannels: changed')
+  }
+  if (privateLocationIds !== undefined
+    && relationsMoved(type, before, privateLocationIds, row => row.privateLocationId)) {
+    notes.push('/privateLocations: changed')
+  }
+  return notes
 }
 
 export interface AfterRelationsInput {
@@ -420,7 +548,6 @@ export interface AfterRelationsInput {
   entry: DiffEntry
   /** The whole preview, for the relation entries folded into this parent. */
   diff: readonly DiffEntry[]
-  pruneRelations: boolean
 }
 
 /**
@@ -428,14 +555,15 @@ export interface AfterRelationsInput {
  * subscription and assignment constructs for this parent, plus every deployed
  * relation the deploy will leave in place. A deployed row is left out when the
  * code removed it (a DELETE or DETACH relation entry folded into this parent
- * names its row id), when `--prune-unmanaged-relations` will delete it (a pruned entry
- * names it too), or when a local construct already stands for the same target.
- * What remains is unmanaged: the deploy keeps it, so both sides show it.
+ * names its row id), when the deploy prunes it as a relation the project does
+ * not manage (a pruned entry names it too), or when a local construct already stands for the same target.
+ * What remains is unmanaged: the deploy keeps it, so both sides show it. A
+ * subscription switched off is not rendered, on this side or the deployed one.
  *
  * @throws UnshapeableError when one of the parent's own relations cannot be shaped.
  */
 export function relationResourcesForAfter (input: AfterRelationsInput): Resource[] {
-  const { ids, local, entry, diff, pruneRelations } = input
+  const { ids, local, entry, diff } = input
   const { type, logicalId } = entry
   const kinds = RELATIONS[type]
   if (!kinds) {
@@ -461,8 +589,10 @@ export function relationResourcesForAfter (input: AfterRelationsInput): Resource
     if (!folded) {
       continue
     }
+    // A relation the project does not manage has such an entry only when
+    // the deploy prunes it.
     const goes = candidate.action === 'DELETE' || candidate.action === 'DETACH'
-    if (!goes || (candidate.origin === 'unmanaged' && !pruneRelations)) {
+    if (!goes) {
       continue
     }
     if (candidate.physicalId === undefined) {
@@ -478,7 +608,25 @@ export function relationResourcesForAfter (input: AfterRelationsInput): Resource
         const row = resource.payload as RelationRow
         return !removed.has(`${resource.type}:${row.id}`) && !covered.has(relationTarget(row))
       })
-  return inTargetOrder([...ownRelations, ...kept])
+  // A subscription the code switches off stands for its target, but
+  // renders as no subscription, as a deployed one does.
+  const subscribed = ownRelations.filter(resource => (resource.payload as RelationRow).activated !== false)
+  // The code's own in its order, then the kept rows by id: the order in
+  // which `checkly pull` would write them into the list.
+  return [...subscribed, ...inTargetOrder(kept)]
+}
+
+/**
+ * The deployed side's relations in the order of the local side's (see
+ * {@link relationResourcesForAfter}), so that a relation both sides have
+ * lines up rather than reading as moved; those only the deployed side has
+ * (the code removed them) follow, by id.
+ */
+export function inOrderOf (resources: Resource[], order: readonly Resource[]): Resource[] {
+  const rank = new Map(order.map((resource, index) => [relationTarget(resource.payload as RelationRow), index]))
+  const rankOf = (resource: Resource) => rank.get(relationTarget(resource.payload as RelationRow)) ?? order.length
+  const targetOf = (resource: Resource) => relationTarget(resource.payload as RelationRow)
+  return [...resources].sort((a, b) => rankOf(a) - rankOf(b) || compareRelationIds(targetOf(a), targetOf(b)))
 }
 
 const CONDITIONS: Record<NonNullable<DiffRedaction['when']>, (element: Record<string, unknown>) => boolean> = {
@@ -806,6 +954,12 @@ export function preparedVariable (context: Context, resource: Resource): Generat
  * the context's per-file identifier namespace tells two constructs with the
  * same name apart (`group`, `group2`); a support file, not a construct file,
  * because `renderConstruct` counts the construct files a render adds.
+ *
+ * A reference construct (`fromId(...)`) is registered only when the code
+ * holds it in a variable (`names`), and only for a resource no construct of
+ * the project declares, nor an earlier reference by logical id: one physical
+ * id has one variable. Left unregistered, the codegen renders the reference
+ * as a private location's slug or as the `fromId(...)` it is, on both sides.
  */
 export function registerProject (
   context: Context,
@@ -815,18 +969,35 @@ export function registerProject (
   names: ReadonlyMap<string, string> = new Map(),
 ): void {
   const file = program.generatedSupportFile('__preview__/project')
+  type Registered = { name?: unknown, member?: boolean, physicalId?: string | number }
+  const idOf = (type: string, logicalId: string, construct: Registered) =>
+    ids.get(idKey(type, logicalId)) ?? construct.physicalId
+  // The resources the project declares, which no reference takes from them.
+  const claimed = new Set<string>()
+  for (const { type } of REGISTRARS) {
+    for (const [logicalId, construct] of Object.entries(project.data[type] as Record<string, Registered>)) {
+      const id = idOf(type, logicalId, construct)
+      if (construct.member !== false && id !== undefined) {
+        claimed.add(idKey(type, String(id)))
+      }
+    }
+  }
   for (const named of [true, false]) {
     for (const { type, register } of REGISTRARS) {
-      const constructs = project.data[type] as Record<string, { name?: unknown, member?: boolean }>
+      const constructs = project.data[type] as Record<string, Registered>
       for (const logicalId of Object.keys(constructs).sort()) {
-        const id = ids.get(idKey(type, logicalId))
-        // A reference construct (`fromId(...)`) has no name of its own: left
-        // unregistered, the codegen renders the reference as the `fromId(...)`
-        // it is, on both sides.
-        if (id === undefined || constructs[logicalId].member === false || names.has(idKey(type, logicalId)) !== named) {
+        const construct = constructs[logicalId]
+        const id = idOf(type, logicalId, construct)
+        if (id === undefined || names.has(idKey(type, logicalId)) !== named) {
           continue
         }
-        const name = constructs[logicalId].name
+        if (construct.member === false) {
+          if (!named || claimed.has(idKey(type, String(id)))) {
+            continue
+          }
+          claimed.add(idKey(type, String(id)))
+        }
+        const name = construct.name
         const derived = typeof name === 'string' && name.length > 0 ? name : logicalId
         register(context, id, variableName(names, type, logicalId, derived), file)
       }

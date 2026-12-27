@@ -18,7 +18,7 @@ export async function loadPlaywrightConfig () {
     } catch {
       continue
     }
-    const result = await Session.loadFile(configPath)
+    const result = await Session.loadPlaywrightConfig(configPath)
     return result
   }
   return undefined

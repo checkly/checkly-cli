@@ -169,6 +169,50 @@ describe('BundleArchive embedded package detection', () => {
   })
 })
 
+describe('Bundler.registerFiles()', () => {
+  let dir: string
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'checkly-bundler-'))
+  })
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  async function archivedNames (register: (bundler: Bundler, filePath: string) => void): Promise<string[]> {
+    const root = path.join(dir, 'project')
+    const filePath = path.join(root, 'src', 'helper.ts')
+    await fs.mkdir(path.dirname(filePath), { recursive: true })
+    await fs.writeFile(filePath, 'export const helper = 1\n')
+
+    const bundler = await Bundler.create({ tempDir: dir, cacheHash: 'hash', stripPrefix: root })
+    register(bundler, filePath)
+    const { archiveFile } = await bundler.finalize()
+
+    const names: string[] = []
+    await list({ file: archiveFile, onentry: entry => names.push(entry.path) })
+    return names.sort()
+  }
+
+  it('archives a file once when every check registers it', async () => {
+    expect(await archivedNames((bundler, filePath) => {
+      bundler.registerFiles({ filePath, physical: true })
+      bundler.registerFiles({ filePath, physical: true })
+    })).toEqual(['src/helper.ts'])
+  })
+
+  it.each(['before', 'after'])('keeps an explicit archive path registered %s the file\'s own', async order => {
+    expect(await archivedNames((bundler, filePath) => {
+      const files: File[] = [
+        { filePath, physical: true, archivePath: 'linked/helper.ts' },
+        { filePath, physical: true },
+      ]
+      bundler.registerFiles(...(order === 'before' ? files : files.reverse()))
+    })).toEqual(['linked/helper.ts', 'src/helper.ts'])
+  })
+})
+
 describe('Bundler.createForWorkspace', () => {
   let dir: string
 

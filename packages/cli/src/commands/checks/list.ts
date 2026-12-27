@@ -6,12 +6,15 @@ import * as api from '../../rest/api.js'
 import type { CheckWithStatus } from '../../formatters/checks.js'
 import type { OutputFormat } from '../../formatters/render.js'
 import { allCheckTypes } from '../../constants.js'
+import { shellJoin } from '../../services/shell.js'
 import {
   formatChecks,
   formatSummaryBar,
   formatPaginationInfo,
   formatNavigationHints,
 } from '../../formatters/checks.js'
+
+const DEFAULT_LIMIT = 25
 
 export default class ChecksList extends AuthCommand {
   static hidden = false
@@ -23,7 +26,7 @@ export default class ChecksList extends AuthCommand {
     'limit': Flags.integer({
       char: 'l',
       description: 'Number of checks to return (1-100).',
-      default: 25,
+      default: DEFAULT_LIMIT,
     }),
     'page': Flags.integer({
       char: 'p',
@@ -126,7 +129,14 @@ export default class ChecksList extends AuthCommand {
         output.push('')
         output.push(formatPaginationInfo(pagination))
         output.push('')
-        output.push(formatNavigationHints(pagination, activeFilters))
+        const args = ['checkly', 'checks', 'list']
+        if (limit !== DEFAULT_LIMIT) args.push('--limit', String(limit))
+        for (const tag of flags.tag ?? []) args.push('--tag', tag.replaceAll(',', '\\,'))
+        if (flags.search) args.push('--search', flags.search)
+        if (flags.type) args.push('--type', flags.type)
+        if (flags.status) args.push('--status', flags.status)
+        if (flags['hide-id']) args.push('--hide-id')
+        output.push(formatNavigationHints(pagination, activeFilters, shellJoin(args)))
       }
 
       this.log(output.join('\n'))

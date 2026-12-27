@@ -132,7 +132,7 @@ export class TelegramAlertChannelCodegen extends Codegen<TelegramAlertChannelRes
     context.registerAlertChannel(
       resource.id,
       `${name} telegram`,
-      this.program.generatedConstructFile(filename.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filename.fullPath)),
     )
   }
 
@@ -168,7 +168,7 @@ export class TelegramAlertChannelCodegen extends Codegen<TelegramAlertChannelRes
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

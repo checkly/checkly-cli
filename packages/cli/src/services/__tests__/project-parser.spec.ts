@@ -151,6 +151,49 @@ describe('parseProject()', () => {
     })
   })
 
+  // A deploy leaves test-only checks out, and Checkly refuses one with an
+  // assignment that refers to a check it does not contain.
+  describe('test-only-private-location-project', () => {
+    const externalId = '6a1fbd84-7d43-4c0e-9d1e-0b6f6c0b2a11'
+    let fixt: FixtureSandbox
+
+    beforeAll(async () => {
+      fixt = await FixtureSandbox.create({
+        source: path.join(__dirname, 'project-parser-fixtures', 'test-only-private-location-project'),
+      })
+    }, DEFAULT_FIXT_TIMEOUT)
+
+    afterAll(async () => {
+      await fixt?.destroy()
+    })
+
+    it('does not assign private locations to a test-only check', async () => {
+      const output = await parseProject(
+        fixt,
+        '--inject-private-location',
+        `${externalId}:external-location`,
+        '--inject-private-location',
+        '0d9b7c1e-3f52-4a86-b1c4-5e8a2f7d6c90:test-only-location',
+      )
+
+      expect(output.diagnostics.fatal).toBe(false)
+      const logicalIds = (type: string) => output.payload!.resources
+        .filter(resource => resource.type === type)
+        .map(({ logicalId }) => logicalId)
+        .sort()
+      expect(logicalIds('check')).toEqual(['deployed-check'])
+      // The location only the test-only check uses is not referred to either.
+      expect(logicalIds('private-location')).toEqual([
+        'own-location',
+        `private-location-${externalId}`,
+      ])
+      expect(logicalIds('private-location-check-assignment')).toEqual([
+        'private-location-check-assignment#deployed-check#own-location',
+        `private-location-check-assignment#deployed-check#private-location-${externalId}`,
+      ])
+    })
+  })
+
   // Generated code refers to a private location outside the project by its
   // slug name, while an import plan pre-creates the assignments that a
   // `PrivateLocation.fromId()` reference makes. The two must agree, or the

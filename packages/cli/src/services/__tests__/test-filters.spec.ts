@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'vitest'
 
-import { filterByCheckFiles, filterByFileNamePattern, filterByCheckNamePattern, filterByTags } from '../test-filters.js'
+import {
+  filterByActivated,
+  filterByCheckFiles,
+  filterByFileNamePattern,
+  filterByCheckNamePattern,
+  filterByTags,
+} from '../test-filters.js'
 
 describe('filterByCheckFiles()', () => {
   // A check declared in src/lib/factory.ts on behalf of src/checks/a.check.ts.
@@ -56,9 +62,22 @@ describe('filterByFileNamePattern()', () => {
     [['spec', 'no-match'], 'check.spec.js', true],
     [['no-match'], 'check.spec.js', false],
     [['check.e2e'], 'check.spec.js', false],
+    [['./check.spec.js'], 'check.spec.js', true],
+    [['./src/api/'], 'src/api/check.spec.js', true],
+    [['./src/ap'], 'src/api/check.spec.js', false],
+    [['src/[id]/check.spec.js'], 'src/[id]/check.spec.js', true],
+    [['src/(group)'], 'src/(group)/check.spec.js', true],
+    [['./src/a+b/$x.spec.js'], 'src/a+b/$x.spec.js', true],
+    [['src/[id]/check.spec.js'], 'src/[slug]/check.spec.js', false],
+    [['src/[user-id]/check.spec.js'], 'src/[user-id]/check.spec.js', true],
+    [['src/[user-id]/check.spec.js'], 'check.spec.js', false],
   ]
   test.each(cases)('patterns %s with path "%s" should match %s', (patterns, path, expected) => {
     expect(filterByFileNamePattern(patterns, path)).toEqual(expected)
+  })
+
+  test('reports an invalid regular expression that is not a path', () => {
+    expect(() => filterByFileNamePattern(['*.spec.js'], 'check.spec.js')).toThrow('Invalid regular expression')
   })
 })
 
@@ -77,5 +96,24 @@ describe('filterByTags()', () => {
   ]
   test.each(cases)('patterns %s with path "%s" should match %s', (targetTags, tags, expected) => {
     expect(filterByTags(targetTags, tags)).toEqual(expected)
+  })
+})
+
+describe('filterByActivated()', () => {
+  type TestTuple = [boolean | undefined, boolean | undefined, boolean]
+
+  const cases: TestTuple[] = [
+    [undefined, undefined, true],
+    [true, undefined, true],
+    [true, true, true],
+    [undefined, true, true],
+    [false, undefined, false],
+    [false, true, false],
+    [true, false, false],
+    [undefined, false, false],
+    [false, false, false],
+  ]
+  test.each(cases)('check activated %s in group activated %s should match %s', (check, group, expected) => {
+    expect(filterByActivated(check, group)).toEqual(expected)
   })
 })

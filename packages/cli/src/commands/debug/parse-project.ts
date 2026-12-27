@@ -13,6 +13,9 @@ import { getGitRepoRoot, pathToPosix, splitConfigFilePath } from '../../services
 import commonMessages from '../../messages/common-messages.js'
 import { loadSnapshot, Runtime } from '../../runtimes/index.js'
 import { Bundler } from '../../services/check-parser/bundler.js'
+import type { DeployConstructVariable } from '../../rest/projects.js'
+import { SourceIndex } from '../../services/deploy-diff/source-index.js'
+import { deployConstructVariables } from '../../services/deploy-diff/variable-names.js'
 
 export type ParseProjectOutput = {
   diagnostics: {
@@ -29,6 +32,9 @@ export type ParseProjectOutput = {
     project: {
       logicalId: string
       name: string
+      // Present when the project lives in a git repository: the base path
+      // relative to the repository root, '' for the root, as a deploy sends it.
+      basePath?: string
     }
     sharedFiles: {
       path: string
@@ -42,6 +48,9 @@ export type ParseProjectOutput = {
       // Present when the project lives in a git repository: the declaring
       // file relative to the repository root, as a deploy sends it.
       sourceFile?: string
+      // Present for a construct bound to a variable, in a git
+      // repository: the variable, as a deploy sends it.
+      constructVariable?: DeployConstructVariable
     }[]
   } | null
   // The exported constructs loading the project found, as `checkly import
@@ -240,8 +249,11 @@ export default class ParseProjectCommand extends Command {
 
         const synthesizeStartedAt = performance.now()
         // Same envelope as `checkly deploy` sends, including the per-resource
-        // `sourceFile` relative to the git repository root.
-        const synthesized = bundle.synthesize({ repoRoot: getGitRepoRoot() })
+        // `sourceFile` and `constructVariable` and the project's `basePath`
+        // relative to the git repository root.
+        const repoRoot = getGitRepoRoot()
+        const constructVariables = deployConstructVariables(project, new SourceIndex(), repoRoot)
+        const synthesized = bundle.synthesize({ repoRoot, constructVariables, absoluteBasePath: Session.basePath })
         synthesizeMs = performance.now() - synthesizeStartedAt
         return synthesized
       })()

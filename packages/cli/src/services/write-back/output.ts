@@ -1,5 +1,6 @@
 import path from 'node:path'
 
+import * as acorn from 'acorn'
 import chalk from 'chalk'
 
 import type { Project, ProjectData } from '../../constructs/project.js'
@@ -49,17 +50,45 @@ function header (
     + (file !== undefined ? `  ${chalk.dim(pathToPosix(file))}` : '')
 }
 
+/**
+ * Source on one line. A line comment (such as the name a `fromId()`
+ * reference carries) becomes a block comment first, or it would swallow
+ * the code joined after it. Source the tokenizer cannot read is joined as
+ * it is.
+ */
+function oneLine (text: string): string {
+  let flat = text
+  try {
+    const lineComments: Array<[number, number]> = []
+    // Reading the tokens is what reports the comments.
+    Array.from(acorn.tokenizer(text, {
+      ecmaVersion: 'latest',
+      onComment: (block, _text, start, end) => {
+        if (!block) {
+          lineComments.push([start, end])
+        }
+      },
+    }))
+    for (const [start, end] of lineComments.reverse()) {
+      const comment = text.slice(start + 2, end).trim().replaceAll('*/', '* /')
+      flat = `${flat.slice(0, start)}/* ${comment} */${flat.slice(end)}`
+    }
+  } catch {
+    // Joined as written.
+  }
+  return flat.replace(/\s*\r?\n\s*/g, ' ')
+}
+
 /** A property's old and new source on one line, for a construct whose source cannot be shown as a diff. */
 function propertyLine ({ property, previous, rendered }: WriteBackLine): string {
-  const oneLine = (text: string) => text.replace(/\s*\r?\n\s*/g, ' ')
   return `    ${property}: ${previous === undefined ? 'not set' : oneLine(previous)} → ${oneLine(rendered)}`
 }
 
 /**
  * The per-construct diffs of the code a write-back changes: per construct,
  * the diff of its source, then what a diff cannot say (a property that
- * replaces an edit the code had made too). `done` decides the tense of that
- * note.
+ * replaces an edit the code had made too, and a line's own note). `done`
+ * decides the tense of the first note.
  */
 function constructDiffs ({ writeBack, project }: WriteBackOutputInput, done: boolean): string[] {
   const { applied, constructs, imports } = writeBack
@@ -73,8 +102,12 @@ function constructDiffs ({ writeBack, project }: WriteBackOutputInput, done: boo
     const imported = imports.find(entry => entry.file === construct.file)
     const importDiff = imported === undefined ? [] : diffLines(imported.before, imported.after) ?? []
     // The construct's first line (`new MaintenanceWindow('weekly', {`) says
-    // which call the changes are in, so it is shown even far from them.
-    const diff = diffLines(construct.before, construct.after, { pairProperties: true, keepFirstLine: true }) ?? []
+    // which call the changes are in, so it is shown even far from them, a
+    // gap after the last change says when the construct goes on past it, and
+    // no hunk opens with the closing bracket of a property it leaves out.
+    const diff = diffLines(construct.before, construct.after, {
+      pairProperties: true, keepFirstLine: true, gapAtEnd: true, openOnContent: true,
+    }) ?? []
     // A diff opens with a hunk boundary, which is shown as the gap between
     // two hunks, so the first one is left out.
     output.push(...[...importDiff, ...diff].slice(1).map(line => `  ${styled(line)}`.trimEnd()))
@@ -86,6 +119,9 @@ function constructDiffs ({ writeBack, project }: WriteBackOutputInput, done: boo
     const replaced = done ? 'replaced a local edit' : 'replaces a local edit'
     for (const line of lines.filter(line => line.replacesLocalEdit)) {
       output.push(`  ${styled({ kind: 'note', text: `${line.property}: ${replaced}` })}`)
+    }
+    for (const line of lines.filter(line => line.note !== undefined)) {
+      output.push(`  ${styled({ kind: 'note', text: `${line.property}: ${line.note}` })}`)
     }
     output.push('')
   })
@@ -111,6 +147,12 @@ export function formatWriteBackUpdated (input: WriteBackOutputInput): string {
 
 export interface WriteBackPreviewInput extends WriteBackOutputInput {
   accountName: string
+  /**
+   * What the write-back is part of, as the heading and the legend name it:
+   * `checkly pull` by default, or the code update `checkly deploy` offers
+   * when Checkly holds changes the code does not.
+   */
+  command?: 'pull' | 'deploy'
 }
 
 /**
@@ -121,14 +163,15 @@ export interface WriteBackPreviewInput extends WriteBackOutputInput {
  * replaces it. The legend says so once, under the heading.
  */
 export function formatWriteBackPreview (input: WriteBackPreviewInput): string {
-  const { project, accountName, writeBack } = input
+  const { project, accountName, writeBack, command = 'pull' } = input
+  const [title, by] = command === 'pull' ? ['Pull preview', 'this pull'] : ['Code update preview', 'this update']
   const sides: Array<[string, string, string]> = [
-    [MARKER.delete, 'in your code', 'replaced or removed by this pull'],
-    [MARKER.create, 'in Checkly', 'written to your code by this pull'],
+    [MARKER.delete, 'in your code', `replaced or removed by ${by}`],
+    [MARKER.create, 'in Checkly', `written to your code by ${by}`],
   ]
   const width = Math.max(...sides.map(([, label]) => label.length))
   return [
-    `${chalk.bold('Pull preview')} ${chalk.dim('·')} ${project.name} ${chalk.dim('←')} account ${chalk.bold(accountName)}`,
+    `${chalk.bold(title)} ${chalk.dim('·')} ${project.name} ${chalk.dim('←')} account ${chalk.bold(accountName)}`,
     '',
     `${writeBackExtent(writeBack)} to update`,
     ...sides.map(([marker, label, meaning]) => `  ${marker} ${chalk.dim(`${label.padEnd(width)}   ${meaning}`)}`),
@@ -143,12 +186,12 @@ export function formatWriteBackPreview (input: WriteBackPreviewInput): string {
  * agent reads instead of the rendered diff.
  */
 export function writeBackChangeLines ({ writeBack, project }: Omit<WriteBackOutputInput, 'cwd'>): string[] {
-  const oneLine = (text: string) => text.replace(/\s*\r?\n\s*/g, ' ')
   return writeBack.applied.map(line => {
     const name = constructName(line, project)
     const previous = line.previous === undefined ? 'not set' : oneLine(line.previous)
     return `Update ${name} ${line.logicalId} ${line.property} in ${pathToPosix(line.file)}: `
       + `${previous} → ${oneLine(line.rendered)}${line.replacesLocalEdit ? ' (replaces a local edit)' : ''}`
+      + (line.note === undefined ? '' : ` (${line.note})`)
   })
 }
 

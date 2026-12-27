@@ -28,7 +28,7 @@ export class SlackAppAlertChannelCodegen extends Codegen<SlackAppAlertChannelRes
     context.registerAlertChannel(
       resource.id,
       `${name} slack app alert`,
-      this.program.generatedConstructFile(filename.fullPath),
+      this.program.generatedConstructFile(context.constructFilePath(filename.fullPath)),
     )
   }
 
@@ -54,7 +54,7 @@ export class SlackAppAlertChannelCodegen extends Codegen<SlackAppAlertChannelRes
         })
       }))
 
-      builder.export()
+      context.exportConstruct(builder, id)
     }))
   }
 }

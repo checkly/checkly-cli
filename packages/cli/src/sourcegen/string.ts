@@ -26,6 +26,7 @@ export class StringValue extends Value {
 }
 
 export function quote (value: string): string {
-  // Not ideal but for now inspect() works.
-  return inspect(value)
+  // Not ideal but for now inspect() works. Left at its default, it cuts a
+  // string off after 10,000 characters and appends a note.
+  return inspect(value, { maxStringLength: null })
 }

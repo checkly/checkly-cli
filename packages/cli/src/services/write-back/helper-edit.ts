@@ -32,6 +32,7 @@ import {
   CallExpressionValue,
   GeneratedFile,
   IdentifierValue,
+  LineComment,
   MemberExpressionValue,
   NewExpressionValue,
   NullValue,
@@ -49,7 +50,9 @@ import {
   type ValueLayout,
 } from './literal-edit.js'
 import { type ReferenceFriend, WriteBackContext } from './references.js'
-import { checklyBindings, memberName, type Node, type ParsedSource, WriteBackSkipped } from './source-file.js'
+import {
+  checklyBindings, fromIdArgumentOf, memberName, type Node, type ParsedSource, WriteBackSkipped,
+} from './source-file.js'
 
 /**
  * Edits of the properties a construct spells with a helper expression rather
@@ -83,7 +86,7 @@ import { checklyBindings, memberName, type Node, type ParsedSource, WriteBackSki
  * kept.
  */
 
-export type HelperKind = 'frequency' | 'retryStrategy' | 'alertEscalation' | 'assertions' | 'date' | 'reference'
+export type HelperKind = 'frequency' | 'retryStrategy' | 'alertEscalation' | 'assertions' | 'date' | 'reference' | 'list'
 
 type AssertionCodegen = (genfile: GeneratedFile, assertion: any) => Value
 
@@ -138,19 +141,53 @@ export interface ReferenceBuilder {
 }
 
 /**
+ * An element of a list of references a list edit writes: a private location
+ * by its slug name, kept as the string the code spells it with, or a
+ * resource by its physical id, which the edit's builder spells.
+ */
+export type ListElement = { slug: string } | { id: string }
+
+/**
+ * What a list edit changes in a list of references (`alertChannels`,
+ * `privateLocations`): the elements naming a removed resource go, the added
+ * ones are appended, and every other element keeps its text and place.
+ * The elements of a literal array in the code are known by position: the
+ * construct was loaded from it, so element `i` of the array is element `i`
+ * of the list the construct holds, whose ids `held` gives.
+ */
+export interface ListChange {
+  /** What an element names, for a reason: `alert channel`. */
+  noun: string
+  /** The physical id of each element of the list the construct holds, in order; undefined where it is not known. */
+  held: readonly (string | undefined)[]
+  /** The ids whose elements are removed: every element naming one. */
+  remove: readonly string[]
+  /** The ids appended, in order, spelled by the edit's builder. */
+  add: readonly string[]
+  /**
+   * The whole list to write when the code has none (the construct took it
+   * from a default), or why it cannot be written.
+   */
+  missing: readonly ListElement[] | { refused: string }
+}
+
+/**
  * An edit of a helper-spelled property. The class the expression is built
  * on follows from the kind, except for assertions, where each monitor class
  * has its own builder, and references, which the codegen spells with a
- * variable or the `fromId` of the referenced class.
+ * variable or the `fromId` of the referenced class. A list edit is a
+ * reference edit of single elements of a list (`ListChange`); its builder
+ * takes `ListElement`s and returns an array of their expressions.
  */
 export type HelperEdit = HelperEditBase & (
   | { helper: 'frequency' | 'retryStrategy' | 'alertEscalation' | 'date', builder?: undefined, reference?: undefined }
   | { helper: 'assertions', builder: AssertionBuilderName, reference?: undefined }
   | { helper: 'reference', builder?: undefined, reference: ReferenceBuilder }
+  | { helper: 'list', builder?: undefined, reference: ReferenceBuilder, list: ListChange }
 )
 
 /** A helper edit whose expression is built on one class (or one of the assertion builders). */
-export type ClassHelperEdit = Exclude<HelperEdit, { helper: 'reference' }>
+export type ClassHelperEdit = Exclude<HelperEdit, { helper: 'reference' } | { helper: 'list' }>
 
 export type SourceEdit = LiteralEdit | HelperEdit
 
@@ -158,7 +195,7 @@ export function isHelperEdit (edit: SourceEdit): edit is HelperEdit {
   return edit.helper !== undefined
 }
 
-const HELPER_CLASSES: Readonly<Record<Exclude<HelperKind, 'assertions' | 'reference'>, string>> = {
+const HELPER_CLASSES: Readonly<Record<Exclude<HelperKind, 'assertions' | 'reference' | 'list'>, string>> = {
   frequency: 'Frequency',
   retryStrategy: 'RetryStrategyBuilder',
   alertEscalation: 'AlertEscalationBuilder',
@@ -337,7 +374,8 @@ export function buildHelperValue (
         value = new ArrayValue(edit.value.map(assertion => codegen(sink, assertion)))
         break
       }
-      case 'reference': {
+      case 'reference':
+      case 'list': {
         // A codegen that catches a refused lookup and writes `fromId` instead
         // has still been refused (`WriteBackContext`).
         const { context } = edit.reference
@@ -500,16 +538,9 @@ function constructBindings (
 
 /** Whether `node` is `<Receiver>.fromId(<literal>)`, with the receiver one of `receivers`. */
 function isFromIdCall (node: Node, receivers: ReadonlySet<string>): boolean {
-  if (node.type !== 'CallExpression' || node.arguments.length !== 1) {
-    return false
-  }
-  const { callee } = node
-  const argument = node.arguments[0]
-  return callee.type === 'MemberExpression' && !callee.computed
-    && callee.object.type === 'Identifier' && receivers.has(callee.object.name)
-    && callee.property.type === 'Identifier' && callee.property.name === 'fromId'
-    && argument.type !== 'SpreadElement' && argument.type !== 'ArrayExpression' && argument.type !== 'ObjectExpression'
-    && isPlainLiteral(argument)
+  const argument = fromIdArgumentOf(node, receivers)
+  return argument !== undefined && argument.type !== 'SpreadElement' && argument.type !== 'ArrayExpression'
+    && argument.type !== 'ObjectExpression' && isPlainLiteral(argument)
 }
 
 /**
@@ -557,6 +588,22 @@ export function isReplaceableReference (
 export interface ExpressionLayout extends ValueLayout {
   /** The local name of each class the expression references, where the file binds it under another. */
   locals: ReadonlyMap<string, string>
+  /**
+   * Whether the expression is a list of references whose elements keep the
+   * names they carry (`elementComment`) as line comments, where the list is
+   * laid out one element per line. Only the top-level list does.
+   */
+  listComments?: boolean
+}
+
+/**
+ * The name a reference written as `fromId()` carries as a trailing line
+ * comment (`namedReference`), if any.
+ */
+export function elementComment (value: Value): string | undefined {
+  return value instanceof TrailingCommentValue && value.comment instanceof LineComment
+    ? value.comment.comment
+    : undefined
 }
 
 /**
@@ -568,11 +615,17 @@ export interface ExpressionLayout extends ValueLayout {
  * @throws WriteBackSkipped for a value class the codegen never produces for
  * these properties and this renderer does not spell.
  */
-export function renderExpression (value: Value, style: SourceStyle, layout: ExpressionLayout): string {
+export function renderExpression (
+  value: Value,
+  style: SourceStyle,
+  { listComments = false, ...layout }: ExpressionLayout,
+): string {
   const inner = layout.column + style.indentUnit
   const nested = (member: Value) => renderExpression(member, style, { ...layout, column: inner })
-  // The name a `fromId` reference carries as a comment is not written: the
-  // code names the resource by its own means.
+  // The name a `fromId` reference carries as a comment is written only
+  // behind an element of a list asked for (`listComments`), on the line the
+  // element ends; anywhere else a line comment would end the line the code
+  // goes on.
   if (value instanceof TrailingCommentValue) {
     return renderExpression(withoutComments(value), style, layout)
   }
@@ -620,7 +673,8 @@ export function renderExpression (value: Value, style: SourceStyle, layout: Expr
       }
       return nested(element)
     })
-    return layoutList('[', elements, ']', style, layout)
+    const comments = listComments ? value.value.map(elementComment) : undefined
+    return layoutList('[', elements, ']', style, { ...layout, comments })
   }
   if (value instanceof ObjectValue) {
     const sorter = value.options?.sort ?? sortObjectPropertiesByOrderAndName

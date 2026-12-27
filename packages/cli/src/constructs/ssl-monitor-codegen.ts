@@ -49,7 +49,7 @@ export class SslMonitorCodegen extends Codegen<SslMonitorResource> {
       unique: true,
     })
 
-    const file = this.program.generatedConstructFile(filePath.fullPath)
+    const file = this.program.generatedConstructFile(context.constructFilePath(filePath.fullPath))
 
     file.namedImport(construct, 'checkly/constructs')
 
@@ -71,7 +71,7 @@ export class SslMonitorCodegen extends Codegen<SslMonitorResource> {
       assertions: wireReq.assertions,
     }
 
-    file.section(expr(ident(construct), builder => {
+    context.declareConstruct(file, () => expr(ident(construct), builder => {
       builder.new(builder => {
         builder.string(logicalId)
         builder.object(builder => {
