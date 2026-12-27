@@ -48,7 +48,7 @@ npx checkly incidents update <incident-id> \
 
 Flags:
 - `--message <text>` — **(required)** update message
-- `--status <status>` — `investigating`, `identified`, `monitoring`, or `fixing`
+- `--status <status>` — `investigating`, `identified`, or `monitoring` (default: the incident's current status)
 - `--severity <level>` — update severity
 - `--[no-]notify-subscribers` — notify subscribers
 - `--force` — skip confirmation

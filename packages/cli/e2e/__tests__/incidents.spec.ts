@@ -142,6 +142,22 @@ describe('incidents lifecycle (create → update → resolve → delete)', () =>
     expect(update).toHaveProperty('description', 'e2e-root-cause-identified')
   })
 
+  it('should keep the current status in an update without --status', async () => {
+    const { stdout } = await runCheckly(fixt, [
+      'incidents', 'update', incidentId,
+      '--message', 'e2e-still-working-on-it',
+      '--no-notify-subscribers',
+      '--output', 'json',
+      '--force',
+    ], {
+      apiKey,
+      accountId,
+    })
+    const update = JSON.parse(stdout)
+    expect(update).toHaveProperty('status', 'IDENTIFIED')
+    expect(update).toHaveProperty('description', 'e2e-still-working-on-it')
+  })
+
   it('should resolve the incident', async () => {
     const { stdout } = await runCheckly(fixt, [
       'incidents', 'resolve', incidentId,
@@ -155,6 +171,22 @@ describe('incidents lifecycle (create → update → resolve → delete)', () =>
     })
     const update = JSON.parse(stdout)
     expect(update).toHaveProperty('status', 'RESOLVED')
+  })
+
+  it('should keep a resolved incident resolved in an update without --status', async () => {
+    const { stdout } = await runCheckly(fixt, [
+      'incidents', 'update', incidentId,
+      '--message', 'e2e-follow-up-note',
+      '--no-notify-subscribers',
+      '--output', 'json',
+      '--force',
+    ], {
+      apiKey,
+      accountId,
+    })
+    const update = JSON.parse(stdout)
+    expect(update).toHaveProperty('status', 'RESOLVED')
+    expect(update).toHaveProperty('description', 'e2e-follow-up-note')
   })
 
   it('should show the incident as resolved in list', async () => {
