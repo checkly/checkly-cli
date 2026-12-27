@@ -546,8 +546,8 @@ export class ProjectPlanSupersededError extends ProjectPlanStaleError {
 }
 
 /**
- * The preview could not be computed because another operation is holding the
- * project. Transient: the operation holding it finishes.
+ * There is no preview to work with: another operation is holding the project
+ * (transient: it finishes), or the answer was not a plan.
  */
 export class ProjectPreviewUnavailableError extends Error {
   constructor (message: string, options?: ErrorOptions) {
@@ -754,7 +754,7 @@ class Projects extends RestResource {
    *
    * @throws {ProjectPreviewNotSupportedError} If the API has no preview endpoint.
    * @throws {ProjectPlanDisabledError} If the API has deploy plans switched off.
-   * @throws {ProjectPreviewUnavailableError} If the project stayed busy.
+   * @throws {ProjectPreviewUnavailableError} If the project stayed busy, or the answer has no list of changes.
    */
   async preview (
     resources: ProjectSync,
@@ -803,6 +803,12 @@ class Projects extends RestResource {
           resources,
           { transformRequest: compressJSONPayload },
         )
+        // Something other than the preview endpoint can answer with a 200, a
+        // proxy in between for one. Every caller reads the changes, so an
+        // answer without them is no plan, least of all an empty one.
+        if (!Array.isArray(data?.diff)) {
+          throw new ProjectPreviewUnavailableError('The Checkly API answered without a list of changes.')
+        }
         return data
       } catch (err) {
         if (err instanceof NotFoundError) {
@@ -1022,13 +1028,21 @@ class Projects extends RestResource {
       { transformRequest: compressJSONPayload },
     )
 
-    // A dry run responds synchronously with the preview diff.
+    // A dry run responds synchronously with the preview diff. Without one, the
+    // answer is not a dry run's (see `preview`), and must not read as an empty one.
     if (dryRun) {
-      return { data: data as ProjectDeployResponse }
+      const result = data as ProjectDeployResponse
+      if (!Array.isArray(result?.diff)) {
+        throw new Error('The Checkly API answered without a list of changes.')
+      }
+      return { data: result }
     }
 
     // A real deploy responds with a deployment to follow to completion.
     const deployment = data as ProjectDeployment
+    if (!deployment?.id) {
+      throw new Error('The Checkly API answered without a deployment to follow.')
+    }
     const completed = await this.streamDeploymentEvents(resources.project.logicalId, deployment.id, { onProgress })
 
     if (completed.status === 'CANCELLED') {
