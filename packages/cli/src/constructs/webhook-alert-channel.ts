@@ -55,7 +55,8 @@ export interface WebhookAlertChannelProps extends AlertChannelProps, ErrorsNotif
   webhookSecret?: string
   /**
    * The body of Errors notifications, sent instead of `template` when
-   * an error group is created, regresses or is resolved.
+   * an error group is created, regresses or is resolved, and for the hourly
+   * summary, which leaves the variables of a single error group empty.
    *
    * When unset, a webhook with a `template` of its own receives no Errors
    * notifications, and one without sends Checkly's built-in Errors payload.
@@ -63,7 +64,7 @@ export interface WebhookAlertChannelProps extends AlertChannelProps, ErrorsNotif
    * Used only when `webhookType` is unset: a webhook with a `webhookType`
    * always sends its integration's built-in Errors payload.
    *
-   * A template that reads `{{ALERT_STATUS}}` makes the channel receive
+   * A template that contains `{{ALERT_STATUS}}` makes the channel receive
    * resolved-error notifications by default.
    */
   errorTemplate?: string

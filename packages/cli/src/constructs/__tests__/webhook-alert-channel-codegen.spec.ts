@@ -73,6 +73,7 @@ describe('WebhookAlertChannelCodegen', () => {
     it.each([
       ['null', null],
       ['an empty string', ''],
+      ['a blank string', '  '],
       ['no value', undefined],
     ])('leaves out an Errors template of %s', async (_, errorTemplate) => {
       const { source } = await render(resource(config(errorTemplate)))

@@ -681,9 +681,11 @@ const PHONE_RULES: Rule[] = [...config(PHONE_KEYS), { pointer: ['config', 'numbe
 // its API key as a header and Rootly its secret, none of which this module
 // unpacks. They have no Errors template either, so a change to one is
 // refused (a channel that stores one is generated as a WebhookAlertChannel).
+const ERROR_TEMPLATE_UNUSED = 'Checkly never sends it for this integration; the deploy clears it.'
+  + ' For resolved-error notifications, set sendErrorGroupResolved'
 const TYPED_WEBHOOK_RULES: Rule[] = [
   refusing(['config', 'webhookType'], FIXED), refusing(['config', 'method'], FIXED),
-  refusing(['config', 'errorTemplate'], 'not a property of this construct; change the class to WebhookAlertChannel by hand'),
+  refusing(['config', 'errorTemplate'], ERROR_TEMPLATE_UNUSED),
 ]
 const TEMPLATE_RULE: Rule = { pointer: ['config', 'template'], target: ['payload'] }
 const MSTEAMS_KEYS = ['name', 'url'] as const satisfies readonly (keyof MSTeamsAlertChannelProps)[]

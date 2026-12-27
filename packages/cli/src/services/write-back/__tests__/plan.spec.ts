@@ -1735,7 +1735,8 @@ new RootlyAlertChannel('rootly', { name: 'Root', url: 'https://example.com/rootl
       cwd: dir,
     })
     // The typed webhook channels have no Errors template prop.
-    const errorTemplateRefusal = 'not a property of this construct; change the class to WebhookAlertChannel by hand'
+    const errorTemplateRefusal = 'Checkly never sends it for this integration; the deploy clears it.'
+      + ' For resolved-error notifications, set sendErrorGroupResolved'
     expect(plan.skipped.map(describeSkip)).toEqual([
       'alert-channel email /type: the channel type is the construct\'s class; change the class by hand',
       'alert-channel slack /config/url: a secret changed; Checkly does not return its value',

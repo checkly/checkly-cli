@@ -109,9 +109,7 @@ describe('import', () => {
         expect(source).toContain(`errorTemplate: '${errorTemplate}'`)
       }
     } finally {
-      for (const id of channelIds) {
-        await api.delete(`/v1/alert-channels/${id}`)
-      }
+      await Promise.allSettled(channelIds.map(id => api.delete(`/v1/alert-channels/${id}`)))
     }
   }, 60_000)
 })

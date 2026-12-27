@@ -82,7 +82,7 @@ export function buildWebhookAlertChannelConfig (
     builder.string('webhookSecret', config.webhookSecret)
   }
 
-  if (config.errorTemplate) {
+  if (config.errorTemplate?.trim()) {
     builder.string('errorTemplate', config.errorTemplate)
   }
 }
