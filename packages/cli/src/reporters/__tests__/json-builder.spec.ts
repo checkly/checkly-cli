@@ -164,6 +164,31 @@ describe('JsonBuilder', () => {
     ])
   })
 
+  test('reports a cancelled check as cancelled, with or without failures', () => {
+    const row = (name: string, hasFailures: boolean) => [`seq-${name}`, {
+      result: { name, sourceFile: 'folder/cancelled.check.ts', hasFailures, isCancelled: true },
+      titleString: name,
+      numRetries: 0,
+    }] as const
+    const map: checkFilesMap = new Map([
+      ['folder/cancelled.check.ts', new Map([
+        row('Stopped check', false),
+        row('Stopped failing check', true),
+      ])],
+    ])
+    const summary = JSON.parse(new JsonBuilder({
+      testSessionId: undefined,
+      numChecks: 2,
+      runLocation,
+      checkFilesMap: map,
+    }).render())
+
+    expect(summary.checks.map((c: any) => [c.name, c.result])).toEqual([
+      ['Stopped check', 'Cancelled'],
+      ['Stopped failing check', 'Cancelled'],
+    ])
+  })
+
   test('omits stoppedEarly when the run finished', () => {
     const checkFilesMap = generateMapAndTestResultIds({ includeTestResultIds: false })
     const summary = JSON.parse(new JsonBuilder({

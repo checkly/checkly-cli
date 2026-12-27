@@ -27,7 +27,9 @@ export default class DotReporter extends AbstractListReporter {
   onCheckEnd (sequenceId: SequenceId, checkResult: any) {
     super.onCheckEnd(sequenceId, checkResult)
     this.#printedMarks = true
-    if (checkResult.timedOut) {
+    if (checkResult.isCancelled) {
+      printLnErr(`${chalk.grey('C')}`, 0)
+    } else if (checkResult.timedOut) {
       printLnErr(`${chalk.red('T')}`, 0)
     } else if (checkResult.hasFailures) {
       printLnErr(`${chalk.red('F')}`, 0)

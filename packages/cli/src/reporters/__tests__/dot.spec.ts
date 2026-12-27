@@ -131,6 +131,20 @@ describe('DotReporter', () => {
     expect(output).toContain(RUN_ERROR)
   })
 
+  it.each([
+    ['without failures', {}],
+    ['with failures', { hasFailures: true }],
+    ['that is also degraded', { isDegraded: true }],
+  ])('marks and summarizes a cancelled check %s as cancelled', (_, extra) => {
+    const { reporter } = makeReporterWithOneCheck()
+
+    reporter.onCheckEnd(SEQUENCE_ID, makeResult({ ...extra, isCancelled: true }))
+    reporter.onEnd()
+
+    expect(marks()).toBe('C')
+    expect(printedOutput()).toContain('1 cancelled, 1 total')
+  })
+
   it('should not print execution error details for a passing check', () => {
     const { reporter } = makeReporterWithOneCheck()
 
