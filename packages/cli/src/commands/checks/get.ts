@@ -2,6 +2,7 @@ import { Args, Flags } from '@oclif/core'
 import chalk from 'chalk'
 import { AuthCommand } from '../authCommand.js'
 import { shellJoin } from '../../services/shell.js'
+import { checkIdHint } from '../../helpers/check-id.js'
 import { outputFlag } from '../../helpers/flags.js'
 import * as api from '../../rest/api.js'
 import type { CheckWithStatus } from '../../formatters/checks.js'
@@ -238,7 +239,7 @@ export default class ChecksGet extends AuthCommand {
 
       this.log(output.join('\n'))
     } catch (err: any) {
-      this.style.longError('Failed to get check details.', err)
+      this.style.longError('Failed to get check details.', err, { hint: checkIdHint(args.id, err) })
       process.exitCode = 1
     }
   }

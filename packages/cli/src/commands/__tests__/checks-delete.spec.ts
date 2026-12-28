@@ -15,7 +15,7 @@ vi.mock('prompts', () => ({
 
 import { detectCliMode } from '../../helpers/cli-mode.js'
 import * as api from '../../rest/api.js'
-import { NotFoundError } from '../../rest/errors.js'
+import { NotFoundError, ValidationError } from '../../rest/errors.js'
 import { AuthCommand } from '../authCommand.js'
 import ChecksDelete from '../checks/delete.js'
 import { createCommandContext as createSharedCommandContext } from './helpers/command-context.js'
@@ -105,6 +105,27 @@ describe('checks delete command', () => {
     expect(ctx.style.shortError).toHaveBeenCalledWith(
       `Check "${check.id}" not found. It may have already been deleted.`,
     )
+    expect(process.exitCode).toBe(1)
+    expect(api.checks.delete).not.toHaveBeenCalled()
+  })
+
+  it('points to the search when a name is passed as the ID', async () => {
+    const error = new ValidationError({
+      statusCode: 400,
+      error: 'Bad Request',
+      message: '"id" must be a valid GUID',
+    })
+    vi.mocked(api.checks.get).mockRejectedValue(error)
+    const ctx = createCommandContext(ChecksDelete, {
+      args: { id: check.name },
+      flags: { 'force': true, 'dry-run': false },
+    })
+
+    await ChecksDelete.prototype.run.call(ctx as any)
+
+    expect(ctx.style.longError).toHaveBeenCalledWith('Failed to find check.', error, {
+      hint: expect.stringContaining('npx checkly checks list --search Homepage'),
+    })
     expect(process.exitCode).toBe(1)
     expect(api.checks.delete).not.toHaveBeenCalled()
   })

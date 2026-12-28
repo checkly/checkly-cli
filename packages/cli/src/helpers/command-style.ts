@@ -104,23 +104,26 @@ export class CommandStyle {
    * `code` is a machine-readable reason for the failure (usually the API's
    * `errorCode`); it appears only in the JSON envelope. `cause` is the error
    * behind a `message` given as text, which wraps where an Error does not.
+   * `hint` says what to do next, in place of the hint a not-found error gets.
    */
   longError (
     title: string,
     message: string | Error,
-    { code, cause }: { code?: string, cause?: unknown } = {},
+    { code, cause, hint: ownHint }: { code?: string, cause?: unknown, hint?: string } = {},
   ) {
     // Commands print the errors they catch here, so a CLI bug among them is
     // reported when the command ends.
     noteCliError(cause ?? message)
-    const hint = message instanceof NotFoundError ? this.c.notFoundHint() : undefined
+    const notFoundHint = !ownHint && message instanceof NotFoundError ? this.c.notFoundHint() : undefined
+    const hint = ownHint ?? notFoundHint
     if (this.outputFormat === 'json') {
       // The searched account as data, so an agent need not parse the hint.
       // The envelope is the command's (failed) result, so it stays on stdout.
       this.c.log(JSON.stringify({
         error: title,
         detail: this.#plainDescription(message),
-        ...hint && { hint, searchedAccount: this.c.searchedAccount() },
+        ...hint && { hint },
+        ...notFoundHint && { searchedAccount: this.c.searchedAccount() },
         ...code && { code },
       }))
       return
@@ -129,7 +132,8 @@ export class CommandStyle {
     this.c.logToStderr()
     this.c.logToStderr(chalk.red(this.#formatDescription(message)))
     if (hint) {
-      this.c.logToStderr(wrap(hint, textWrapOptions))
+      // A given hint can hold a command to copy, which a line break would split.
+      this.c.logToStderr(wrap(hint, ownHint ? errorWrapOptions : textWrapOptions))
     }
     this.c.logToStderr()
   }

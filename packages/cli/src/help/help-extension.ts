@@ -2,10 +2,23 @@ import { existsSync } from 'fs'
 import { join } from 'path'
 import { Command, Help } from '@oclif/core'
 import { Topic } from '@oclif/core/interfaces'
+import { formatCommandSuggestion } from '../helpers/command-suggestion.js'
 import examples from './examples.js'
 import { skills, skillsDescription } from './skills.js'
 
 export default class ChecklyHelpClass extends Help {
+  // `check list --help` ends here, not in the command_not_found hook.
+  public async showHelp (argv: string[]): Promise<void> {
+    try {
+      await super.showHelp(argv)
+    } catch (err) {
+      if (err instanceof Error && /^Command .* not found\.$/s.test(err.message)) {
+        err.message = [err.message, ...formatCommandSuggestion(argv, this.config)].join('\n')
+      }
+      throw err
+    }
+  }
+
   protected formatAllCommands (commands: Array<Command.Loadable>,
     topics: Array<Topic>): string {
     if (commands.length === 0) return ''

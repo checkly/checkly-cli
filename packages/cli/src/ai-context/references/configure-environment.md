@@ -57,7 +57,7 @@ User-defined variables live at three scopes. Precedence: **check overrides group
 
 - **Variables** are plaintext: visible in the UI, on result pages, in logs, and exportable via CLI / API.
 - **Secrets** are encrypted at rest and never visible after creation — not in the UI, not in logs, not retrievable via CLI or API. Secrets require runtime `2024.09` or later (`3.3.4+` for Private Locations, CLI `4.9.0+`).
-- **Locked** variables are encrypted at rest and restricted to Read & Write, Admin, or Owner roles.
+- **Locked** variables are encrypted at rest and restricted to Read & Write, Admin, or Owner roles. With one of these roles, the CLI and API return their values.
 
 Docs: https://www.checklyhq.com/docs/platform/variables/
 
@@ -80,8 +80,9 @@ How to read a variable depends on the context:
 | --- | --- |
 | `npx checkly env add <key> <value> [--locked\|-l] [--secret\|-s]` | Create a variable. |
 | `npx checkly env update <key> <value> [--locked\|-l] [--secret\|-s]` | Update an existing variable. |
-| `npx checkly env ls` | List all account variables; secrets are masked. |
-| `npx checkly env pull [filename] [--force\|-f]` | Export to a local file (default `.env`). |
+| `npx checkly env ls --output json` | List all account variables with `locked` and `secret` flags. Secret and locked values are left out (`null`); an empty variable has the value `""`. |
+| `npx checkly env ls` | List all account variables as `KEY=value`. Locked values are printed in full if your role may read them. Secrets, and locked values your role may not read, have nothing after the `=`: that does not mean they are empty. |
+| `npx checkly env pull [filename] [--force\|-f]` | Export to a local file (default `.env`), including the locked values your role may read. |
 | `npx checkly env rm <key> [--force\|-f]` | Delete a variable. |
 
 Docs: https://www.checklyhq.com/docs/cli/checkly-env/

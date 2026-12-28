@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+
 import { ExecaError } from 'execa'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 
@@ -126,5 +128,28 @@ describe('checkly skills', () => {
         throw err
       }
     }
+  })
+
+  // Without the forced interactive mode of the other tests, the way agents and scripts run it.
+  it('should install for the detected agent when no target is given', async () => {
+    const { stdout } = await runCheckly(fixt, ['skills', 'install'], {
+      env: { CHECKLY_CLI_MODE: undefined, CLAUDECODE: '1' },
+    })
+    expect(stdout).toContain('Installed Checkly agent skill to:')
+    const skill = await readFile(fixt.abspath('.claude/skills/checkly/SKILL.md'), 'utf8')
+    expect(skill).toContain('name: checkly')
+  })
+
+  it.each([
+    ['in CI', { CI: 'true' }],
+    ['by a script without a terminal', {}],
+  ])('should fail when run %s and no target is given', async (_, env) => {
+    await expect(runCheckly(fixt, ['skills', 'install'], {
+      env: { CHECKLY_CLI_MODE: undefined, ...env },
+    })).rejects.toMatchObject({
+      exitCode: 2,
+      stdout: '',
+      stderr: expect.stringMatching(/--target claude[^]*No skill was installed/),
+    })
   })
 })
