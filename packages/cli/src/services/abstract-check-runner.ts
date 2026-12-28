@@ -10,7 +10,6 @@ import {
   TestSessionSchedulingFailedError,
   TestSessionSchedulingOperation,
 } from '../rest/test-sessions.js'
-import type { CheckResult } from '../rest/check-results.js'
 import { PlaywrightCheck } from '../constructs/index.js'
 import { noteCliError } from './error-reporting/report.js'
 
@@ -621,8 +620,7 @@ export default abstract class AbstractCheckRunner extends EventEmitter {
     }
     try {
       const { data } = await testSessions.getResult(this.testSessionId, testResultId)
-      const { browserCheckResult, multiStepCheckResult, playwrightCheckResult } =
-        data as CheckResult & { playwrightCheckResult?: { errors?: unknown } | null }
+      const { browserCheckResult, multiStepCheckResult, playwrightCheckResult } = data
       const errors: unknown = (browserCheckResult ?? multiStepCheckResult ?? playwrightCheckResult)?.errors
       return Array.isArray(errors) ? errors : undefined
     } catch {
