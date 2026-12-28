@@ -72,10 +72,10 @@ Exceptions, kept deliberately:
 
 Prompts render on stderr through `prompt` (`helpers/prompts.ts`); a lint rule
 stops direct use of the `prompts` package. Commands that check whether a person
-is there (`login`, `logout`, `switch`, a login another command starts, and
-`create-checkly`) look for terminals on stdin and stderr, not stdout, so
-`checkly login | tee` still asks. Other confirmations ask whenever the CLI runs
-in interactive mode.
+is there (`login`, `logout`, `switch`, `skills install` without a target, a login
+another command starts, and `create-checkly`) look for terminals on stdin and
+stderr, not stdout, so `checkly login | tee` still asks. Other confirmations ask
+whenever the CLI runs in interactive mode.
 
 ## Envelopes
 
