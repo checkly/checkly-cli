@@ -370,7 +370,14 @@ export default abstract class AbstractCheckRunner extends EventEmitter {
         let links
         try {
           await this.processCheckResult(result)
-          links = testResultId && result.hasFailures && await this.getShortLinks(testResultId)
+          if (testResultId && result.hasFailures) {
+            const [shortLinks, scriptErrors] = await Promise.all([
+              this.getShortLinks(testResultId),
+              this.getScriptErrors(testResultId, result.checkType),
+            ])
+            links = shortLinks
+            result.scriptErrors = scriptErrors
+          }
         } catch (err: any) {
           if (this.stopped) {
             // The run stopped while this result was being fetched.
@@ -592,6 +599,24 @@ export default abstract class AbstractCheckRunner extends EventEmitter {
     const timeout = this.timeouts.get(timeoutKey)
     clearTimeout(timeout)
     this.timeouts.delete(timeoutKey)
+  }
+
+  /**
+   * The errors a browser, multistep or Playwright check failed with. Only the
+   * recorded result holds them: the message this result arrived in leaves them
+   * out because they can be too big for it.
+   */
+  private async getScriptErrors (testResultId: string, checkType: string): Promise<unknown[] | undefined> {
+    if (!this.testSessionId || !['BROWSER', 'MULTI_STEP', 'PLAYWRIGHT'].includes(checkType)) {
+      return
+    }
+    try {
+      const { data } = await testSessions.getResult(this.testSessionId, testResultId)
+      const { errors } = data.browserCheckResult ?? data.multiStepCheckResult ?? data.playwrightCheckResult ?? {}
+      return Array.isArray(errors) ? errors : undefined
+    } catch {
+      // The report says that it has no reason; the result itself is not affected.
+    }
   }
 
   private async getShortLinks (testResultId: string): Promise<TestResultsShortLinks | undefined> {

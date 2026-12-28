@@ -130,9 +130,57 @@ describe('JsonBuilder', () => {
       durationMilliseconds: null,
       filename: 'folder/api.check.ts',
       link: null,
+      testSessionResultId: null,
       runError: null,
+      errors: [],
+      failedAssertions: [],
       retries: 0,
     })
+  })
+
+  test('says why a check failed and which result to open', () => {
+    const map: checkFilesMap = new Map([
+      ['folder/api.check.ts', new Map([
+        ['seq-api', {
+          check: { shouldFail: false } as any,
+          result: {
+            name: 'Failing check',
+            checkType: 'API',
+            hasFailures: true,
+            checkRunData: {
+              response: { status: 503 },
+              assertions: [
+                { source: 'STATUS_CODE', comparison: 'EQUALS', target: '200', actual: 503, error: 'failed' },
+              ],
+            },
+          },
+          titleString: 'Failing check',
+          testResultId: 'result-1',
+          numRetries: 0,
+        }],
+      ])],
+    ])
+    const render = (testSessionId?: string) => JSON.parse(new JsonBuilder({
+      testSessionId,
+      numChecks: 1,
+      runLocation,
+      checkFilesMap: map,
+    }).render()).checks[0]
+
+    const check = render(testSessionId)
+    expect(check.testSessionResultId).toBe('result-1')
+    expect(check.link).toMatch(/\/results\/result-1$/)
+    expect(check.errors).toEqual([{ message: 'Response status code was 503.' }])
+    expect(check.failedAssertions).toEqual([{
+      source: 'STATUS_CODE',
+      property: null,
+      regex: null,
+      comparison: 'EQUALS',
+      target: '200',
+      actual: 503,
+      error: 'failed',
+    }])
+    expect(render().testSessionResultId).toBeNull()
   })
 
   test('reports a check the CLI stopped waiting for as timed out', () => {
