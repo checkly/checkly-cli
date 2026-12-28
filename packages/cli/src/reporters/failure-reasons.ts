@@ -1,5 +1,6 @@
 import { stripAnsi } from '../formatters/render.js'
 import { type AssertionLike, truncate } from '../formatters/assertion-line.js'
+import { isScriptedCheckType } from '../services/abstract-check-runner.js'
 import { describeConnectionError } from './util.js'
 
 // Why a check failed, as plain data for the machine-readable reports. Read from
@@ -33,6 +34,9 @@ export type FailureReasons = {
 // A response body can end up in a value or a message, so cap what one entry
 // adds to the report.
 const MAX_VALUE_CHARS = 2000
+
+// The runner lists no more failed tests than this.
+const MAX_FAILED_TESTS = 200
 
 function capText (value: unknown): string {
   return truncate(value, { chars: MAX_VALUE_CHARS, ending: '\n...truncated...' }).result
@@ -101,16 +105,28 @@ function connectionErrorMessage (error: any): string {
 // A Playwright check suite reports the errors of every attempt, so drop those of
 // tests that passed on a retry. Errors outside a test (global setup) have no title.
 function errorsOfFailedTests (scriptErrors: any[], failedTests: unknown): any[] {
-  if (!Array.isArray(failedTests)) {
+  if (!Array.isArray(failedTests) || failedTests.length >= MAX_FAILED_TESTS) {
     return scriptErrors
   }
   return scriptErrors.filter(error => !error?.testTitle || failedTests.some(test =>
     test?.title === error.testTitle && test?.projectName === (error.projectName ?? '')))
 }
 
+// The time the runner compares with the check's maximum.
+function measuredTime ({ checkType, responseTime, checkRunData: data }: any): number | undefined {
+  switch (checkType) {
+    case 'SSL':
+      return data?.response?.handshakeTimeMs
+    case 'TRACEROUTE':
+      return data?.response?.finalHopLatency?.avg
+    default:
+      return responseTime
+  }
+}
+
 // The rules that fail a check without an error or a failed assertion.
 function violatedRules (result: any, assertions: AssertionLike[], shouldFail: boolean): string[] {
-  const { checkType, responseTime, checkRunData: data } = result
+  const { checkType, checkRunData: data } = result
   const response = data?.response
   const rules: string[] = []
 
@@ -124,16 +140,34 @@ function violatedRules (result: any, assertions: AssertionLike[], shouldFail: bo
     rules.push(`DNS return code was ${response.returnCode || 'unknown'}.`)
   }
 
-  if (checkType === 'ICMP' && response?.packetLoss >= data.maxPacketLossThreshold) {
-    rules.push(`Packet loss was ${response.packetLoss}% (maximum: ${data.maxPacketLossThreshold}%).`)
+  if (checkType === 'ICMP' && response?.packetLoss >= data?.maxPacketLossThreshold) {
+    rules.push(`Packet loss was ${Math.round(response.packetLoss)}% (maximum: ${data.maxPacketLossThreshold}%).`)
   }
 
-  // SSL and traceroute monitors compare another time than the response time.
-  if (['API', 'URL', 'TCP', 'DNS', 'GRPC'].includes(checkType) && responseTime >= data?.maxResponseTime) {
-    rules.push(`Response time was ${responseTime}ms (maximum: ${data.maxResponseTime}ms).`)
+  if (checkType === 'SSL' && response?.daysUntilExpiry < 0) {
+    rules.push('The certificate has expired.')
+  }
+
+  if (checkType === 'TRACEROUTE' && response?.destinationReached === false) {
+    rules.push('The destination was not reached.')
+  }
+
+  const time = measuredTime(result)
+  if (time !== undefined && data?.maxResponseTime > 0 && time >= data.maxResponseTime) {
+    rules.push(`Response time was ${Math.round(time)}ms (maximum: ${data.maxResponseTime}ms).`)
   }
 
   return rules
+}
+
+// What to say when neither the result nor its data has a reason.
+function missingReason ({ checkType, scriptErrors }: any): string {
+  if (isScriptedCheckType(checkType) && !scriptErrors) {
+    return 'The errors of this check could not be read. Only recorded results hold them (not with --no-record).'
+  }
+  return ['SSL', 'GRPC', 'TRACEROUTE'].includes(checkType)
+    ? 'No error or failed assertion was reported. See the diagnostics of this check.'
+    : 'No error or failed assertion was reported.'
 }
 
 /**
@@ -142,7 +176,7 @@ function violatedRules (result: any, assertions: AssertionLike[], shouldFail: bo
  * `checkly trigger` fetched) the result belongs to.
  */
 export function getFailureReasons (result: any, check?: { shouldFail?: boolean }): FailureReasons {
-  // A run that Checkly could not execute counts as cancelled and says why.
+  // A run that Checkly could not execute counts as cancelled and can say why.
   if (!result?.hasFailures && !result?.isCancelled) {
     return { errors: [], failedAssertions: [] }
   }
@@ -152,11 +186,15 @@ export function getFailureReasons (result: any, check?: { shouldFail?: boolean }
   const shouldFail = check?.shouldFail ?? false
 
   const entries: unknown[] = [result.runError, result.scheduleError, data?.requestError]
-  if (data?.response?.error && !shouldFail) {
-    entries.push(connectionErrorMessage(data.response.error))
+  const connectionError = !shouldFail && data?.response?.error
+  if (connectionError) {
+    entries.push(connectionErrorMessage(connectionError))
   }
   if (Array.isArray(result.scriptErrors)) {
     entries.push(...errorsOfFailedTests(result.scriptErrors, data?.failedTests))
+  } else if (Array.isArray(data?.failedTests)) {
+    entries.push(...data.failedTests.map((test: any) =>
+      ({ message: 'The test failed.', testTitle: test?.title, projectName: test?.projectName })))
   }
   entries.push(...violatedRules(result, assertions, shouldFail))
 
@@ -169,15 +207,13 @@ export function getFailureReasons (result: any, check?: { shouldFail?: boolean }
     }
   }
 
-  // An assertion without an error passed, or was never evaluated because the
-  // request itself failed.
-  const failedAssertions = assertions.filter(({ error }) => error).map(toFailedAssertion)
+  // Without a response, some runners still evaluate the assertions against an
+  // empty one. An assertion without an error passed or was not evaluated.
+  const hasResponse = !connectionError && !(data?.requestError && !data.response?.status)
+  const failedAssertions = hasResponse ? assertions.filter(({ error }) => error).map(toFailedAssertion) : []
 
   if (errors.size === 0 && failedAssertions.length === 0 && result.hasFailures) {
-    const message = ['SSL', 'GRPC', 'TRACEROUTE'].includes(result.checkType)
-      ? 'No error or failed assertion was reported. See the diagnostics of this check.'
-      : 'No error or failed assertion was reported. See the logs of this result.'
-    return { errors: [{ message }], failedAssertions }
+    return { errors: [{ message: missingReason(result) }], failedAssertions }
   }
 
   return { errors: [...errors.values()], failedAssertions }

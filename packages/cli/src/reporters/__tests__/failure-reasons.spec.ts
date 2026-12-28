@@ -77,16 +77,23 @@ describe('getFailureReasons()', () => {
     })
   })
 
-  test('reports a request error and none of the assertions, which were not evaluated', () => {
-    const result = failedApiCheck({
-      requestError: 'getaddrinfo ENOTFOUND does-not-exist.checklyhq.com',
-      response: { status: 0, statusText: '' },
-      assertions: [statusAssertion],
-    })
-    expect(getFailureReasons(result)).toEqual({
-      errors: [{ message: 'getaddrinfo ENOTFOUND does-not-exist.checklyhq.com' }],
-      failedAssertions: [],
-    })
+  test('leaves out assertions that ran against a missing response', () => {
+    const failed = { ...statusAssertion, error: 'Expected 0 to be equal to 201', actual: 0 }
+    const requestError = 'network request failed: no such host'
+    expect(getFailureReasons(failedApiCheck({ requestError, response: { status: 0 }, assertions: [failed] })))
+      .toEqual({ errors: [{ message: requestError }], failedAssertions: [] })
+
+    // A teardown script can fail after a response that was evaluated.
+    const teardown = failedApiCheck({ requestError: 'teardown failed', assertions: [failed] })
+    expect(getFailureReasons(teardown).failedAssertions).toHaveLength(1)
+
+    const connectionError = {
+      checkType: 'TCP',
+      hasFailures: true,
+      checkRunData: { response: { error: 'reset' }, assertions: [failed] },
+    }
+    expect(getFailureReasons(connectionError)).toEqual({ errors: [{ message: 'reset' }], failedAssertions: [] })
+    expect(getFailureReasons(connectionError, { shouldFail: true }).failedAssertions).toHaveLength(1)
   })
 
   test('reports an error status code, unless the check expects one', () => {
@@ -119,13 +126,25 @@ describe('getFailureReasons()', () => {
   })
 
   test('says so when a failed check has no reason', () => {
-    const none = 'No error or failed assertion was reported. '
-    expect(messages({ checkType: 'BROWSER', hasFailures: true })).toEqual([`${none}See the logs of this result.`])
+    const none = 'No error or failed assertion was reported.'
     expect(messages({ checkType: 'API', hasFailures: true, checkRunData: { assertions: [null], response: null } }))
-      .toEqual([`${none}See the logs of this result.`])
-    // For example an expired certificate, which the report shows in `diagnostics`.
-    expect(messages({ checkType: 'SSL', hasFailures: true, checkRunData: { response: { daysUntilExpiry: -5 } } }))
-      .toEqual([`${none}See the diagnostics of this check.`])
+      .toEqual([none])
+    expect(messages({ checkType: 'BROWSER', hasFailures: true, scriptErrors: [] })).toEqual([none])
+    expect(messages({ checkType: 'BROWSER', hasFailures: true }))
+      .toEqual([expect.stringContaining('could not be read')])
+    expect(messages({ checkType: 'GRPC', hasFailures: true, checkRunData: { response: { grpcStatusCode: 14 } } }))
+      .toEqual([`${none} See the diagnostics of this check.`])
+  })
+
+  // The run data is only fetched for failed checks, and can be missing for those too.
+  test.each([
+    'API', 'URL', 'TCP', 'DNS', 'ICMP', 'SSL', 'GRPC', 'TRACEROUTE', 'BROWSER', 'MULTI_STEP', 'PLAYWRIGHT', 'AGENTIC',
+    undefined,
+  ])('does not need the run data of a check (%s)', checkType => {
+    expect(messages({ checkType, hasFailures: true, responseTime: 1 })).toHaveLength(1)
+    expect(messages({ checkType, isCancelled: true, scheduleError: 'No runner' })).toEqual(['No runner'])
+    expect(messages({ checkType, hasFailures: true, timedOut: true, runError: 'Reached timeout' }))
+      .toEqual(['Reached timeout'])
   })
 
   test.each([
@@ -160,6 +179,21 @@ describe('getFailureReasons()', () => {
       hasFailures: true,
       checkRunData: { response: { packetLoss: 60 }, maxPacketLossThreshold: 50 },
     })).toEqual(['Packet loss was 60% (maximum: 50%).'])
+    expect(messages({
+      checkType: 'SSL',
+      hasFailures: true,
+      checkRunData: { response: { daysUntilExpiry: -5, handshakeTimeMs: 1500.4 }, maxResponseTime: 1000 },
+    })).toEqual(['The certificate has expired.', 'Response time was 1500ms (maximum: 1000ms).'])
+    // The response time of a traceroute is that of the whole run, which has no limit.
+    const traceroute = (response: unknown) => messages({
+      checkType: 'TRACEROUTE',
+      hasFailures: true,
+      responseTime: 9000,
+      checkRunData: { response, maxResponseTime: 100 },
+    })
+    expect(traceroute({ destinationReached: false })).toEqual(['The destination was not reached.'])
+    expect(traceroute({ destinationReached: true, finalHopLatency: { avg: 120 } }))
+      .toEqual(['Response time was 120ms (maximum: 100ms).'])
   })
 
   test('reports the errors of browser checks without terminal colors', () => {
@@ -209,6 +243,11 @@ describe('getFailureReasons()', () => {
       { message: 'Global setup failed' },
       { ...error, projectName: 'chromium' },
       { ...error, projectName: 'firefox' },
+    ])
+    // Without the errors, for example with --no-record.
+    expect(getFailureReasons({ ...result, scriptErrors: undefined }).errors).toEqual([
+      { message: 'The test failed.', testTitle: 'adds an item', projectName: 'chromium' },
+      { message: 'The test failed.', testTitle: 'adds an item', projectName: 'firefox' },
     ])
     // Runners that predate the list of failed tests.
     expect(getFailureReasons({ ...result, checkRunData: undefined }).errors).toHaveLength(4)

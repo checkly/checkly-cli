@@ -1180,8 +1180,9 @@ describe('AbstractCheckRunner — max failures', () => {
 
 describe('AbstractCheckRunner — errors of browser checks', () => {
   // Runs one check to its final result and returns the result the reporters get.
-  async function finalResult (result: Record<string, unknown>) {
+  async function finalResult (result: Record<string, unknown>, readScriptErrors = true) {
     const runner = makeRunner()
+    runner.readScriptErrors = readScriptErrors
     runner.testSessionId = 'ts-1'
     runner.checks = new Map([['seq-1', { check: {} }]])
     ;(runner as any).setAllTimeouts()
@@ -1207,10 +1208,12 @@ describe('AbstractCheckRunner — errors of browser checks', () => {
     expect(testSessions.getResult).toHaveBeenCalledWith('ts-1', 'tr-1')
   })
 
-  it('makes no request for other checks, passed checks, and runs that are not recorded', async () => {
+  it('makes no request when no reporter needs them, for other or passed checks, and without a session', async () => {
+    await finalResult({ checkType: 'BROWSER', hasFailures: true }, false)
     await finalResult({ checkType: 'API', hasFailures: true })
     await finalResult({ checkType: 'BROWSER', hasFailures: false })
     const runner = makeRunner()
+    runner.readScriptErrors = true
     expect(await (runner as any).getScriptErrors('tr-1', 'BROWSER')).toBeUndefined()
     expect(testSessions.getResult).not.toHaveBeenCalled()
   })

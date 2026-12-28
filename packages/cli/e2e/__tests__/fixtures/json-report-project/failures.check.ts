@@ -14,15 +14,13 @@ new ApiCheck('passing', {
 
 new ApiCheck('failed-assertions', {
   name: 'Failed assertions',
-  // Checkly masks this value wherever it shows up in a result.
-  environmentVariables: [{ key: 'REPORT_SECRET', value: 'e2e-secret-that-must-stay-out', secret: true }],
   request: {
     method: 'GET',
     url: runtimesUrl,
     assertions: [
       AssertionBuilder.statusCode().equals(201),
       AssertionBuilder.responseTime().lessThan(30_000),
-      AssertionBuilder.textBody().contains('{{REPORT_SECRET}}'),
+      AssertionBuilder.textBody().contains('not in the response'),
     ],
   },
 })
@@ -37,9 +35,11 @@ new ApiCheck('error-status', {
 
 new ApiCheck('request-error', {
   name: 'Request error',
+  // The error quotes the URL, in which Checkly has to mask this value.
+  environmentVariables: [{ key: 'REPORT_SECRET', value: 'e2e-secret-that-must-stay-out', secret: true }],
   request: {
     method: 'GET',
-    url: 'https://does-not-exist.checklyhq.com',
+    url: 'https://does-not-exist.checklyhq.com/{{REPORT_SECRET}}',
     assertions: [AssertionBuilder.statusCode().equals(200)],
   },
 })

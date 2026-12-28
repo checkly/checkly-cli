@@ -51,6 +51,11 @@ export type CheckFailure = {
   timedOut?: boolean
 }
 
+/** Whether checks of this type run a script, and report its errors rather than assertions. */
+export function isScriptedCheckType (checkType: string): boolean {
+  return ['BROWSER', 'MULTI_STEP', 'PLAYWRIGHT'].includes(checkType)
+}
+
 export const DEFAULT_CHECK_RUN_TIMEOUT_SECONDS = 600
 export const DEFAULT_PLAYWRIGHT_CHECK_RUN_TIMEOUT_SECONDS = 1200
 
@@ -88,6 +93,9 @@ export default abstract class AbstractCheckRunner extends EventEmitter {
   verbose: boolean
   protected detach: boolean
   queue: PQueue
+  // Read the errors of failed browser checks for the reporters (`result.scriptErrors`).
+  // Off by default: it takes a request for each of them, and only the json reporter needs it.
+  readScriptErrors = false
   // Stop waiting for the remaining checks once this many checks have failed.
   readonly maxFailures?: number
   // Set when the run stopped at its max failures limit.
@@ -607,7 +615,7 @@ export default abstract class AbstractCheckRunner extends EventEmitter {
    * out because they can be too big for it.
    */
   private async getScriptErrors (testResultId: string, checkType: string): Promise<unknown[] | undefined> {
-    if (!this.testSessionId || !['BROWSER', 'MULTI_STEP', 'PLAYWRIGHT'].includes(checkType)) {
+    if (!this.readScriptErrors || !this.testSessionId || !isScriptedCheckType(checkType)) {
       return
     }
     try {
@@ -615,7 +623,7 @@ export default abstract class AbstractCheckRunner extends EventEmitter {
       const { errors } = data.browserCheckResult ?? data.multiStepCheckResult ?? data.playwrightCheckResult ?? {}
       return Array.isArray(errors) ? errors : undefined
     } catch {
-      // The report says that it has no reason; the result itself is not affected.
+      // No-op: the report says that it has no reason.
     }
   }
 
