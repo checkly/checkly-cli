@@ -3,6 +3,7 @@ import * as path from 'path'
 
 import { checkFilesMap } from './abstract-list.js'
 import AbstractProgressReporter from './abstract-progress.js'
+import { getFailureReasons } from './failure-reasons.js'
 import { CheckStatus, getTestSessionUrl, printLn, resultToCheckStatus } from './util.js'
 
 const outputFile = './checkly-json-report.json'
@@ -122,7 +123,10 @@ export class JsonBuilder {
             durationMilliseconds: null,
             filename: this.hasFilenames ? (construct?.getSourceFile?.() ?? null) : null,
             link: null,
+            testSessionResultId: null,
             runError: null,
+            errors: [],
+            failedAssertions: [],
             retries: numRetries,
           })
           continue
@@ -134,7 +138,10 @@ export class JsonBuilder {
           durationMilliseconds: result.responseTime ?? null,
           filename: null,
           link: null,
+          // For `checkly test-sessions get <testSessionId> --result <id>` and `checkly assets`.
+          testSessionResultId: (this.testSessionId && testResultId) || null,
           runError: result.runError || null,
+          ...getFailureReasons(result, construct as any),
           retries: numRetries,
         }
 

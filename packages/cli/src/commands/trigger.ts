@@ -196,6 +196,7 @@ export default class Trigger extends AuthCommand {
       detach,
       maxFailures,
     )
+    runner.readScriptErrors = reporterTypes.includes('json')
     // TODO: This is essentially the same for `checkly test`. Maybe reuse code.
     runner.on(Events.RUN_STARTED,
       (checks: Array<{ check: any, sequenceId: SequenceId }>, testSessionId: string) =>

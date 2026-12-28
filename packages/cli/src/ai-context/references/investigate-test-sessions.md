@@ -23,6 +23,8 @@ Useful flags:
 - `--timeout <seconds>` - wait for session completion before the command exits; ignored when `--detach` exits after scheduling.
 - `-d, --detach` - start the session in the cloud, print the test session ID, and exit immediately; preferred for agents starting recorded sessions.
 
+When you wait for the run, `--reporter json` writes `checkly-json-report.json`. For each check it holds the `result`, why it failed (`errors`, and `failedAssertions` with their `target`, `actual` value and `error`), and the `testSessionResultId` to open with `test-sessions get <test-session-id> --result <id>`.
+
 Do not combine `--detach` with file reporters such as `--reporter json` or `--reporter github`. Detached runs exit before results are available, so no result report can be written. After scheduling with `--detach`, use `test-sessions get --output json` for machine-readable session details.
 
 If the command output includes a test session ID or link, use the ID directly with `test-sessions get`.

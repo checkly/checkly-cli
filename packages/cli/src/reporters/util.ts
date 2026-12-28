@@ -688,58 +688,35 @@ function formatSslResponse (response: any, limits?: SslResponseTimeLimits) {
 }
 
 function formatConnectionError (error: any) {
+  return chalk.red(`${logSymbols.error} ${describeConnectionError(error)}`)
+}
+
+export function describeConnectionError (error: any): string {
   if (isDNSLookupFailureError(error)) {
-    const message = [
-      logSymbols.error,
-      `DNS lookup for "${error.hostname}" failed`,
-      `(syscall: ${error.syscall})`,
-    ].join(' ')
-    return chalk.red(message)
+    return `DNS lookup for "${error.hostname}" failed (syscall: ${error.syscall})`
   }
 
   if (isConnectionRefusedError(error)) {
-    const message = [
-      logSymbols.error,
-      `Connection to "${error.address}:${error.port}" was refused`,
-      `(syscall: ${error.syscall}, errno: ${error.errno ?? '<None>'})`,
-    ].join(' ')
-    return chalk.red(message)
+    return `Connection to "${error.address}:${error.port}" was refused `
+      + `(syscall: ${error.syscall}, errno: ${error.errno ?? '<None>'})`
   }
 
   if (isSocketTimeoutError(error)) {
-    const message = [
-      logSymbols.error,
-      `Connection to "${error.address}:${error.port}" timed out (perhaps connection was never closed)`,
-    ].join(' ')
-    return chalk.red(message)
+    return `Connection to "${error.address}:${error.port}" timed out (perhaps connection was never closed)`
   }
 
   if (isInvalidIPAddressError(error)) {
-    const message = [
-      logSymbols.error,
-      'Invalid IP address (perhaps hostname and IP family do not match)',
-    ].join(' ')
-    return chalk.red(message)
+    return 'Invalid IP address (perhaps hostname and IP family do not match)'
   }
 
   // Some other error we don't have detection for.
   if (error.code !== undefined) {
     const { code, ...extra } = error
-    const detailsString = JSON.stringify(extra)
-    const message = [
-      logSymbols.error,
-      `${code} (details: ${detailsString})`,
-    ].join(' ')
-    return chalk.red(message)
+    return `${code} (details: ${JSON.stringify(extra)})`
   }
 
   // If we don't even have a code, give up and output the whole thing.
-  const detailsString = JSON.stringify(error)
-  const message = [
-    logSymbols.error,
-    `Error (details: ${detailsString})`,
-  ].join(' ')
-  return chalk.red(message)
+  return `Error (details: ${JSON.stringify(error)})`
 }
 
 function formatLogs (logs: Array<{ level: string, msg: string, time: number }>) {
