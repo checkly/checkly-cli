@@ -33,10 +33,10 @@ export function normalizeFlagAliases (argv: string[], aliases: FlagAlias[]): str
   ]
 }
 
-export function outputFlag (opts: { default: string, options?: string[] }) {
+export function outputFlag (opts: { default: string, options?: string[], description?: string }) {
   return Flags.string({
     char: 'o',
-    description: 'Output format.',
+    description: opts.description ?? 'Output format.',
     options: opts.options ?? [opts.default, 'json', 'md'],
     default: opts.default,
   })

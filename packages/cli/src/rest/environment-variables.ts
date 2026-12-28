@@ -3,7 +3,8 @@ import { RestResource } from './rest-resource.js'
 
 export interface EnvironmentVariable {
   key: string
-  value: string
+  /** `null` for a secret, and for a locked variable the caller's role may not read. */
+  value: string | null
   locked: boolean
   secret?: boolean
 }
