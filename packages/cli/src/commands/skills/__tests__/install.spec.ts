@@ -12,13 +12,16 @@ vi.mock('prompts', () => ({
   default: vi.fn(() => Promise.resolve({})),
 }))
 
-vi.mock('../../../helpers/cli-mode', () => ({
-  detectCliMode: vi.fn(() => 'interactive'),
+vi.mock('../../../helpers/cli-mode', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../helpers/cli-mode.js')>(),
+  detectCliMode: vi.fn(),
+  detectOperator: vi.fn(),
+  isPersonAtTerminal: vi.fn(),
 }))
 
 import { access, mkdir, readFile, writeFile } from 'fs/promises'
 import prompts from 'prompts'
-import { detectCliMode } from '../../../helpers/cli-mode.js'
+import { detectCliMode, detectOperator, isPersonAtTerminal } from '../../../helpers/cli-mode.js'
 import SkillsInstall from '../install.js'
 
 const SKILL_CONTENT = '# Test Skill Content\nThis is a test skill.'
@@ -56,6 +59,8 @@ describe('skills install', () => {
     // File does not exist by default
     vi.mocked(access).mockRejectedValue(new Error('ENOENT'))
     vi.mocked(detectCliMode).mockReturnValue('interactive')
+    vi.mocked(detectOperator).mockReturnValue('manual')
+    vi.mocked(isPersonAtTerminal).mockReturnValue(true)
   })
 
   describe('--target flag', () => {
@@ -264,12 +269,75 @@ describe('skills install', () => {
   describe('non-interactive mode', () => {
     beforeEach(() => {
       vi.mocked(detectCliMode).mockReturnValue('agent')
+      vi.mocked(detectOperator).mockReturnValue('claude-code')
+      vi.mocked(isPersonAtTerminal).mockReturnValue(false)
     })
 
-    it('prints usage guidance when no flags provided', async () => {
+    it.each([
+      ['claude-code', '.claude/skills/checkly'],
+      ['claude-code-2-1-273-agent', '.claude/skills/checkly'],
+      ['codex-cli', '.agents/skills/checkly'],
+      ['grok-build', '.cursor/skills/checkly'],
+    ])('installs for the detected agent %s when no flags are provided', async (operator, dir) => {
+      vi.mocked(detectOperator).mockReturnValue(operator)
+
       const cmd = createCommand()
 
       await cmd.run()
+
+      const expectedPath = join(process.cwd(), dir, 'SKILL.md')
+      expect(prompts).not.toHaveBeenCalled()
+      expect(writeFile).toHaveBeenCalledExactlyOnceWith(expectedPath, SKILL_CONTENT, 'utf8')
+      expect(getLogged(cmd)[0]).toContain(`Installed Checkly agent skill to: ${expectedPath}`)
+    })
+
+    it('prefers --target over the detected agent', async () => {
+      const cmd = createCommand('--target', 'codex')
+
+      await cmd.run()
+
+      expect(writeFile).toHaveBeenCalledExactlyOnceWith(
+        join(process.cwd(), '.agents/skills/checkly', 'SKILL.md'),
+        SKILL_CONTENT,
+        'utf8',
+      )
+    })
+
+    it('keeps an existing skill of the detected agent without --force', async () => {
+      vi.mocked(access).mockResolvedValue(undefined)
+
+      const cmd = createCommand()
+
+      await cmd.run()
+
+      expect(writeFile).not.toHaveBeenCalled()
+      expect(getNotes(cmd).some(m => m.includes('Use --force to overwrite'))).toBe(true)
+    })
+
+    it('overwrites an existing skill of the detected agent with --force', async () => {
+      vi.mocked(access).mockResolvedValue(undefined)
+
+      const cmd = createCommand('--force')
+
+      await cmd.run()
+
+      expect(writeFile).toHaveBeenCalledOnce()
+    })
+
+    it.each([
+      ['an agent without a known skill folder', 'agent', 'my-agent'],
+      ['ci', 'ci', 'github-actions'],
+      ['a script without a terminal', 'interactive', 'manual'],
+    ] as const)('lists the targets and fails for %s when no flags are provided', async (_, mode, operator) => {
+      vi.mocked(detectCliMode).mockReturnValue(mode)
+      vi.mocked(detectOperator).mockReturnValue(operator)
+
+      const cmd = createCommand()
+
+      await expect(cmd.run()).rejects.toMatchObject({
+        message: expect.stringContaining('No skill was installed'),
+        oclif: { exit: 2 },
+      })
 
       expect(getLogged(cmd)).toEqual([])
       const logged = getNotes(cmd)
@@ -280,19 +348,7 @@ describe('skills install', () => {
       expect(logged.some(m => m.includes('--target github-copilot'))).toBe(true)
       expect(logged.some(m => m.includes('--target goose'))).toBe(true)
       expect(logged.some(m => m.includes('--path'))).toBe(true)
-      expect(writeFile).not.toHaveBeenCalled()
-    })
-
-    it('also prints usage guidance in ci mode', async () => {
-      vi.mocked(detectCliMode).mockReturnValue('ci')
-
-      const cmd = createCommand()
-
-      await cmd.run()
-
-      expect(getLogged(cmd)).toEqual([])
-      const logged = getNotes(cmd)
-      expect(logged.some(m => m.includes('--target claude'))).toBe(true)
+      expect(prompts).not.toHaveBeenCalled()
       expect(writeFile).not.toHaveBeenCalled()
     })
 
