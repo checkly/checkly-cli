@@ -2,10 +2,19 @@
 import {
   ApiCheck,
   AssertionBuilder,
+  BrowserCheck,
+  DnsAssertionBuilder,
+  DnsMonitor,
   Engine,
   Frequency,
+  GrpcMonitor,
+  IcmpMonitor,
+  MultiStepCheck,
   PlaywrightCheck,
+  SslMonitor,
   TcpMonitor,
+  TracerouteAssertionBuilder,
+  TracerouteMonitor,
   UrlAssertionBuilder,
   UrlMonitor,
 } from 'checkly/constructs'
@@ -68,4 +77,72 @@ new PlaywrightCheck('playwright-cancelled', {
   name: 'playwright-cancelled',
   playwrightConfigPath: './playwright.slow.config.ts',
   engine: Engine.node('22'),
+})
+
+new BrowserCheck('browser-check', {
+  ...common,
+  name: 'browser-check',
+  code: {
+    content: `import { expect, test } from '@playwright/test'
+
+test('shows the heading', async ({ page }) => {
+  await page.setContent('<h1>Hello</h1>')
+  expect(await page.textContent('h1')).toBe('Welcome')
+})
+`,
+  },
+})
+
+new MultiStepCheck('multi-step-check', {
+  ...common,
+  name: 'multi-step-check',
+  code: {
+    content: `import { expect, test } from '@playwright/test'
+
+test('reads the locations', async ({ request }) => {
+  await test.step('GET /v1/locations', async () => {
+    const response = await request.get('https://api.checklyhq.com/v1/locations')
+    expect(response.status()).toBe(201)
+  })
+})
+`,
+  },
+})
+
+new DnsMonitor('dns-assertion', {
+  ...common,
+  name: 'dns-assertion',
+  request: {
+    query: 'www.google.com',
+    recordType: 'A',
+    assertions: [DnsAssertionBuilder.responseCode().equals('NXDOMAIN')],
+  },
+})
+
+// 192.0.2.0/24 is reserved for documentation, nothing answers there.
+new IcmpMonitor('icmp-unreachable', {
+  ...common,
+  name: 'icmp-unreachable',
+  request: { hostname: '192.0.2.1' },
+})
+
+new TracerouteMonitor('traceroute-assertion', {
+  ...common,
+  name: 'traceroute-assertion',
+  request: {
+    url: 'www.google.com',
+    assertions: [TracerouteAssertionBuilder.hopCount().lessThan(1)],
+  },
+})
+
+new SslMonitor('ssl-expired', {
+  ...common,
+  name: 'ssl-expired',
+  request: { hostname: 'expired.badssl.com', sslConfig: {} },
+})
+
+new GrpcMonitor('grpc-refused', {
+  ...common,
+  name: 'grpc-refused',
+  request: { url: '127.0.0.1', port: 12345, grpcConfig: { mode: 'HEALTH' } },
 })

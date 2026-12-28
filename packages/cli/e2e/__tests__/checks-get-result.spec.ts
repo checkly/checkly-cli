@@ -122,6 +122,19 @@ describe('failed check results', { timeout: 60_000 }, () => {
     expect((await runCheckly(fixt, args, { env })).stdout).toContain('ECONNREFUSED')
   })
 
+  // Temporary, to collect real outputs for the pull request.
+  it('prints every result', async () => {
+    for (const name of [...results.keys()].sort()) {
+      const { checkId, checkResultId } = results.get(name)!
+      for (const output of ['detail', 'json']) {
+        const args = ['checks', 'get', checkId, '--result', checkResultId, '--output', output]
+        const { stdout } = await runCheckly(fixt, args, { env, reject: false } as any)
+        // eslint-disable-next-line no-console
+        console.log(`<<<${name} ${output}\n${stdout.slice(0, 7000)}\n>>>`)
+      }
+    }
+  }, 240_000)
+
   it('shows the reasons for test session results too', async () => {
     const get = ['test-sessions', 'get', testSessionId]
     const { stdout } = await runCheckly(fixt, [...get, '--output', 'json'], { env })
