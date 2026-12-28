@@ -15,6 +15,7 @@ vi.mock('../../rest/api.js', () => ({
   testSessions: {
     run: vi.fn().mockResolvedValue({ data: { testSessionId: 'ts-123', sequenceIds: {} } }),
     getResultShortLinks: vi.fn().mockResolvedValue({ data: {} }),
+    getResult: vi.fn().mockResolvedValue({ data: {} }),
     pollSchedulingUntilComplete: vi.fn(),
   },
   assets: {
@@ -1174,5 +1175,53 @@ describe('AbstractCheckRunner — max failures', () => {
       `${Events.CHECK_SUCCESSFUL}:seq-b`,
       `${Events.RUN_FINISHED}:ts-max`,
     ])
+  })
+})
+
+describe('AbstractCheckRunner — errors of browser checks', () => {
+  // Runs one check to its final result and returns the result the reporters get.
+  async function finalResult (result: Record<string, unknown>, readScriptErrors = true) {
+    const runner = makeRunner()
+    runner.readScriptErrors = readScriptErrors
+    runner.testSessionId = 'ts-1'
+    runner.checks = new Map([['seq-1', { check: {} }]])
+    ;(runner as any).setAllTimeouts()
+    let reported: any
+    runner.on(Events.CHECK_SUCCESSFUL, (_sequenceId, _check, result) => {
+      reported = result
+    })
+    await (runner as any).processMessage('seq-1', 'result', { result, testResultId: 'tr-1', resultType: 'FINAL' })
+    return reported
+  }
+
+  beforeEach(() => {
+    vi.mocked(testSessions.getResult).mockReset().mockResolvedValue({ data: {} } as any)
+  })
+
+  it.each([
+    ['BROWSER', 'browserCheckResult'],
+    ['MULTI_STEP', 'multiStepCheckResult'],
+    ['PLAYWRIGHT', 'playwrightCheckResult'],
+  ])('reads them from the recorded result of a failed %s check', async (checkType, field) => {
+    vi.mocked(testSessions.getResult).mockResolvedValue({ data: { [field]: { errors: ['failed'] } } } as any)
+    expect((await finalResult({ checkType, hasFailures: true })).scriptErrors).toEqual(['failed'])
+    expect(testSessions.getResult).toHaveBeenCalledWith('ts-1', 'tr-1')
+  })
+
+  it('makes no request when no reporter needs them, for other or passed checks, and without a session', async () => {
+    await finalResult({ checkType: 'BROWSER', hasFailures: true }, false)
+    await finalResult({ checkType: 'API', hasFailures: true })
+    await finalResult({ checkType: 'BROWSER', hasFailures: false })
+    const runner = makeRunner()
+    runner.readScriptErrors = true
+    expect(await (runner as any).getScriptErrors('tr-1', 'BROWSER')).toBeUndefined()
+    expect(testSessions.getResult).not.toHaveBeenCalled()
+  })
+
+  it('reports the check without them when the request fails', async () => {
+    vi.mocked(testSessions.getResult).mockRejectedValue(new Error('500'))
+    const result = await finalResult({ checkType: 'BROWSER', hasFailures: true })
+    expect(result).toMatchObject({ hasFailures: true })
+    expect(result.scriptErrors).toBeUndefined()
   })
 })
