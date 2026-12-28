@@ -281,3 +281,20 @@ describe('checks get --include-attempts', () => {
     expect(out).not.toContain('ATTEMPTS')
   })
 })
+
+describe('checks get --result', () => {
+  it.each([
+    [['eg-1', 'eg-2'], 'checkly checks get check-1 --error-group eg-1'],
+    [[], undefined],
+    [null, undefined],
+  ])('points to the error of the result when it has one (%j)', async (errorGroupIds, command) => {
+    vi.mocked(api.checkResults.get).mockResolvedValue({ data: makeResult({ hasFailures: true, errorGroupIds }) } as any)
+    const ctx = createCommandContext({ args: { id: 'check-1' }, flags: { result: 'r', output: 'detail' } })
+
+    await ChecksGet.prototype.run.call(ctx as any)
+
+    const out = stripAnsi(ctx.logged.join('\n'))
+    if (command) expect(out).toContain(command)
+    else expect(out).not.toContain('View error')
+  })
+})

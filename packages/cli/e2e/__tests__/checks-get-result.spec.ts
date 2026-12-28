@@ -35,7 +35,7 @@ describe('failed check results', { timeout: 60_000 }, () => {
   // Temporary, for the evidence of the pull request.
   function show (name: string, stdout: string) {
     // eslint-disable-next-line no-console
-    console.log(`--- ${name}\n${stdout.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '<id>').slice(0, 6000)}`)
+    console.log(`--- ${name}\n${stdout.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '<id>').split('\n').map(line => line.slice(0, 160)).join('\n')}`)
   }
 
   beforeAll(async () => {
@@ -58,7 +58,7 @@ describe('failed check results', { timeout: 60_000 }, () => {
 
   afterAll(async () => {
     try {
-      await runCheckly(fixt, ['destroy', '--force'], { env })
+      await runCheckly(fixt, ['destroy', '--force'], { env, timeout: 120_000 })
     } catch {
       // cleanup best-effort
     }
@@ -69,6 +69,8 @@ describe('failed check results', { timeout: 60_000 }, () => {
     const stdout = await checkResult('api-assertion', output)
     expect(stdout).toContain('✖ status code equals target "201". Received: 200.')
     expect(stdout).toContain('✔ status code is less than target "500". Received: 200.')
+    // The API has no received value for a length, only the error.
+    expect(stdout).toMatch(/✖ JSON body property "\$\.length" equals target "0"\. Expected \d+ to be equal to 0\./)
   })
 
   it.each(['detail', 'md'])('names the status code of a URL monitor (%s)', async output => {

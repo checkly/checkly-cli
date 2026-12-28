@@ -177,6 +177,20 @@ describe('test-sessions get command', () => {
     expect(ctx.logged[0]).toContain('checkly test-sessions list')
   })
 
+  it('points to the error of a test session result', async () => {
+    vi.mocked(api.testSessions.getResult).mockResolvedValueOnce({
+      data: { ...testSessionResult, errorGroupIds: ['result-eg-1'] },
+    } as any)
+    const ctx = createCommandContext({
+      args: { id: testSession.testSessionId },
+      flags: { output: 'detail', result: testSessionResult.id },
+    })
+
+    await TestSessionsGet.prototype.run.call(ctx as any)
+
+    expect(ctx.logged[0]).toContain(`checkly test-sessions get ${testSession.testSessionId} --error-group result-eg-1`)
+  })
+
   it('watches completion before fetching one test session result detail', async () => {
     const ctx = createCommandContext({
       args: { id: testSession.testSessionId },

@@ -389,6 +389,14 @@ export default class ChecksGet extends AuthCommand {
         hints.push({ label: 'View attempt', command: `checkly checks get ${checkId} --result ${target}` })
       }
     }
+    // Also the only way to the reason when the result carries none, as for TCP, DNS and
+    // ICMP monitors or a failed setup script.
+    if (result.errorGroupIds?.length) {
+      hints.push({
+        label: 'View error',
+        command: `checkly checks get ${checkId} --error-group ${result.errorGroupIds[0]}`,
+      })
+    }
     hints.push({ label: 'Back to check', command: `checkly checks get ${checkId}` })
     hints.push({ label: 'Back to list', command: 'checkly checks list' })
 

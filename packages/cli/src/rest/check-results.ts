@@ -8,6 +8,7 @@ export interface CheckResult {
   hasFailures: boolean
   hasErrors: boolean
   isDegraded: boolean | null
+  isCancelled?: boolean | null
   overMaxResponseTime: boolean | null
   runLocation: string
   startedAt: string
@@ -21,12 +22,16 @@ export interface CheckResult {
   status?: TestSessionStatus
   sequenceId?: string | null
   errorGroupIds?: string[] | null
+  // Only on a test session result, when the check could not run (such as a failed setup script).
+  scheduleError?: string | null
   apiCheckResult?: ApiCheckResult | null
   browserCheckResult?: BrowserCheckResult | null
   multiStepCheckResult?: MultiStepCheckResult | null
   tracerouteCheckResult?: TracerouteCheckResult | null
   grpcCheckResult?: GrpcCheckResult | null
   sslCheckResult?: SslCheckResult | null
+  urlCheckResult?: UrlCheckResult | null
+  playwrightCheckResult?: PlaywrightCheckResult | null
 }
 
 // --- API check result ---
@@ -36,6 +41,10 @@ export interface ApiCheckAssertion {
   comparison: string
   target: string | number
   property?: string
+  regex?: string | null
+  // Set on an evaluated assertion: `error` is empty when it passed.
+  error?: string | null
+  actual?: unknown
 }
 
 export interface ApiCheckResult {
@@ -124,6 +133,34 @@ export interface MultiStepCheckResult {
   jobAssets: string[] | null
   playwrightTestTraces?: string[]
   playwrightTestJsonReportFile?: string
+}
+
+// --- Playwright check suite result ---
+
+// An error of one test attempt, or one from outside any test (`location` instead
+// of the test's fields), such as a failed setup or dependency install.
+export interface PlaywrightResultError {
+  error?: { message?: string } | null
+  testFile?: string
+  suitePath?: string[]
+  testTitle?: string
+  projectName?: string
+  location?: { file: string, line: number, column: number } | null
+}
+
+export interface PlaywrightCheckResult {
+  errors?: PlaywrightResultError[] | null
+  jobLog?: Array<{ time: number, msg: string, level: string }> | null
+}
+
+// --- URL monitor result ---
+
+// The API returns no assertions for a URL monitor, only what it answered.
+export interface UrlCheckResult {
+  // 0 when no response arrived.
+  statusCode?: number | null
+  statusText?: string | null
+  requestError?: string | null
 }
 
 // --- Traceroute / gRPC / SSL check results ---
@@ -243,6 +280,7 @@ export type CheckResultField =
   | 'grpcCheckResult'
   | 'sslCheckResult'
   | 'playwrightCheckResult'
+  | 'urlCheckResult'
   | 'checkRunId'
   | 'attempts'
   | 'resultType'

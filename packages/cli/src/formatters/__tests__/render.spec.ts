@@ -513,6 +513,6 @@ describe('field-count parity', () => {
 
   it('resultDetailFields has expected field count', async () => {
     const { resultDetailFields } = await import('../check-result-detail')
-    expect(resultDetailFields).toHaveLength(8)
+    expect(resultDetailFields).toHaveLength(9)
   })
 })

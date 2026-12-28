@@ -108,10 +108,6 @@ Body:
 RESPONSE
 Status:         0 
 
-ASSERTIONS
-  · STATUS_CODE EQUALS 200
-  · JSON_BODY.$.status EQUALS ok
-
 ERROR
   ECONNREFUSED: Connection refused to https://api.example.com/health
 
@@ -439,4 +435,66 @@ Total:          90ms
 ASSERTIONS
   ✖ status code equals target "0". Received: 14.
   ✔ health check status equals target "NOT_SERVING". Received: NOT_SERVING."
+`;
+
+exports[`formatResultDetail > why a result failed > Playwright check suite > renders each error once, with its test > playwright-result-detail-md 1`] = `
+"# Heartbeat Check
+
+| Field | Value |
+| --- | --- |
+| Status | failing |
+| Location | eu-west-1 |
+| Response time | 50ms |
+| Started | 2025-06-15T12:00:00.000Z |
+| Stopped | 2025-06-15T12:00:00.500Z |
+| Attempts | 1 |
+| Result type | FINAL |
+| ID | result-4 |
+
+## Errors
+
+### cart.spec.ts › cart › adds up [chromium] (2 times)
+
+\`\`\`\`
+Error: expect(received).toBe(expected)
+
+Expected: 3
+Received: 2
+\`\`\`\`
+
+### cart.spec.ts › cart › empties [firefox]
+
+\`\`\`\`
+Error: expect(received).toBe(expected)
+
+Expected: 3
+Received: 2
+\`\`\`\`"
+`;
+
+exports[`formatResultDetail > why a result failed > Playwright check suite > renders each error once, with its test > playwright-result-detail-terminal 1`] = `
+"Heartbeat Check
+
+Status:         failing
+Location:       eu-west-1
+Response time:  50ms
+Started:        2025-06-15 12:00:00 UTC
+Stopped:        2025-06-15 12:00:00 UTC
+Attempts:       1
+Result type:    FINAL
+ID:             result-4
+
+ERRORS
+
+  ✖ cart.spec.ts › cart › adds up [chromium] (2 times)
+    Error: expect(received).toBe(expected)
+
+    Expected: 3
+    Received: 2
+
+  ✖ cart.spec.ts › cart › empties [firefox]
+    Error: expect(received).toBe(expected)
+
+    Expected: 3
+    Received: 2"
 `;

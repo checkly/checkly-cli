@@ -119,13 +119,16 @@ export function formatAssertionLine (
   assertion: AssertionLike,
   options?: FormatAssertionLineOptions,
 ): string {
-  const { source, property, comparison, target, regex, error, actual } = assertion
+  const { source, property, comparison, target, regex, error } = assertion
+  // For some assertions (an array `.length`, a null check) the runner stores an empty value
+  // whatever came back. The error of a failed one names the real value.
+  const actual = assertion.actual === '' ? null : assertion.actual
   const assertionFailed = !!error
   const humanSource = assertionSources[source as string] || source
   const humanComparison = assertionComparisons[comparison as string] || comparison
   let actualString
   // Render the received value whenever one is present — including falsy values
-  // like `0`, `false`, and `''`. Using a plain truthiness check here dropped the
+  // like `0` and `false`. Using a plain truthiness check here dropped the
   // "Received:" segment for exactly those, hiding the reason a boolean/numeric
   // assertion failed (e.g. CERT_NOT_EXPIRED received `false`, status code `0`).
   if (actual != null) {
@@ -149,7 +152,7 @@ export function formatAssertionLine (
     regex ? `regex "${regex}"` : undefined,
     humanComparison,
     `target "${target}".`,
-    actualString,
+    actualString ?? (error ? `${error}.` : undefined),
   ].filter(Boolean).join(' ')
   return assertionFailed ? chalk.red(message) : chalk.green(message)
 }

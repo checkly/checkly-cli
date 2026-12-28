@@ -24,10 +24,11 @@ new ApiCheck('api-assertion', {
   name: 'api-assertion',
   request: {
     method: 'GET',
-    url: 'https://www.google.com',
+    url: 'https://api.checklyhq.com/v1/locations',
     assertions: [
       AssertionBuilder.statusCode().equals(201),
       AssertionBuilder.statusCode().lessThan(500),
+      AssertionBuilder.jsonBody('$.length').equals(0),
     ],
   },
 })

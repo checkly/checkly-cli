@@ -145,6 +145,12 @@ export default class TestSessionsGet extends AuthCommand {
 
     const fmt: OutputFormat = outputFormat === 'md' ? 'md' : 'terminal'
     this.log(formatResultDetailWithNavigation(result, fmt, [
+      ...(result.errorGroupIds?.length
+        ? [{
+            label: 'View error',
+            command: `checkly test-sessions get ${testSessionId} --error-group ${result.errorGroupIds[0]}`,
+          }]
+        : []),
       { label: 'Back to session', command: `checkly test-sessions get ${testSessionId}` },
       { label: 'Back to list', command: 'checkly test-sessions list' },
     ]))
