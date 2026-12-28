@@ -46,9 +46,14 @@ describe('formatAssertionLine', () => {
 
   it('shows the error of a failed assertion when the runner stored no value', () => {
     const error = 'Expected 2 to be equal to 3'
-    const line = '✖ JSON body property "$.items.length" equals target "3". Expected 2 to be equal to 3.'
+    const line = '✖ JSON body property "$.items.length" equals target "3". Expected 2 to be equal to 3'
     expect(stripAnsi(formatAssertionLine({ ...length, error }))).toBe(line)
     expect(stripAnsi(formatAssertionLine({ ...length, actual: null, error }))).toBe(line)
+  })
+
+  it('cuts a long error, which can quote the response body', () => {
+    const error = `Expected ${'<p>\n'.repeat(1000)} to be equal to 3`
+    expect(stripAnsi(formatAssertionLine({ ...length, error }))).toMatch(/^(.*\n){5}\.\.\.truncated\.\.\.$/)
   })
 
   it('claims no empty value for a passed assertion', () => {

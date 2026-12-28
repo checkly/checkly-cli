@@ -27,15 +27,7 @@ describe('failed check results', { timeout: 60_000 }, () => {
   async function checkResult (name: string, output: string): Promise<string> {
     const { checkId, checkResultId } = results.get(name)!
     const args = ['checks', 'get', checkId, '--result', checkResultId, '--output', output]
-    const { stdout } = await runCheckly(fixt, args, { env })
-    show(name, stdout)
-    return stdout
-  }
-
-  // Temporary, for the evidence of the pull request.
-  function show (name: string, stdout: string) {
-    // eslint-disable-next-line no-console
-    console.log(`--- ${name}\n${stdout.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '<id>').split('\n').map(line => line.slice(0, 160)).join('\n')}`)
+    return (await runCheckly(fixt, args, { env })).stdout
   }
 
   beforeAll(async () => {
@@ -70,7 +62,7 @@ describe('failed check results', { timeout: 60_000 }, () => {
     expect(stdout).toContain('✖ status code equals target "201". Received: 200.')
     expect(stdout).toContain('✔ status code is less than target "500". Received: 200.')
     // The API has no received value for a length, only the error.
-    expect(stdout).toMatch(/✖ JSON body property "\$\.length" equals target "0"\. Expected \d+ to be equal to 0\./)
+    expect(stdout).toMatch(/✖ JSON body property "\$\.length" equals target "0"\. Expected \d+ to be equal to 0/)
   })
 
   it.each(['detail', 'md'])('names the status code of a URL monitor (%s)', async output => {
@@ -98,9 +90,7 @@ describe('failed check results', { timeout: 60_000 }, () => {
     const { stdout } = await runCheckly(fixt, [...get, '--output', 'json'], { env })
     const testResult = async (name: string) => {
       const { testSessionResultId } = JSON.parse(stdout).results.find((result: any) => result.name === name)
-      const { stdout } = await runCheckly(fixt, [...get, '--result', testSessionResultId], { env })
-      show(`test session ${name}`, stdout)
-      return stdout
+      return (await runCheckly(fixt, [...get, '--result', testSessionResultId], { env })).stdout
     }
 
     expect(await testResult('api-assertion')).toContain('✖ status code equals target "201". Received: 200.')

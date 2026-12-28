@@ -126,18 +126,19 @@ export function formatAssertionLine (
   const assertionFailed = !!error
   const humanSource = assertionSources[source as string] || source
   const humanComparison = assertionComparisons[comparison as string] || comparison
+  const truncateOptions = {
+    chars: 300,
+    lines: 5,
+    ending: chalk.magenta('\n...truncated...'),
+    ...options?.truncate,
+  }
   let actualString
   // Render the received value whenever one is present — including falsy values
   // like `0` and `false`. Using a plain truthiness check here dropped the
   // "Received:" segment for exactly those, hiding the reason a boolean/numeric
   // assertion failed (e.g. CERT_NOT_EXPIRED received `false`, status code `0`).
   if (actual != null) {
-    const { result: truncatedActual, lines: truncatedActualLines } = truncate(actual, {
-      chars: 300,
-      lines: 5,
-      ending: chalk.magenta('\n...truncated...'),
-      ...options?.truncate,
-    })
+    const { result: truncatedActual, lines: truncatedActualLines } = truncate(actual, truncateOptions)
 
     if (truncatedActualLines <= 1) {
       actualString = `Received: ${truncatedActual}.`
@@ -145,6 +146,8 @@ export function formatAssertionLine (
       actualString = `Received:\n${indentString(truncatedActual, 4, { indent: ' ' })}`
     }
   }
+  // The error can quote a whole response body.
+  const errorString = actualString || !error ? undefined : truncate(error, truncateOptions).result
   const message = [
     assertionFailed ? assertionSymbols.error : assertionSymbols.success,
     humanSource,
@@ -152,7 +155,7 @@ export function formatAssertionLine (
     regex ? `regex "${regex}"` : undefined,
     humanComparison,
     `target "${target}".`,
-    actualString ?? (error ? `${error}.` : undefined),
+    actualString ?? errorString,
   ].filter(Boolean).join(' ')
   return assertionFailed ? chalk.red(message) : chalk.green(message)
 }

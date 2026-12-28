@@ -121,9 +121,9 @@ function firstErrorMessage (result: CheckResult): string {
 // Why a result failed when none of its sections says so: no request error and no
 // failed assertion explains it, only a limit of the check or the response's status.
 function failureReason (result: CheckResult): string | null {
-  if (isUnfinished(result)) return null
+  // Before the check for a cancelled result: Checkly stores some of these errors as one.
   if (result.scheduleError) return result.scheduleError
-  if (!result.hasFailures) return null
+  if (isUnfinished(result) || !result.hasFailures) return null
 
   const reasons: string[] = []
   if (result.overMaxResponseTime) {
@@ -141,7 +141,19 @@ function failureReason (result: CheckResult): string | null {
       reasons.push(`${answer} doesn't meet the status code assertion of the check`)
     }
   }
+  if (reasons.length === 0 && hasUnclearAssertions(result)) {
+    reasons.push('An assertion failed, but the result doesn\'t say which')
+  }
   return reasons.join(', ') || null
+}
+
+// The runner can fail an assertion without storing an error for it. Then only an assertion
+// is left to explain the failure, and each of them looks as if it had passed.
+function hasUnclearAssertions (result: CheckResult): boolean {
+  const api = result.apiCheckResult
+  const status = api?.response?.status
+  return !!api?.assertions?.length && !api.assertions.some(a => a.error) && !api.requestError
+    && result.hasFailures && !result.overMaxResponseTime && !!status && status < 400 && !isUnfinished(result)
 }
 
 function isUnfinished (result: CheckResult): boolean {
@@ -243,8 +255,8 @@ export function formatResultDetail (result: CheckResult, format: OutputFormat): 
 
   if (result.apiCheckResult) {
     const subLines = format === 'md'
-      ? formatApiResultMd(result.apiCheckResult)
-      : formatApiResultTerminal(result.apiCheckResult)
+      ? formatApiResultMd(result.apiCheckResult, hasUnclearAssertions(result))
+      : formatApiResultTerminal(result.apiCheckResult, hasUnclearAssertions(result))
     if (subLines.length > 0) parts.push(subLines.join('\n'))
   }
 
@@ -297,7 +309,7 @@ export function formatResultDetail (result: CheckResult, format: OutputFormat): 
 
 // --- API check result (terminal) ---
 
-function formatApiResultTerminal (api: ApiCheckResult): string[] {
+function formatApiResultTerminal (api: ApiCheckResult, unclear: boolean): string[] {
   const lines: string[] = []
   const section = (title: string) => {
     if (lines.length > 0) lines.push('')
@@ -350,7 +362,7 @@ function formatApiResultTerminal (api: ApiCheckResult): string[] {
   const assertions = apiAssertionsToRender(api)
   if (assertions.length > 0) {
     section('ASSERTIONS')
-    for (const a of assertions) lines.push(`  ${formatApiAssertion(a) ?? `${chalk.dim('·')} ${describeAssertion(a)}`}`)
+    for (const a of assertions) lines.push(`  ${formatApiAssertion(a, unclear, `${chalk.dim('·')} `)}`)
   }
 
   if (api.requestError) {
@@ -368,7 +380,7 @@ function formatApiResultTerminal (api: ApiCheckResult): string[] {
 
 // --- API check result (markdown) ---
 
-function formatApiResultMd (api: ApiCheckResult): string[] {
+function formatApiResultMd (api: ApiCheckResult, unclear: boolean): string[] {
   const lines: string[] = []
   const section = (title: string) => {
     if (lines.length > 0) lines.push('')
@@ -409,7 +421,7 @@ function formatApiResultMd (api: ApiCheckResult): string[] {
   const assertions = apiAssertionsToRender(api)
   if (assertions.length > 0) {
     section('Assertions')
-    for (const a of assertions) lines.push(`- ${stripAnsi(formatApiAssertion(a) ?? describeAssertion(a))}`)
+    for (const a of assertions) lines.push(`- ${stripAnsi(formatApiAssertion(a, unclear))}`)
   }
 
   if (api.requestError) {
@@ -427,15 +439,13 @@ function apiAssertionsToRender (api: ApiCheckResult): ApiCheckAssertion[] {
   return api.assertions ?? []
 }
 
-// Undefined when the result doesn't say whether the assertion passed.
-function formatApiAssertion (assertion: ApiCheckAssertion): string | undefined {
-  if (assertion.error === undefined && assertion.actual === undefined) return
-  return formatAssertionLine(assertion).replaceAll('\n', '\n    ')
-}
-
-function describeAssertion (a: ApiCheckAssertion): string {
-  const src = a.property ? `${a.source}.${a.property}` : a.source
-  return `${src} ${a.comparison} ${a.target}`
+// Without a mark when the result doesn't say whether the assertion passed.
+function formatApiAssertion (a: ApiCheckAssertion, unclear: boolean, bullet = ''): string {
+  if (unclear || (a.error === undefined && a.actual === undefined)) {
+    const src = a.property ? `${a.source}.${a.property}` : a.source
+    return `${bullet}${src} ${a.comparison} ${a.target}`
+  }
+  return formatAssertionLine(a).replaceAll('\n', '\n    ')
 }
 
 // --- Browser check result (terminal) ---
@@ -584,9 +594,9 @@ function formatPlaywrightResult (result: CheckResult, pw: PlaywrightCheckResult,
   }
 
   if (errors.size === 0) {
-    if (!failed || !pw.jobLog?.length) return []
+    if (!failed || !Array.isArray(pw.jobLog) || pw.jobLog.length === 0) return []
     // The end of the log is where a run that broke says why.
-    const log = pw.jobLog.slice(-MAX_PLAYWRIGHT_LOG_LINES).map(({ level, msg }) => stripAnsi(`${level} ${msg}`))
+    const log = pw.jobLog.slice(-MAX_PLAYWRIGHT_LOG_LINES).map(entry => stripAnsi(`${entry?.level} ${entry?.msg}`))
     return md ? ['## Job log', '', '````', ...log, '````'] : [heading('JOB LOG', 2, format), ...log.map(l => `  ${l}`)]
   }
 

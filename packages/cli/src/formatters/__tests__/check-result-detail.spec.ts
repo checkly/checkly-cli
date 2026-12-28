@@ -154,6 +154,19 @@ describe('formatResultDetail', () => {
       expect(extractResultErrorSummary(result)).toBe('setup script threw')
     })
 
+    it('gives the error of a check that could not run when it is stored as cancelled', () => {
+      const result = { ...minimalCheckResult, isCancelled: true, scheduleError: 'Failed to replace variables' }
+      expect(terminal(result)).toMatch(/Status:\s+cancelled\nReason:\s+Failed to replace variables/)
+    })
+
+    it.each(['terminal', 'md'] as const)('marks no assertion as passed when a failed one has no error (%s)', format => {
+      const result = api({ ...answered(200, '200 OK'), assertions: [{ ...passedAssertion, actual: 200 }] })
+      const output = stripAnsi(formatResultDetail(result, format))
+      expect(output).toContain('An assertion failed, but the result doesn\'t say which')
+      expect(output).toContain('STATUS_CODE LESS_THAN 501')
+      expect(output).not.toContain(PASS)
+    })
+
     it.each([
       ['a passing result', { ...api(answered(404, '404 Not Found')), hasFailures: false }],
       ['a cancelled result', { ...api(answered(404, '404 Not Found')), isCancelled: true }],
@@ -237,6 +250,7 @@ describe('formatResultDetail', () => {
           expect(output).not.toContain('line 9.')
         }
         expect(terminal({ ...suite({ errors: null, jobLog }), hasFailures: false })).not.toContain('JOB LOG')
+        expect(terminal(suite({ jobLog: 'not parsed' as any }))).not.toContain('JOB LOG')
       })
     })
 
