@@ -24,7 +24,6 @@ export interface CheckResult {
   apiCheckResult?: ApiCheckResult | null
   browserCheckResult?: BrowserCheckResult | null
   multiStepCheckResult?: MultiStepCheckResult | null
-  playwrightCheckResult?: PlaywrightCheckResult | null
   tracerouteCheckResult?: TracerouteCheckResult | null
   grpcCheckResult?: GrpcCheckResult | null
   sslCheckResult?: SslCheckResult | null
@@ -125,13 +124,6 @@ export interface MultiStepCheckResult {
   jobAssets: string[] | null
   playwrightTestTraces?: string[]
   playwrightTestJsonReportFile?: string
-}
-
-// --- Playwright check suite result ---
-
-export interface PlaywrightCheckResult {
-  // The errors of every attempt of every test, those that passed on retry included.
-  errors?: Array<Record<string, unknown>> | null
 }
 
 // --- Traceroute / gRPC / SSL check results ---

@@ -17,9 +17,6 @@ async function runFailing (fixt: FixtureSandbox, args: string[], env?: Record<st
   }
   expect(result.exitCode).toBe(1)
   const json = fs.readFileSync(file, 'utf8')
-  // The report of a real run, for whoever reads the CI log.
-  // eslint-disable-next-line no-console
-  console.log(json)
   return { json, checks: JSON.parse(json).checks as any[] }
 }
 
