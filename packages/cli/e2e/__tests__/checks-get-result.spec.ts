@@ -126,29 +126,13 @@ describe('failed check results', { timeout: 60_000 }, () => {
   it.each([
     ['TCP', 'tcp-refused', 'ECONNREFUSED'],
     ['DNS', 'dns-assertion', 'NXDOMAIN'],
-    ['ICMP', 'icmp-unreachable', '192.0.2.1'],
+    ['ICMP', 'icmp-unreachable', 'Max packet loss threshold exceeded'],
   ])('points to the error of a %s monitor, whose result has no reason', async (type, name, error) => {
     const stdout = await checkResult(name, 'detail')
     const [, checkId, errorGroupId] = stdout.match(/checkly checks get (\S+) --error-group (\S+)/)!
     const args = ['checks', 'get', checkId, '--error-group', errorGroupId]
-    const errorGroup = await runCheckly(fixt, args, { env })
-    // eslint-disable-next-line no-console
-    console.log(`<<<${name} group\n${errorGroup.stdout}\n>>>`)
-    expect(errorGroup.stdout).toContain(error)
+    expect((await runCheckly(fixt, args, { env })).stdout).toContain(error)
   })
-
-  // Temporary, to collect real outputs for the pull request.
-  it('prints every result', async () => {
-    for (const name of [...results.keys()].sort()) {
-      const { checkId, checkResultId } = results.get(name)!
-      for (const output of ['detail', 'md']) {
-        const args = ['checks', 'get', checkId, '--result', checkResultId, '--output', output]
-        const { stdout } = await runCheckly(fixt, args, { env, reject: false } as any)
-        // eslint-disable-next-line no-console
-        console.log(`<<<${name} ${output}\n${stdout.slice(0, 7000)}\n>>>`)
-      }
-    }
-  }, 240_000)
 
   it('shows the reasons for test session results too', async () => {
     const get = ['test-sessions', 'get', testSessionId]
