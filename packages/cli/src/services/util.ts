@@ -335,7 +335,7 @@ export function getCiInformation (): CiInformation {
   }
 }
 
-export function escapeValue (value: string | undefined) {
+export function escapeValue (value: string | null | undefined) {
   return value
     ? value
         .replace(/\n/g, '\\n') // combine newlines (unix) into one line
