@@ -1274,9 +1274,10 @@ function deletedLines (diff: DiffEntry[]): string[] {
     lines.push(
       `Deleted ${subscriptions.length} alert channel ${subscriptions.length === 1 ? 'subscription' : 'subscriptions'} `
       + 'not managed by this project, from:',
-      // The check or group it hung off says more than the subscription's own id.
-      ...subscriptions.map(({ type, logicalId, foldedInto }) =>
-        named(foldedInto?.type ?? type, foldedInto?.logicalId ?? logicalId)),
+      // The check or group they hung off says more than their own ids. One that
+      // lost several is named once.
+      ...new Set(subscriptions.map(({ type, logicalId, foldedInto }) =>
+        named(foldedInto?.type ?? type, foldedInto?.logicalId ?? logicalId))),
     )
   }
   return lines

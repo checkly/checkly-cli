@@ -451,7 +451,8 @@ describe('deploy', { timeout: 45_000 }, () => {
       expect(stdout).toMatch(tableRows([['·', 'ApiCheck', 'testonly-true-check']], 'skipped (testOnly)'))
     })
 
-    it('names what a forced deploy deletes, and calls such a deploy destructive', async () => {
+    // Four runs of the CLI, so it gets more time than the suite's default.
+    it('names what a forced deploy deletes, and calls such a deploy destructive', { timeout: 120_000 }, async () => {
       const env = (testOnly: string) => ({
         PROJECT_LOGICAL_ID: projectLogicalId,
         PRIVATE_LOCATION_SLUG_NAME: privateLocationSlugname,

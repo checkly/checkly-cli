@@ -492,6 +492,15 @@ describe('deploy confirmation flow', () => {
       expect(printed).not.toContain('removed from code')
     })
 
+    it('names a check that lost several subscriptions once', async () => {
+      const printed = await printedBy(
+        [CHANGED, PRUNED_SUBSCRIPTION, { ...PRUNED_SUBSCRIPTION, logicalId: 'sub-2' }],
+        { 'prune-unmanaged-relations': true },
+      )
+      expect(printed).toContain('Deleted 2 alert channel subscriptions not managed by this project, from:\n'
+        + '  - Check: chk\nSuccessfully deployed')
+    })
+
     it('says nothing when nothing was deleted', async () => {
       const kept: DiffEntry[] = [
         CHANGED,
@@ -502,8 +511,8 @@ describe('deploy confirmation flow', () => {
       expect((await printedBy(kept)).toLowerCase()).not.toContain('deleted')
     })
 
-    it('leaves them to the list --output prints', async () => {
-      const printed = await printedBy([DELETED], { output: true })
+    it.each(['output', 'verbose'])('leaves them to the list --%s prints', async flag => {
+      const printed = await printedBy([DELETED], { [flag]: true })
       expect(printed).toContain('permanently deleted, run history lost')
       expect(printed).not.toContain('removed from code')
     })
