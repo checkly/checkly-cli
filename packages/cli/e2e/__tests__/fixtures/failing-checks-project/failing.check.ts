@@ -11,6 +11,7 @@ import {
   IcmpMonitor,
   MultiStepCheck,
   PlaywrightCheck,
+  SslAssertionBuilder,
   SslMonitor,
   TcpMonitor,
   TracerouteAssertionBuilder,
@@ -135,10 +136,14 @@ new TracerouteMonitor('traceroute-assertion', {
   },
 })
 
-new SslMonitor('ssl-expired', {
+new SslMonitor('ssl-assertion', {
   ...common,
-  name: 'ssl-expired',
-  request: { hostname: 'expired.badssl.com', sslConfig: {} },
+  name: 'ssl-assertion',
+  request: {
+    hostname: 'www.google.com',
+    sslConfig: {},
+    assertions: [SslAssertionBuilder.certificate('daysUntilExpiry').greaterThan(5000)],
+  },
 })
 
 new GrpcMonitor('grpc-refused', {

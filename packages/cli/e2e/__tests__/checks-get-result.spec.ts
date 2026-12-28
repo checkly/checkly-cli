@@ -115,18 +115,33 @@ describe('failed check results', { timeout: 60_000 }, () => {
     expect(stdout).toContain('Received: 2')
   })
 
-  it('points to the error of a TCP monitor, whose result has no reason', async () => {
-    const stdout = await checkResult('tcp-refused', 'detail')
+  it.each(['detail', 'md'])('shows the error of the other check types (%s)', async output => {
+    expect(await checkResult('browser-check', output)).toContain('Expected: "Welcome"')
+    expect(await checkResult('multi-step-check', output)).toContain('Expected: 201')
+    expect(await checkResult('traceroute-assertion', output)).toMatch(/✖ HOP_COUNT is less than target "1"\. Received: \d+/)
+    expect(await checkResult('ssl-assertion', output)).toMatch(/✖ .* is greater than target "5000"\. Received: \d+/)
+    expect(await checkResult('grpc-refused', output)).toContain('connection refused')
+  })
+
+  it.each([
+    ['TCP', 'tcp-refused', 'ECONNREFUSED'],
+    ['DNS', 'dns-assertion', 'NXDOMAIN'],
+    ['ICMP', 'icmp-unreachable', '192.0.2.1'],
+  ])('points to the error of a %s monitor, whose result has no reason', async (type, name, error) => {
+    const stdout = await checkResult(name, 'detail')
     const [, checkId, errorGroupId] = stdout.match(/checkly checks get (\S+) --error-group (\S+)/)!
     const args = ['checks', 'get', checkId, '--error-group', errorGroupId]
-    expect((await runCheckly(fixt, args, { env })).stdout).toContain('ECONNREFUSED')
+    const errorGroup = await runCheckly(fixt, args, { env })
+    // eslint-disable-next-line no-console
+    console.log(`<<<${name} group\n${errorGroup.stdout}\n>>>`)
+    expect(errorGroup.stdout).toContain(error)
   })
 
   // Temporary, to collect real outputs for the pull request.
   it('prints every result', async () => {
     for (const name of [...results.keys()].sort()) {
       const { checkId, checkResultId } = results.get(name)!
-      for (const output of ['detail', 'json']) {
+      for (const output of ['detail', 'md']) {
         const args = ['checks', 'get', checkId, '--result', checkResultId, '--output', output]
         const { stdout } = await runCheckly(fixt, args, { env, reject: false } as any)
         // eslint-disable-next-line no-console
