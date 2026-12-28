@@ -451,6 +451,33 @@ describe('deploy', { timeout: 45_000 }, () => {
       expect(stdout).toMatch(tableRows([['·', 'ApiCheck', 'testonly-true-check']], 'skipped (testOnly)'))
     })
 
+    it('names what a forced deploy deletes, and calls such a deploy destructive', async () => {
+      const env = (testOnly: string) => ({
+        PROJECT_LOGICAL_ID: projectLogicalId,
+        PRIVATE_LOCATION_SLUG_NAME: privateLocationSlugname,
+        TEST_ONLY: testOnly,
+        CHECKLY_E2E_CLI_VERSION: '4.8.0',
+      })
+      const first = await runDeploy(fixt, ['--force'], { env: env('false') })
+      expect(first.stdout).not.toContain('Permanently deleted')
+
+      // Moving the check to testOnly takes it out of the deploy, which deletes it.
+      const plan = await runDeploy(fixt, ['--dry-run'], { env: env('true') })
+      const envelope = JSON.parse(plan.stdout)
+      expect(envelope.classification.destructive).toBe(true)
+      expect(envelope.changes).toContain('Permanently delete Check: testonly-true-check, losing its run history')
+
+      const second = await runDeploy(fixt, ['--force'], { env: env('true') })
+      expectStderrWithoutErrors(second.stderr)
+      expect(second.stdout).toContain('Permanently deleted 1 resource removed from code, losing any run history:\n'
+        + '  - Check: testonly-true-check\n')
+      expect(second.stdout).toContain('Successfully deployed project')
+
+      // It is gone, so the same code has nothing left to delete.
+      const after = await runDeploy(fixt, ['--dry-run'], { env: env('true') })
+      expect(JSON.parse(after.stdout).classification.destructive).toBe(false)
+    })
+
     it('Should mark testOnly check as deleted if there is a deletion', async () => {
       // Deploy a check (testOnly=false)
       await runDeploy(fixt, ['--force'], {
