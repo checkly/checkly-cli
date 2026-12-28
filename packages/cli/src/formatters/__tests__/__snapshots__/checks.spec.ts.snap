@@ -94,12 +94,12 @@ TimeoutError: page.click: Timeout 30000ms exceeded  14d ago       5m ago        
 exports[`formatResults > renders markdown table > results-table-md 1`] = `
 "| Time | Location | Status | Response Time | ID |
 | --- | --- | --- | --- | --- |
-| 2025-06-15T12:00:00.000Z | eu-west-1 | passing | 245ms | result-1 |
-| 2025-06-15T12:00:00.000Z | us-east-1 | failing | 5.20s | result-2 |"
+| 2025-06-15T12:00:00.000Z | eu-west-1 | passed | 245ms | result-1 |
+| 2025-06-15T12:00:00.000Z | us-east-1 | failed | 5.20s | result-2 |"
 `;
 
 exports[`formatResults > renders terminal table > results-table-terminal 1`] = `
 "TIME          LOCATION   STATUS    RESPONSE TIME   RESULT ID
-5m ago        eu-west-1  passing   245ms           result-1
-5m ago        us-east-1  failing   5.20s           result-2"
+5m ago        eu-west-1  passed    245ms           result-1
+5m ago        us-east-1  failed    5.20s           result-2"
 `;

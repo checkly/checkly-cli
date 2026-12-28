@@ -10,7 +10,7 @@ import {
   extractResultErrorSummary,
   formatAttemptsSection,
 } from '../check-result-detail.js'
-import type { CheckResult } from '../../rest/check-results.js'
+import type { ApiCheckResult, CheckResult, PlaywrightCheckResult } from '../../rest/check-results.js'
 import {
   apiCheckResult,
   apiCheckResultWithError,
@@ -94,6 +94,171 @@ describe('formatResultDetail', () => {
     })
   })
 
+  describe('why a result failed', () => {
+    const terminal = (result: CheckResult) => stripAnsi(formatResultDetail(result, 'terminal'))
+    const failed = { ...minimalCheckResult, hasFailures: true }
+    const api = (fields: Partial<ApiCheckResult>): CheckResult =>
+      ({ ...failed, apiCheckResult: { ...apiCheckResult.apiCheckResult!, assertions: [], ...fields } })
+    const answered = (status: number, statusText: string) =>
+      ({ response: { ...apiCheckResult.apiCheckResult!.response!, status, statusText } })
+    // As the API returns them: every assertion carries `error`, empty when it passed.
+    const failedAssertion = {
+      source: 'STATUS_CODE',
+      property: '',
+      regex: null,
+      comparison: 'EQUALS',
+      target: '200',
+      error: 'Expected 500 to equal 200',
+      actual: 500,
+    }
+    const passedAssertion = { ...failedAssertion, comparison: 'LESS_THAN', target: '501', error: '' }
+
+    it.each(['terminal', 'md'] as const)('marks the failed API assertion and shows what came back (%s)', format => {
+      const result = api({ ...answered(500, '500 Internal Server Error'), assertions: [failedAssertion, passedAssertion] })
+      const output = stripAnsi(formatResultDetail(result, format))
+      expect(output).toContain(`${FAIL} status code equals target "200". Received: 500.`)
+      expect(output).toContain(`${PASS} status code is less than target "501". Received: 500.`)
+      expect(output).not.toContain('Reason')
+      expect(extractResultErrorSummary(result)).toBe('status code equals target "200". Received: 500.')
+    })
+
+    it('leaves out API assertions of a request that got no response', () => {
+      const result = api({ ...answered(0, ''), requestError: 'connect ECONNREFUSED', assertions: [passedAssertion] })
+      expect(terminal(result)).not.toContain('ASSERTIONS')
+      expect(formatResultDetail(result, 'md')).toContain('## Error\n- connect ECONNREFUSED')
+    })
+
+    it('keeps API assertions when only the teardown script failed', () => {
+      const output = terminal(api({ requestError: 'teardown threw', assertions: [passedAssertion] }))
+      expect(output).toContain(`${PASS} status code is less than`)
+      expect(output).toContain('teardown threw')
+    })
+
+    it('gives the status code as the reason when no assertion failed', () => {
+      const result = api({ ...answered(404, '404 Not Found'), assertions: [passedAssertion] })
+      expect(terminal(result)).toMatch(/Reason:\s+HTTP 404 Not Found/)
+      expect(formatResultDetail(result, 'md')).toContain('| Reason | HTTP 404 Not Found |')
+      expect(extractResultErrorSummary(result)).toBe('HTTP 404 Not Found')
+    })
+
+    it('gives the response time limit as the reason', () => {
+      const result = { ...failed, overMaxResponseTime: true, responseTime: 5200 }
+      expect(terminal(result)).toMatch(/Reason:\s+Response time 5\.20s reached the limit set on the check/)
+      const both = { ...api(answered(500, '500 Internal Server Error')), overMaxResponseTime: true, responseTime: 5200 }
+      expect(terminal(both)).toMatch(/reached the limit set on the check, HTTP 500 Internal Server Error/)
+    })
+
+    it('gives the error of a check that could not run as the reason', () => {
+      const result = { ...failed, hasErrors: true, scheduleError: 'setup script threw' }
+      expect(terminal(result)).toMatch(/Reason:\s+setup script threw/)
+      expect(extractResultErrorSummary(result)).toBe('setup script threw')
+    })
+
+    it('gives the error of a check that could not run when it is stored as cancelled', () => {
+      const result = { ...minimalCheckResult, isCancelled: true, scheduleError: 'Failed to replace variables' }
+      expect(terminal(result)).toMatch(/Status:\s+cancelled\nReason:\s+Failed to replace variables/)
+    })
+
+    it.each(['terminal', 'md'] as const)('marks no assertion as passed when a failed one has no error (%s)', format => {
+      const result = api({ ...answered(200, '200 OK'), assertions: [{ ...passedAssertion, actual: 200 }] })
+      const output = stripAnsi(formatResultDetail(result, format))
+      expect(output).toContain('An assertion failed, but the result doesn\'t say which')
+      expect(output).toContain('STATUS_CODE LESS_THAN 501')
+      expect(output).not.toContain(PASS)
+    })
+
+    it.each([
+      ['a passing result', { ...api(answered(404, '404 Not Found')), hasFailures: false }],
+      ['a cancelled result', { ...api(answered(404, '404 Not Found')), isCancelled: true }],
+      ['a running result', { ...api(answered(404, '404 Not Found')), status: 'RUNNING' as const }],
+      ['a failure nothing explains', api(answered(200, '200 OK'))],
+    ])('gives no reason for %s', (_, result) => {
+      expect(terminal(result)).not.toContain('Reason')
+    })
+
+    it.each([
+      [{ statusCode: 404, statusText: '404 Not Found', requestError: null }, 'HTTP 404 Not Found'],
+      [{ statusCode: 200, statusText: '200 OK' }, 'HTTP 200 OK doesn\'t meet the status code assertion of the check'],
+    ])('explains a failed URL monitor from its status code', (urlCheckResult, reason) => {
+      const result = { ...failed, urlCheckResult }
+      expect(formatResultDetail(result, 'md')).toContain(`| Reason | ${reason} |`)
+      expect(terminal(result)).toMatch(new RegExp(`RESPONSE\\nStatus:\\s+${urlCheckResult.statusCode} `))
+    })
+
+    it('shows the request error of a URL monitor without a response', () => {
+      const requestError = 'getaddrinfo ENOTFOUND example.invalid'
+      const result = { ...failed, urlCheckResult: { statusCode: 0, statusText: '', requestError } }
+      expect(terminal(result)).toContain(`no response\n\nERROR\n  ${requestError}`)
+      expect(formatResultDetail(result, 'md')).toContain(`**no response**\n\n## Error\n- ${requestError}`)
+      expect(extractResultErrorSummary(result)).toBe(requestError)
+    })
+
+    describe('Playwright check suite', () => {
+      const message = 'Error: expect(received).toBe(expected)\n\nExpected: 3\nReceived: 2'
+      const error = {
+        projectName: 'chromium',
+        suitePath: ['cart.spec.ts', 'cart'],
+        testTitle: 'adds up',
+        testFile: 'cart.spec.ts',
+        error: { message },
+      }
+      const suite = (playwrightCheckResult: PlaywrightCheckResult): CheckResult =>
+        ({ ...failed, playwrightCheckResult })
+
+      it('renders each error once, with its test', () => {
+        const other = { ...error, testTitle: 'empties', projectName: 'firefox' }
+        const result = suite({ errors: [error, error, other] })
+        expect(terminal(result)).toMatchSnapshot('playwright-result-detail-terminal')
+        expect(formatResultDetail(result, 'md')).toMatchSnapshot('playwright-result-detail-md')
+        expect(extractResultErrorSummary(result)).toBe(message)
+      })
+
+      it('renders an error from outside a test', () => {
+        const location = { file: '/check/setup.ts', line: 3, column: 1 }
+        expect(terminal(suite({ errors: [{ location, error: { message: 'boom' } }] })))
+          .toContain(`${FAIL} /check/setup.ts:3\n    boom`)
+        expect(terminal(suite({ errors: [{ error: { message: 'npm ci failed' } }] })))
+          .toContain('ERRORS\n\n    npm ci failed')
+      })
+
+      it('cuts a long error and a long list, and says so', () => {
+        const long = { ...error, error: { message: Array.from({ length: 35 }, (_, i) => `line ${i}`).join('\n') } }
+        const many = Array.from({ length: 11 }, (_, i) => ({ ...error, testTitle: `test ${i}` }))
+        expect(terminal(suite({ errors: [long] }))).toContain('(5 more lines, use --output json to see them)')
+        const output = terminal(suite({ errors: many }))
+        expect(output).not.toContain('test 10')
+        expect(output).toContain('(1 more errors, use --output json to see them)')
+      })
+
+      it('says that a run with errors passed', () => {
+        expect(terminal({ ...suite({ errors: [error] }), hasFailures: false })).toContain('The run passed all the same')
+      })
+
+      it('does not call a cancelled run passed', () => {
+        const errors = [{ error: { message: 'Run cancelled' } }]
+        const output = terminal({ ...suite({ errors }), hasFailures: false, isCancelled: true })
+        expect(output).toMatch(/Status:\s+cancelled/)
+        expect(output).toContain('Run cancelled')
+        expect(output).not.toContain('pass')
+      })
+
+      it('falls back to the log when no error was recorded', () => {
+        const jobLog = Array.from({ length: 60 }, (_, time) => ({ time, msg: `line ${time}.`, level: 'INFO' }))
+        for (const format of ['terminal', 'md'] as const) {
+          const output = stripAnsi(formatResultDetail(suite({ errors: [], jobLog }), format))
+          expect(output).toContain('INFO line 59.')
+          expect(output).not.toContain('line 9.')
+        }
+        expect(terminal({ ...suite({ errors: null, jobLog }), hasFailures: false })).not.toContain('JOB LOG')
+        expect(terminal(suite({ jobLog: 'not parsed' as any }))).not.toContain('JOB LOG')
+      })
+    })
+
+    it('renders the errors of a multi-step result in markdown', () => {
+      expect(formatResultDetail(multiStepCheckResult, 'md')).toContain('## Errors\n- ')
+    })
+  })
+
   describe('Result without run data', () => {
     it.each(['terminal', 'md'] as const)('renders only the top-level fields in %s output', format => {
       const withoutSubResult = { ...apiCheckResultWithoutRunData, apiCheckResult: null }
@@ -122,7 +287,7 @@ describe('formatResultDetail', () => {
 
     it('keeps the outcome of a finished test session result', () => {
       const result = formatResultDetail({ ...apiCheckResult, status: 'FAILED', hasErrors: true }, 'md')
-      expect(result).toContain('| Status | error |')
+      expect(result).toContain('| Status | failed |')
     })
   })
 
@@ -237,6 +402,10 @@ describe('formatResultDetail', () => {
       it('returns an empty string for a clean result', () => {
         expect(extractResultErrorSummary(baseRow({}))).toBe('')
       })
+
+      it('does not call a cancelled result failed', () => {
+        expect(extractResultErrorSummary(baseRow({ isCancelled: true, hasFailures: true }))).toBe('')
+      })
     })
 
     describe('formatAttemptsSection', () => {
@@ -271,8 +440,8 @@ describe('formatResultDetail', () => {
         expect(out).toContain('1')
         expect(out).toContain('2')
         expect(out).toContain('3 (FINAL)')
-        expect(out).toContain('failing')
-        expect(out).toContain('passing')
+        expect(out).toContain('failed')
+        expect(out).toContain('passed')
         expect(out).toContain('Timeout 30000ms exceeded')
         expect(out).toContain('eu-west-1')
       })
@@ -285,6 +454,12 @@ describe('formatResultDetail', () => {
         expect(out).toContain('—')
       })
 
+      it.each(['terminal', 'md'] as const)('marks a cancelled attempt (%s)', format => {
+        const out = stripAnsi(formatAttemptsSection([baseRow({ isCancelled: true, hasFailures: true })], format))
+        expect(out).toContain('cancelled')
+        expect(out).not.toMatch(/passed|failed/)
+      })
+
       it('returns an empty string for no attempts', () => {
         expect(formatAttemptsSection([], 'terminal')).toBe('')
       })
@@ -295,7 +470,7 @@ describe('formatResultDetail', () => {
     it('renders only top-level fields in terminal', () => {
       const result = stripAnsi(formatResultDetail(minimalCheckResult, 'terminal'))
       expect(result).toContain('Heartbeat Check')
-      expect(result).toContain('passing')
+      expect(result).toContain('passed')
       expect(result).toContain('eu-west-1')
       expect(result).toContain('50ms')
       expect(result).not.toContain('REQUEST')
@@ -306,7 +481,7 @@ describe('formatResultDetail', () => {
     it('renders only top-level fields in markdown', () => {
       const result = formatResultDetail(minimalCheckResult, 'md')
       expect(result).toContain('# Heartbeat Check')
-      expect(result).toContain('passing')
+      expect(result).toContain('passed')
       expect(result).not.toContain('## Request')
       expect(result).not.toContain('## Browser')
     })

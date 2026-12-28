@@ -36,7 +36,7 @@ import { formatAnalyticsSection } from '../../formatters/analytics.js'
 // check details, status, analytics, error groups, and results, so a generic
 // `--fields` would be ambiguous.
 const RECENT_RESULTS_FIELDS: CheckResultField[] = [
-  'id', 'startedAt', 'runLocation', 'hasErrors', 'hasFailures', 'isDegraded', 'responseTime',
+  'id', 'startedAt', 'runLocation', 'hasErrors', 'hasFailures', 'isDegraded', 'isCancelled', 'responseTime',
 ]
 
 const DEFAULT_RESULTS_LIMIT = 10
@@ -389,6 +389,14 @@ export default class ChecksGet extends AuthCommand {
         const target = otherAttempts.length === 1 ? otherAttempts[0].id : '<result-id>'
         hints.push({ label: 'View attempt', command: `checkly checks get ${checkId} --result ${target}` })
       }
+    }
+    // Also the only way to the reason when the result carries none, as for TCP, DNS and
+    // ICMP monitors or a failed setup script.
+    if (result.errorGroupIds?.length) {
+      hints.push({
+        label: 'View error',
+        command: `checkly checks get ${checkId} --error-group ${result.errorGroupIds[0]}`,
+      })
     }
     hints.push({ label: 'Back to check', command: `checkly checks get ${checkId}` })
     hints.push({ label: 'Back to list', command: 'checkly checks list' })

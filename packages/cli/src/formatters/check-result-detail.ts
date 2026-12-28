@@ -1,6 +1,7 @@
 import chalk from 'chalk'
 import type {
   CheckResult,
+  ApiCheckAssertion,
   ApiCheckResult,
   BrowserCheckResult,
   MultiStepCheckResult,
@@ -8,6 +9,9 @@ import type {
   TracerouteCheckResult,
   GrpcCheckResult,
   SslCheckResult,
+  UrlCheckResult,
+  PlaywrightCheckResult,
+  PlaywrightResultError,
 } from '../rest/check-results.js'
 import {
   type OutputFormat,
@@ -16,6 +20,7 @@ import {
   type ColumnDef,
   formatMs,
   formatDate,
+  getResultStatus,
   resolveResultStatus,
   heading,
   escapeMdCell,
@@ -27,7 +32,6 @@ import {
   sliceText,
 } from './render.js'
 import { assertionSymbols, type AssertionLike, formatAssertionLine } from './assertion-line.js'
-import { formatStatus } from './test-sessions.js'
 
 // --- Helpers ---
 
@@ -83,8 +87,9 @@ interface AttemptRow {
 // Best-effort short error summary; list rows aren't hydrated with logs/assets,
 // so fall back to the status flags. Empty string means "no error detail".
 export function extractResultErrorSummary (result: CheckResult): string {
-  const raw = firstErrorMessage(result)
+  const raw = firstErrorMessage(result) || failureReason(result)
   if (raw) return raw
+  if (isUnfinished(result)) return ''
   if (result.hasErrors) return 'error'
   if (result.hasFailures) return 'failed'
   return ''
@@ -92,7 +97,14 @@ export function extractResultErrorSummary (result: CheckResult): string {
 
 function firstErrorMessage (result: CheckResult): string {
   const api = result.apiCheckResult
+  if (result.scheduleError) return result.scheduleError
   if (api?.requestError) return api.requestError
+  const failedAssertion = api?.assertions?.find(a => a.error)
+  if (failedAssertion) return stripAnsi(formatAssertionLine(failedAssertion)).slice(assertionSymbols.error.length + 1)
+  const urlErr = result.urlCheckResult?.requestError
+  if (urlErr) return urlErr
+  const playwrightErr = result.playwrightCheckResult?.errors?.find(e => e?.error?.message)
+  if (playwrightErr) return playwrightErrorMessage(playwrightErr)
   const browserErr = result.browserCheckResult?.errors?.find(Boolean)
   if (browserErr) return formatErrorEntry(browserErr)
   const multiStepErr = result.multiStepCheckResult?.errors?.find(Boolean)
@@ -105,6 +117,53 @@ function firstErrorMessage (result: CheckResult): string {
   const sslErr = result.sslCheckResult?.requestError ?? result.sslCheckResult?.failureCategory
   if (sslErr) return sslErr
   return ''
+}
+
+// Why a result failed when none of its sections says so: no request error and no
+// failed assertion explains it, only a limit of the check or the response's status.
+function failureReason (result: CheckResult): string | null {
+  // Before the check for a cancelled result: Checkly stores some of these errors as one.
+  if (result.scheduleError) return result.scheduleError
+  if (isUnfinished(result) || !result.hasFailures) return null
+
+  const reasons: string[] = []
+  if (result.overMaxResponseTime) {
+    reasons.push(`Response time ${formatMs(result.responseTime)} reached the limit set on the check`)
+  }
+  const { apiCheckResult: api, urlCheckResult: url } = result
+  const code = api?.response?.status ?? url?.statusCode
+  const explained = api?.requestError || api?.assertions?.some(a => a.error) || url?.requestError
+  if (code && !explained) {
+    const answer = `HTTP ${code} ${reasonPhrase(api?.response?.statusText ?? url?.statusText)}`.trim()
+    if (code >= 400) {
+      reasons.push(answer)
+    } else if (url && reasons.length === 0) {
+      // A URL monitor can only assert the status code, and the API doesn't return the assertion.
+      reasons.push(`${answer} doesn't meet the status code assertion of the check`)
+    }
+  }
+  if (reasons.length === 0 && hasUnclearAssertions(result)) {
+    reasons.push('An assertion failed, but the result doesn\'t say which')
+  }
+  return reasons.join(', ') || null
+}
+
+// The runner can fail an assertion without storing an error for it. Then only an assertion
+// is left to explain the failure, and each of them looks as if it had passed.
+function hasUnclearAssertions (result: CheckResult): boolean {
+  const api = result.apiCheckResult
+  const status = api?.response?.status
+  return !!api?.assertions?.length && !api.assertions.some(a => a.error) && !api.requestError
+    && result.hasFailures && !result.overMaxResponseTime && !!status && status < 400 && !isUnfinished(result)
+}
+
+function isUnfinished (result: CheckResult): boolean {
+  const status = getResultStatus(result)
+  return status === 'running' || status === 'cancelled'
+}
+
+function reasonPhrase (statusText: string | null | undefined): string {
+  return (statusText || '').replace(/^\d+\s*/, '')
 }
 
 // Renders the retry table for a sequence; `attempts` must be oldest-first.
@@ -179,10 +238,9 @@ function mdErrorCell (result: CheckResult): string {
 export const resultDetailFields: DetailField<CheckResult>[] = [
   {
     label: 'Status',
-    value: (r, fmt) => r.status === 'RUNNING' || r.status === 'CANCELLED'
-      ? formatStatus(r.status, fmt)
-      : resolveResultStatus(r, fmt),
+    value: (r, fmt) => resolveResultStatus(r, fmt),
   },
+  { label: 'Reason', value: r => failureReason(r) },
   { label: 'Location', value: r => r.runLocation },
   { label: 'Response time', value: r => formatMs(r.responseTime) },
   { label: 'Started', value: (r, fmt) => fmt === 'md' ? (r.startedAt || '-') : formatDate(r.startedAt, fmt) },
@@ -197,8 +255,8 @@ export function formatResultDetail (result: CheckResult, format: OutputFormat): 
 
   if (result.apiCheckResult) {
     const subLines = format === 'md'
-      ? formatApiResultMd(result.apiCheckResult)
-      : formatApiResultTerminal(result.apiCheckResult)
+      ? formatApiResultMd(result.apiCheckResult, hasUnclearAssertions(result))
+      : formatApiResultTerminal(result.apiCheckResult, hasUnclearAssertions(result))
     if (subLines.length > 0) parts.push(subLines.join('\n'))
   }
 
@@ -209,8 +267,20 @@ export function formatResultDetail (result: CheckResult, format: OutputFormat): 
     parts.push(subLines.join('\n'))
   }
 
-  if (result.multiStepCheckResult && format === 'terminal') {
-    parts.push(formatMultiStepResultTerminal(result.multiStepCheckResult).join('\n'))
+  if (result.multiStepCheckResult) {
+    const subLines = format === 'md'
+      ? formatMultiStepResultMd(result.multiStepCheckResult)
+      : formatMultiStepResultTerminal(result.multiStepCheckResult)
+    if (subLines.length > 0) parts.push(subLines.join('\n'))
+  }
+
+  if (result.playwrightCheckResult) {
+    const subLines = formatPlaywrightResult(result, result.playwrightCheckResult, format)
+    if (subLines.length > 0) parts.push(subLines.join('\n'))
+  }
+
+  if (result.urlCheckResult) {
+    parts.push(formatUrlResult(result.urlCheckResult, format).join('\n'))
   }
 
   if (result.tracerouteCheckResult) {
@@ -239,7 +309,7 @@ export function formatResultDetail (result: CheckResult, format: OutputFormat): 
 
 // --- API check result (terminal) ---
 
-function formatApiResultTerminal (api: ApiCheckResult): string[] {
+function formatApiResultTerminal (api: ApiCheckResult, unclear: boolean): string[] {
   const lines: string[] = []
   const section = (title: string) => {
     if (lines.length > 0) lines.push('')
@@ -268,8 +338,7 @@ function formatApiResultTerminal (api: ApiCheckResult): string[] {
 
   if (response) {
     section('RESPONSE')
-    const reasonPhrase = (response.statusText || '').replace(/^\d+\s*/, '')
-    lines.push(`${label('Status:')}${colorStatus(response.status)} ${reasonPhrase}`)
+    lines.push(`${label('Status:')}${colorStatus(response.status)} ${reasonPhrase(response.statusText)}`)
 
     const respHeaders = Object.entries(response.headers || {})
     if (respHeaders.length > 0) {
@@ -290,12 +359,10 @@ function formatApiResultTerminal (api: ApiCheckResult): string[] {
     }
   }
 
-  if (api.assertions && api.assertions.length > 0) {
+  const assertions = apiAssertionsToRender(api)
+  if (assertions.length > 0) {
     section('ASSERTIONS')
-    for (const a of api.assertions) {
-      const src = a.property ? `${a.source}.${a.property}` : a.source
-      lines.push(`  ${chalk.dim('·')} ${src} ${a.comparison} ${a.target}`)
-    }
+    for (const a of assertions) lines.push(`  ${formatApiAssertion(a, unclear, `${chalk.dim('·')} `)}`)
   }
 
   if (api.requestError) {
@@ -313,7 +380,7 @@ function formatApiResultTerminal (api: ApiCheckResult): string[] {
 
 // --- API check result (markdown) ---
 
-function formatApiResultMd (api: ApiCheckResult): string[] {
+function formatApiResultMd (api: ApiCheckResult, unclear: boolean): string[] {
   const lines: string[] = []
   const section = (title: string) => {
     if (lines.length > 0) lines.push('')
@@ -328,8 +395,7 @@ function formatApiResultMd (api: ApiCheckResult): string[] {
 
   if (response) {
     section('Response')
-    const mdReason = (response.statusText || '').replace(/^\d+\s*/, '')
-    lines.push(`**${response.status} ${mdReason}**`)
+    lines.push(`**${response.status} ${reasonPhrase(response.statusText)}**`)
 
     if (response.body) {
       lines.push('')
@@ -352,15 +418,34 @@ function formatApiResultMd (api: ApiCheckResult): string[] {
     }
   }
 
-  if (api.assertions && api.assertions.length > 0) {
+  const assertions = apiAssertionsToRender(api)
+  if (assertions.length > 0) {
     section('Assertions')
-    for (const a of api.assertions) {
-      const src = a.property ? `${a.source}.${a.property}` : a.source
-      lines.push(`- ${src} ${a.comparison} ${a.target}`)
-    }
+    for (const a of assertions) lines.push(`- ${stripAnsi(formatApiAssertion(a, unclear))}`)
+  }
+
+  if (api.requestError) {
+    section('Error')
+    lines.push(`- ${api.requestError}`)
   }
 
   return lines
+}
+
+// Without a response the assertions say nothing, and one can even count as passed. A
+// request error next to a response (such as a failed teardown script) leaves them valid.
+function apiAssertionsToRender (api: ApiCheckResult): ApiCheckAssertion[] {
+  if (api.requestError && !api.response?.status) return []
+  return api.assertions ?? []
+}
+
+// Without a mark when the result doesn't say whether the assertion passed.
+function formatApiAssertion (a: ApiCheckAssertion, unclear: boolean, bullet = ''): string {
+  if (unclear || (a.error === undefined && a.actual === undefined)) {
+    const src = a.property ? `${a.source}.${a.property}` : a.source
+    return `${bullet}${src} ${a.comparison} ${a.target}`
+  }
+  return formatAssertionLine(a).replaceAll('\n', '\n    ')
 }
 
 // --- Browser check result (terminal) ---
@@ -461,7 +546,7 @@ function formatBrowserResultMd (browser: BrowserCheckResult): string[] {
   return lines
 }
 
-// --- Multi-step check result (terminal only — markdown has no special multi-step section) ---
+// --- Multi-step check result ---
 
 function formatMultiStepResultTerminal (ms: MultiStepCheckResult): string[] {
   const lines: string[] = []
@@ -478,6 +563,95 @@ function formatMultiStepResultTerminal (ms: MultiStepCheckResult): string[] {
 
   appendAssets(lines, ms)
 
+  return lines
+}
+
+// Markdown has only the errors.
+function formatMultiStepResultMd (ms: MultiStepCheckResult): string[] {
+  if (!ms.errors?.length) return []
+  return ['## Errors', ...ms.errors.map(err => `- ${stripAnsi(formatErrorEntry(err)).replaceAll('\n', '\n  ')}`)]
+}
+
+// --- Playwright check suite result ---
+
+const MAX_PLAYWRIGHT_ERRORS = 10
+const MAX_PLAYWRIGHT_ERROR_LINES = 30
+const MAX_PLAYWRIGHT_LOG_LINES = 50
+
+function formatPlaywrightResult (result: CheckResult, pw: PlaywrightCheckResult, format: OutputFormat): string[] {
+  const md = format === 'md'
+  const failed = result.hasFailures || result.hasErrors
+  // Retries repeat the error of their test.
+  const errors = new Map<string, { title: string, message: string, count: number }>()
+  for (const entry of pw.errors ?? []) {
+    if (!entry) continue
+    const title = playwrightErrorTitle(entry)
+    const message = playwrightErrorMessage(entry)
+    const key = JSON.stringify([title, message])
+    const seen = errors.get(key)
+    if (seen) seen.count++
+    else errors.set(key, { title, message, count: 1 })
+  }
+
+  if (errors.size === 0) {
+    if (!failed || !Array.isArray(pw.jobLog) || pw.jobLog.length === 0) return []
+    // The end of the log is where a run that broke says why.
+    const log = pw.jobLog.slice(-MAX_PLAYWRIGHT_LOG_LINES).map(entry => stripAnsi(`${entry?.level} ${entry?.msg}`))
+    return md ? ['## Job log', '', '````', ...log, '````'] : [heading('JOB LOG', 2, format), ...log.map(l => `  ${l}`)]
+  }
+
+  const lines = [heading(md ? 'Errors' : 'ERRORS', 2, format)]
+  if (!failed && !isUnfinished(result)) {
+    lines.push('The run passed all the same, for example because a retry passed.')
+  }
+  for (const { title, message, count } of [...errors.values()].slice(0, MAX_PLAYWRIGHT_ERRORS)) {
+    const head = [title, count > 1 ? `(${count} times)` : ''].filter(Boolean).join(' ')
+    const messageLines = message.split('\n')
+    const shown = messageLines.slice(0, MAX_PLAYWRIGHT_ERROR_LINES)
+    const hidden = messageLines.length - shown.length
+    if (hidden > 0) shown.push(`... (${hidden} more lines, use --output json to see them)`)
+    lines.push('')
+    if (md) {
+      // Four backticks, as an error can hold a block of its own.
+      lines.push(...(head ? [`### ${head}`, ''] : []), '````', ...shown, '````')
+    } else {
+      if (head) lines.push(`  ${chalk.red(`${assertionSymbols.error} ${head}`)}`)
+      lines.push(...shown.map(line => line ? `    ${line}` : ''))
+    }
+  }
+  if (errors.size > MAX_PLAYWRIGHT_ERRORS) {
+    lines.push('', `... (${errors.size - MAX_PLAYWRIGHT_ERRORS} more errors, use --output json to see them)`)
+  }
+  return lines
+}
+
+function playwrightErrorTitle (entry: PlaywrightResultError): string {
+  const { testFile, suitePath, testTitle, projectName, location } = entry
+  if (!testTitle) return location ? `${location.file}:${location.line}` : ''
+  // The first suite is the file itself.
+  const path = [testFile, ...(suitePath ?? []).filter(suite => suite !== testFile), testTitle]
+  const title = path.filter(Boolean).join(' › ') + (projectName ? ` [${projectName}]` : '')
+  return title.replace(/\s+/g, ' ')
+}
+
+function playwrightErrorMessage (entry: PlaywrightResultError): string {
+  return stripAnsi(entry.error?.message ?? formatErrorEntry(entry)).trim()
+}
+
+// --- URL monitor result ---
+
+function formatUrlResult (url: UrlCheckResult, format: OutputFormat): string[] {
+  const { statusCode, statusText, requestError } = url
+  const md = format === 'md'
+  const lines = [heading(md ? 'Response' : 'RESPONSE', 2, format)]
+  const status = statusCode
+    ? `${md ? statusCode : colorStatus(statusCode)} ${reasonPhrase(statusText)}`.trim()
+    : 'no response'
+  lines.push(md ? `**${status}**` : `${label('Status:')}${status}`)
+  if (requestError) {
+    lines.push('', heading(md ? 'Error' : 'ERROR', 2, format))
+    lines.push(md ? `- ${requestError}` : chalk.red(`  ${requestError}`))
+  }
   return lines
 }
 
