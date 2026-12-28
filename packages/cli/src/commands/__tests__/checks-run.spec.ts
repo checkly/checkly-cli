@@ -14,7 +14,7 @@ vi.mock('../../helpers/prompts.js', () => ({
 
 vi.mock('../../rest/api.js', () => ({
   checks: {
-    fetchAll: vi.fn(),
+    getAllPaginated: vi.fn(),
   },
   checkSessions: {
     trigger: vi.fn(),
@@ -244,8 +244,17 @@ describe('checks run command', () => {
       { activated: true, checkType: 'AGENTIC' },
     ] as Check[]
 
+    function listChecks (checks: Check[], total = checks.length) {
+      vi.mocked(api.checks.getAllPaginated).mockImplementation(({ page = 1, limit = 10 } = {}) => Promise.resolve({
+        checks: checks.slice((page - 1) * limit, page * limit),
+        total,
+        page,
+        limit,
+      }))
+    }
+
     beforeEach(() => {
-      vi.mocked(api.checks.fetchAll).mockResolvedValue(accountChecks)
+      listChecks(accountChecks)
     })
 
     it('stops an agent and names the number of checks that would run', async () => {
@@ -260,7 +269,7 @@ describe('checks run command', () => {
       await expect(ChecksRun.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_3')
 
       // The group settings decide whether a check of a group is active.
-      expect(api.checks.fetchAll).toHaveBeenCalledWith({ applyGroupSettings: true })
+      expect(api.checks.getAllPaginated).toHaveBeenCalledWith({ page: 1, limit: 100, applyGroupSettings: true })
       expect(JSON.parse(ctx.logged[0])).toEqual({
         status: 'confirmation_required',
         command: 'checks run',
@@ -299,12 +308,36 @@ describe('checks run command', () => {
 
     it('counts a single check', async () => {
       vi.mocked(detectCliMode).mockReturnValue('agent')
-      vi.mocked(api.checks.fetchAll).mockResolvedValue(accountChecks.slice(2))
+      listChecks(accountChecks.slice(2))
       const ctx = createCommandContext(defaultFlags())
 
       await expect(ChecksRun.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_3')
 
       expect(JSON.parse(ctx.logged[0]).changes[0]).toBe('Run 1 active check in account "Acme" now')
+    })
+
+    it('counts across pages', async () => {
+      vi.mocked(detectCliMode).mockReturnValue('agent')
+      listChecks(Array.from({ length: 250 }, (_, i) => ({ activated: i % 5 !== 0, checkType: 'API' }) as Check))
+      const ctx = createCommandContext(defaultFlags())
+
+      await expect(ChecksRun.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_3')
+
+      expect(api.checks.getAllPaginated).toHaveBeenCalledTimes(3)
+      expect(JSON.parse(ctx.logged[0]).changes[0]).toBe('Run all 200 active checks in account "Acme" now')
+    })
+
+    it('does not list every check of a very large account', async () => {
+      vi.mocked(detectCliMode).mockReturnValue('agent')
+      listChecks(accountChecks, 43_000)
+      const ctx = createCommandContext(defaultFlags())
+
+      await expect(ChecksRun.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_3')
+
+      expect(api.checks.getAllPaginated).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(ctx.logged[0]).changes[0])
+        .toBe('Run every active check (out of 43000 checks) in account "Acme" now')
+      expect(api.checkSessions.trigger).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -319,14 +352,14 @@ describe('checks run command', () => {
 
       await ChecksRun.prototype.run.call(ctx as any)
 
-      expect(api.checks.fetchAll).not.toHaveBeenCalled()
+      expect(api.checks.getAllPaginated).not.toHaveBeenCalled()
       expect(prompt).not.toHaveBeenCalled()
       expect(api.checkSessions.trigger).toHaveBeenCalledTimes(1)
     })
 
     it('does not ask when there is nothing to run', async () => {
       vi.mocked(detectCliMode).mockReturnValue('agent')
-      vi.mocked(api.checks.fetchAll).mockResolvedValue(accountChecks.slice(3))
+      listChecks(accountChecks.slice(3))
       vi.mocked(api.checkSessions.trigger).mockRejectedValue(new NoMatchingChecksError())
       const ctx = createCommandContext(defaultFlags())
 
@@ -339,7 +372,7 @@ describe('checks run command', () => {
     it('runs nothing when the checks cannot be counted', async () => {
       vi.mocked(detectCliMode).mockReturnValue('agent')
       const error = new Error('boom')
-      vi.mocked(api.checks.fetchAll).mockRejectedValue(error)
+      vi.mocked(api.checks.getAllPaginated).mockRejectedValue(error)
       const ctx = createCommandContext(defaultFlags())
 
       await expect(ChecksRun.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_1')

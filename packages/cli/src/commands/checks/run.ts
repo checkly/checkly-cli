@@ -6,6 +6,7 @@ import { detectCliMode, isPersonAtTerminal } from '../../helpers/cli-mode.js'
 import { forceFlag, outputFlag } from '../../helpers/flags.js'
 import type { FlagMetadata } from '../../helpers/command-preview.js'
 import * as api from '../../rest/api.js'
+import type { PaginatedChecks } from '../../rest/checks.js'
 import {
   CheckSessionWaitTimeoutError,
   NoMatchingChecksError,
@@ -18,6 +19,11 @@ import type { OutputFormat } from '../../formatters/render.js'
 
 const DEFAULT_TIMEOUT_SECONDS = 600
 const COMPLETION_CONCURRENCY = 10
+const COUNT_PAGE_SIZE = 100
+const COUNT_CONCURRENCY = 5
+// Above this many checks, active or not, counting the active ones would take
+// too many requests, so the question names the number of all checks instead.
+const COUNT_LIMIT = 5_000
 // Retired: Checkly still lists these checks, but as a rule no longer runs them.
 const RETIRED_CHECK_TYPE = 'AGENTIC'
 
@@ -44,13 +50,27 @@ async function mapWithConcurrency<T, R> (
  * How many checks a run without a selection starts, by the rules of the
  * trigger endpoint: every active check, except heartbeats, which wait for
  * pings. A deactivated group deactivates its checks, which the list only
- * reports with the group settings applied.
+ * reports with the group settings applied. Not `exact` for an account too
+ * large to count, where it is the number of all checks.
  */
-async function countRunnableChecks (): Promise<number> {
-  const checks = await api.checks.fetchAll({ applyGroupSettings: true })
-  return checks.filter(({ activated, checkType }) => {
+async function countRunnableChecks (): Promise<{ count: number, exact: boolean }> {
+  const getPage = (page: number) => {
+    return api.checks.getAllPaginated({ page, limit: COUNT_PAGE_SIZE, applyGroupSettings: true })
+  }
+  const countRunnable = ({ checks }: PaginatedChecks) => checks.filter(({ activated, checkType }) => {
     return activated && checkType !== CheckTypes.HEARTBEAT && checkType !== RETIRED_CHECK_TYPE
   }).length
+
+  const first = await getPage(1)
+  if (first.total > COUNT_LIMIT) {
+    return { count: first.total, exact: false }
+  }
+
+  const otherPages = Array.from({ length: Math.ceil(first.total / COUNT_PAGE_SIZE) - 1 }, (_, i) => i + 2)
+  const counts = await mapWithConcurrency(otherPages, COUNT_CONCURRENCY, async page => {
+    return countRunnable(await getPage(page))
+  })
+  return { count: counts.reduce((sum, count) => sum + count, countRunnable(first)), exact: true }
 }
 
 /**
@@ -212,9 +232,9 @@ export default class ChecksRun extends AuthCommand {
     flags: Record<string, unknown>,
     flagMetadata: FlagMetadata,
   ): Promise<void> {
-    let count: number
+    let counted: Awaited<ReturnType<typeof countRunnableChecks>>
     try {
-      count = await countRunnableChecks()
+      counted = await countRunnableChecks()
     } catch (err: any) {
       this.style.longError(
         'Could not count the checks to confirm the run. Nothing was started. Select checks with --tags or --check-id,'
@@ -225,11 +245,15 @@ export default class ChecksRun extends AuthCommand {
     }
 
     // Nothing to approve. The trigger reports that no checks match.
+    const { count, exact } = counted
     if (count === 0) {
       return
     }
 
-    const checks = count === 1 ? '1 active check' : `all ${count} active checks`
+    let checks = count === 1 ? '1 active check' : `all ${count} active checks`
+    if (!exact) {
+      checks = `every active check (out of ${count} checks)`
+    }
     await this.confirmOrAbort({
       command: 'checks run',
       description: 'Run every active check in the account. To run only some, select them with --tags or --check-id',
