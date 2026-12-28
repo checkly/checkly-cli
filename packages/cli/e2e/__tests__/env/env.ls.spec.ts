@@ -19,12 +19,13 @@ describe('checkly env ls', () => {
   // and drop execa's error, which quotes the output, so that a failure never
   // prints anyone else's values to the CI log.
   const list = async (...flags: string[]) => {
+    let exitCode: number | undefined
     try {
       return await runCheckly(fixt, ['env', 'ls', ...flags])
     } catch (err) {
-      const exitCode = err instanceof ExecaError ? err.exitCode : undefined
-      throw new Error(`checkly env ls failed (exit code ${exitCode})`)
+      exitCode = err instanceof ExecaError ? err.exitCode : undefined
     }
+    throw new Error(`checkly env ls failed (exit code ${exitCode})`)
   }
   const ownLines = (output: string) => output.split(/\r?\n/).filter(line => line.includes(executionId))
 
