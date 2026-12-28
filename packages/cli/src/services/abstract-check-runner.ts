@@ -10,6 +10,7 @@ import {
   TestSessionSchedulingFailedError,
   TestSessionSchedulingOperation,
 } from '../rest/test-sessions.js'
+import type { CheckResult } from '../rest/check-results.js'
 import { PlaywrightCheck } from '../constructs/index.js'
 import { noteCliError } from './error-reporting/report.js'
 
@@ -51,6 +52,11 @@ export type CheckFailure = {
   timedOut?: boolean
 }
 
+/** Whether checks of this type run a script, and report its errors rather than assertions. */
+export function isScriptedCheckType (checkType: string): boolean {
+  return ['BROWSER', 'MULTI_STEP', 'PLAYWRIGHT'].includes(checkType)
+}
+
 export const DEFAULT_CHECK_RUN_TIMEOUT_SECONDS = 600
 export const DEFAULT_PLAYWRIGHT_CHECK_RUN_TIMEOUT_SECONDS = 1200
 
@@ -88,6 +94,9 @@ export default abstract class AbstractCheckRunner extends EventEmitter {
   verbose: boolean
   protected detach: boolean
   queue: PQueue
+  // Read the errors of failed browser checks for the reporters (`result.scriptErrors`).
+  // Off by default: it takes a request for each of them, and only the json reporter needs it.
+  readScriptErrors = false
   // Stop waiting for the remaining checks once this many checks have failed.
   readonly maxFailures?: number
   // Set when the run stopped at its max failures limit.
@@ -370,7 +379,14 @@ export default abstract class AbstractCheckRunner extends EventEmitter {
         let links
         try {
           await this.processCheckResult(result)
-          links = testResultId && result.hasFailures && await this.getShortLinks(testResultId)
+          if (testResultId && result.hasFailures) {
+            const [shortLinks, scriptErrors] = await Promise.all([
+              this.getShortLinks(testResultId),
+              this.getScriptErrors(testResultId, result.checkType),
+            ])
+            links = shortLinks
+            result.scriptErrors = scriptErrors
+          }
         } catch (err: any) {
           if (this.stopped) {
             // The run stopped while this result was being fetched.
@@ -592,6 +608,26 @@ export default abstract class AbstractCheckRunner extends EventEmitter {
     const timeout = this.timeouts.get(timeoutKey)
     clearTimeout(timeout)
     this.timeouts.delete(timeoutKey)
+  }
+
+  /**
+   * The errors a browser, multistep or Playwright check failed with. Only the
+   * recorded result holds them: the message this result arrived in leaves them
+   * out because they can be too big for it.
+   */
+  private async getScriptErrors (testResultId: string, checkType: string): Promise<unknown[] | undefined> {
+    if (!this.readScriptErrors || !this.testSessionId || !isScriptedCheckType(checkType)) {
+      return
+    }
+    try {
+      const { data } = await testSessions.getResult(this.testSessionId, testResultId)
+      const { browserCheckResult, multiStepCheckResult, playwrightCheckResult } =
+        data as CheckResult & { playwrightCheckResult?: { errors?: unknown } | null }
+      const errors: unknown = (browserCheckResult ?? multiStepCheckResult ?? playwrightCheckResult)?.errors
+      return Array.isArray(errors) ? errors : undefined
+    } catch {
+      // No-op: the report says that it has no reason.
+    }
   }
 
   private async getShortLinks (testResultId: string): Promise<TestResultsShortLinks | undefined> {

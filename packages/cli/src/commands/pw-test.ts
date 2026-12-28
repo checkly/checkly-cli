@@ -322,6 +322,7 @@ export default class PwTestCommand extends AuthCommand {
       refreshCache,
       detach,
     )
+    runner.readScriptErrors = reporterTypes.includes('json')
 
     runner.on(Events.RUN_STARTED,
       (checks: Array<{ check: any, sequenceId: SequenceId }>, testSessionId: string) =>

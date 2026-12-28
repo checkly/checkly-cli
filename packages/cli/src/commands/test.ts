@@ -413,6 +413,7 @@ export default class Test extends AuthCommand {
       detach,
       maxFailures,
     )
+    runner.readScriptErrors = reporterTypes.includes('json')
 
     registerTestSessionCancelHandler(runner, reporters)
     runner.on(Events.MAX_FAILURES_REACHED, (limit: number) => reporters.forEach(r => r.onMaxFailuresReached(limit)))

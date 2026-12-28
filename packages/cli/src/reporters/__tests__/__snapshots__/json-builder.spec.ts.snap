@@ -13,7 +13,10 @@ exports[`JsonBuilder > renders JSON markdown output with assets & links > json-w
       "durationMilliseconds": 6522,
       "filename": "src/__checks__/folder/browser.check.ts",
       "link": "https://app.checklyhq.com/accounts/test-account-123/test-sessions/0c4c64b3-79c5-44a6-ae07-b580ce73f328/results/702961fd-7e2c-45f0-97be-1aa9eabd4d82",
+      "testSessionResultId": "702961fd-7e2c-45f0-97be-1aa9eabd4d82",
       "runError": "Run error",
+      "errors": [],
+      "failedAssertions": [],
       "retries": 0
     },
     {
@@ -23,7 +26,10 @@ exports[`JsonBuilder > renders JSON markdown output with assets & links > json-w
       "durationMilliseconds": 1234,
       "filename": "src/some-other-folder/api.check.ts",
       "link": "https://app.checklyhq.com/accounts/test-account-123/test-sessions/0c4c64b3-79c5-44a6-ae07-b580ce73f328/results/1c0be612-a5ec-432e-ac1c-837d2f70c010",
+      "testSessionResultId": "1c0be612-a5ec-432e-ac1c-837d2f70c010",
       "runError": "Run error",
+      "errors": [],
+      "failedAssertions": [],
       "retries": 0
     }
   ]
@@ -42,7 +48,10 @@ exports[`JsonBuilder > renders basic JSON output with no assets & links > json-b
       "durationMilliseconds": 6522,
       "filename": "src/__checks__/folder/browser.check.ts",
       "link": null,
+      "testSessionResultId": null,
       "runError": null,
+      "errors": [],
+      "failedAssertions": [],
       "retries": 0
     },
     {
@@ -52,7 +61,10 @@ exports[`JsonBuilder > renders basic JSON output with no assets & links > json-b
       "durationMilliseconds": 1234,
       "filename": "src/some-other-folder/api.check.ts",
       "link": null,
+      "testSessionResultId": null,
       "runError": null,
+      "errors": [],
+      "failedAssertions": [],
       "retries": 0
     }
   ]
@@ -71,7 +83,10 @@ exports[`JsonBuilder > renders basic JSON output with run errors > json-basic 1`
       "durationMilliseconds": 6522,
       "filename": "src/__checks__/folder/browser.check.ts",
       "link": null,
+      "testSessionResultId": null,
       "runError": "Run error",
+      "errors": [],
+      "failedAssertions": [],
       "retries": 0
     },
     {
@@ -81,7 +96,10 @@ exports[`JsonBuilder > renders basic JSON output with run errors > json-basic 1`
       "durationMilliseconds": 1234,
       "filename": "src/some-other-folder/api.check.ts",
       "link": null,
+      "testSessionResultId": null,
       "runError": "Run error",
+      "errors": [],
+      "failedAssertions": [],
       "retries": 0
     }
   ]
