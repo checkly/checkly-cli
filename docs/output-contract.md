@@ -77,6 +77,11 @@ another command starts, and `create-checkly`) look for terminals on stdin and
 stderr, not stdout, so `checkly login | tee` still asks. Other confirmations ask
 whenever the CLI runs in interactive mode.
 
+`checks run` without `--tags` or `--check-id` asks before it runs every check,
+but only where someone can answer: it stops an agent with exit code 3 and asks a
+person at a terminal. In CI, and in a script without a terminal, it goes ahead
+without `--force`, because pipelines run it that way on purpose.
+
 ## Envelopes
 
 One JSON envelope per surface, versioned by convention:
@@ -103,7 +108,7 @@ change in the PR.
 | 0 | Success. Also a declined confirmation, `--dry-run` previews, and runs whose checks passed or only degraded (a degraded check does not fail the run). A run stopped with Ctrl-C has no code of its own: it exits 1 if a result that arrived failed, and 0 otherwise. |
 | 1 | Failure: a failed check or run error, no matching checks under `--fail-on-no-matching` (the default), API errors, invalid configuration, well-formed input that names something that does not exist (an unknown location, plan or entitlement), or a failure reported only on stderr. |
 | 2 | Usage error: unknown flags or arguments, oclif parse errors, invalid flag or argument values, or flags that cannot be combined. The message is on stderr; stdout is empty, except that some commands print their JSON error document under `--output json`. |
-| 3 | `confirmation_required` (agent and CI mode): a write command stopped for approval and printed the envelope on stdout. |
+| 3 | `confirmation_required` (agent and CI mode; `checks run` only in agent mode): a write command stopped for approval and printed the envelope on stdout. |
 | 127 | Unknown command. |
 
 Commands reject invalid input with a bare `this.error` (oclif's default exit

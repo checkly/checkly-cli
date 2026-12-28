@@ -159,6 +159,11 @@ configuration and locations. These runs update check health and apply configured
 alerting rules. The command waits for completion by default; use `--detach` to
 schedule the runs and exit immediately.
 
+Always select checks with `--tags` or `--check-id`. Without either, the command
+runs every active check in the account, so it returns exit code 3 and a
+`confirmation_required` envelope with their number first. Present its `changes`
+to the user and run the `confirmCommand` only after they approve.
+
 ## Trigger a recorded test session
 
 ```bash

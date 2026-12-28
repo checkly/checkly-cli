@@ -1,14 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { Check } from '../../rest/checks.js'
 import type { CheckSession, CompletedCheckSession } from '../../rest/check-sessions.js'
 
+vi.mock('../../helpers/cli-mode.js', () => ({
+  detectCliMode: vi.fn(),
+  isPersonAtTerminal: vi.fn(),
+}))
+
+vi.mock('../../helpers/prompts.js', () => ({
+  prompt: vi.fn(),
+}))
+
 vi.mock('../../rest/api.js', () => ({
+  checks: {
+    getAllPaginated: vi.fn(),
+  },
   checkSessions: {
     trigger: vi.fn(),
     pollUntilComplete: vi.fn(),
   },
 }))
 
+import { detectCliMode, isPersonAtTerminal } from '../../helpers/cli-mode.js'
+import { prompt } from '../../helpers/prompts.js'
 import * as api from '../../rest/api.js'
 import {
   CheckSessionWaitTimeoutError,
@@ -62,19 +77,27 @@ function defaultFlags (overrides: Record<string, unknown> = {}) {
     'timeout': 600,
     'detach': false,
     'fail-on-no-matching': true,
+    'force': false,
     'output': 'table',
     ...overrides,
   }
 }
 
 function createCommandContext (flags: Record<string, unknown>) {
-  return createSharedCommandContext({ command: ChecksRun, parsed: { flags } })
+  return createSharedCommandContext({
+    command: ChecksRun,
+    parsed: { flags },
+    members: { account: { id: 'account-id', name: 'Acme' } },
+  })
 }
 
 describe('checks run command', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     process.exitCode = undefined
+    // Most tests run without a selection. CI is the mode that never asks.
+    vi.mocked(detectCliMode).mockReturnValue('ci')
+    vi.mocked(isPersonAtTerminal).mockReturnValue(false)
     vi.mocked(api.checkSessions.trigger).mockResolvedValue({ sessions: pendingSessions })
     vi.mocked(api.checkSessions.pollUntilComplete)
       .mockImplementation(id => Promise.resolve(completedSessions.find(session => session.checkSessionId === id)!))
@@ -209,6 +232,154 @@ describe('checks run command', () => {
       .rejects
       .toThrow('--timeout must be an integer greater than 0.')
     expect(api.checkSessions.trigger).not.toHaveBeenCalled()
+  })
+
+  describe('without a selection', () => {
+    const accountChecks = [
+      { activated: true, checkType: 'API' },
+      { activated: true, checkType: 'BROWSER' },
+      { activated: true, checkType: 'URL' },
+      { activated: false, checkType: 'API' },
+      { activated: true, checkType: 'HEARTBEAT' },
+      { activated: true, checkType: 'AGENTIC' },
+    ] as Check[]
+
+    function listChecks (checks: Check[], total = checks.length) {
+      vi.mocked(api.checks.getAllPaginated).mockImplementation(({ page = 1, limit = 10 } = {}) => Promise.resolve({
+        checks: checks.slice((page - 1) * limit, page * limit),
+        total,
+        page,
+        limit,
+      }))
+    }
+
+    beforeEach(() => {
+      listChecks(accountChecks)
+    })
+
+    it('stops an agent and names the number of checks that would run', async () => {
+      vi.mocked(detectCliMode).mockReturnValue('agent')
+      const ctx = createCommandContext(defaultFlags({ 'detach': true, 'refresh-cache': true }))
+      ctx.parse.mockResolvedValue({
+        args: {},
+        flags: defaultFlags({ 'detach': true, 'refresh-cache': true }),
+        metadata: { flags: { 'timeout': { setFromDefault: true }, 'fail-on-no-matching': { setFromDefault: true } } },
+      })
+
+      await expect(ChecksRun.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_3')
+
+      // The group settings decide whether a check of a group is active.
+      expect(api.checks.getAllPaginated).toHaveBeenCalledWith({ page: 1, limit: 100, applyGroupSettings: true })
+      expect(JSON.parse(ctx.logged[0])).toEqual({
+        status: 'confirmation_required',
+        command: 'checks run',
+        description: expect.stringContaining('--tags or --check-id'),
+        classification: { readOnly: false, destructive: false, idempotent: false },
+        changes: [
+          'Run all 3 active checks in account "Acme" now',
+          'Count towards your usage, update check health and send alerts, like scheduled runs',
+        ],
+        confirmCommand: 'npx checkly checks run --refresh-cache --detach --force',
+      })
+      expect(api.checkSessions.trigger).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { answer: true, runs: 1 },
+      { answer: false, runs: 0 },
+    ])('asks a person at a terminal, who answers $answer', async ({ answer, runs }) => {
+      vi.mocked(detectCliMode).mockReturnValue('interactive')
+      vi.mocked(isPersonAtTerminal).mockReturnValue(true)
+      vi.mocked(prompt).mockResolvedValue({ confirm: answer })
+      const ctx = createCommandContext(defaultFlags())
+
+      const run = ChecksRun.prototype.run.call(ctx as any)
+      if (answer) {
+        await run
+      } else {
+        await expect(run).rejects.toThrow('EXIT_0')
+      }
+
+      expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ message: 'Run all 3 active checks?' }))
+      // The question and its context are not the command's result.
+      expect(ctx.loggedToStderr[0]).toContain('Run all 3 active checks in account "Acme" now')
+      expect(api.checkSessions.trigger).toHaveBeenCalledTimes(runs)
+    })
+
+    it('counts a single check', async () => {
+      vi.mocked(detectCliMode).mockReturnValue('agent')
+      listChecks(accountChecks.slice(2))
+      const ctx = createCommandContext(defaultFlags())
+
+      await expect(ChecksRun.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_3')
+
+      expect(JSON.parse(ctx.logged[0]).changes[0]).toBe('Run 1 active check in account "Acme" now')
+    })
+
+    it('counts across pages', async () => {
+      vi.mocked(detectCliMode).mockReturnValue('agent')
+      listChecks(Array.from({ length: 250 }, (_, i) => ({ activated: i % 5 !== 0, checkType: 'API' }) as Check))
+      const ctx = createCommandContext(defaultFlags())
+
+      await expect(ChecksRun.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_3')
+
+      expect(api.checks.getAllPaginated).toHaveBeenCalledTimes(3)
+      expect(JSON.parse(ctx.logged[0]).changes[0]).toBe('Run all 200 active checks in account "Acme" now')
+    })
+
+    it('does not list every check of a very large account', async () => {
+      vi.mocked(detectCliMode).mockReturnValue('agent')
+      listChecks(accountChecks, 43_000)
+      const ctx = createCommandContext(defaultFlags())
+
+      await expect(ChecksRun.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_3')
+
+      expect(api.checks.getAllPaginated).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(ctx.logged[0]).changes[0])
+        .toBe('Run every active check (out of 43000 checks) in account "Acme" now')
+      expect(api.checkSessions.trigger).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { name: 'CI', mode: 'ci', flags: {} },
+      { name: 'a script nobody can answer', mode: 'interactive', flags: {} },
+      { name: '--force', mode: 'agent', flags: { force: true } },
+      { name: '--tags', mode: 'agent', flags: { tags: ['production'] } },
+      { name: '--check-id', mode: 'agent', flags: { 'check-id': [pendingSessions[0].checkId] } },
+    ] as const)('does not ask with $name', async ({ mode, flags }) => {
+      vi.mocked(detectCliMode).mockReturnValue(mode)
+      const ctx = createCommandContext(defaultFlags(flags))
+
+      await ChecksRun.prototype.run.call(ctx as any)
+
+      expect(api.checks.getAllPaginated).not.toHaveBeenCalled()
+      expect(prompt).not.toHaveBeenCalled()
+      expect(api.checkSessions.trigger).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not ask when there is nothing to run', async () => {
+      vi.mocked(detectCliMode).mockReturnValue('agent')
+      listChecks(accountChecks.slice(3))
+      vi.mocked(api.checkSessions.trigger).mockRejectedValue(new NoMatchingChecksError())
+      const ctx = createCommandContext(defaultFlags())
+
+      await ChecksRun.prototype.run.call(ctx as any)
+
+      expect(ctx.logToStderr).toHaveBeenCalledWith('No matching checks were found.')
+      expect(process.exitCode).toBe(1)
+    })
+
+    it('runs nothing when the checks cannot be counted', async () => {
+      vi.mocked(detectCliMode).mockReturnValue('agent')
+      const error = new Error('boom')
+      vi.mocked(api.checks.getAllPaginated).mockRejectedValue(error)
+      const ctx = createCommandContext(defaultFlags())
+
+      await expect(ChecksRun.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_1')
+
+      expect(ctx.style.longError).toHaveBeenCalledWith(expect.stringContaining('Nothing was started.'), error)
+      expect(api.checkSessions.trigger).not.toHaveBeenCalled()
+    })
   })
 
   it('has intentional command metadata', () => {

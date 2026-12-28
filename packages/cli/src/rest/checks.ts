@@ -29,6 +29,8 @@ export interface ListChecksParams {
   checkType?: string
   search?: string
   status?: string
+  /** Return checks that belong to a group with the group's settings applied. */
+  applyGroupSettings?: boolean
 }
 
 export interface PaginatedChecks {
