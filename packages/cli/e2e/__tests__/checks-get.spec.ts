@@ -11,6 +11,7 @@ import { runCheckly } from '../run-checkly'
 describe('checkly checks get', { timeout: 45_000 }, () => {
   let fixt: FixtureSandbox
   let checkId: string
+  let checkName: string
 
   beforeAll(async () => {
     fixt = await FixtureSandbox.create({})
@@ -19,6 +20,7 @@ describe('checkly checks get', { timeout: 45_000 }, () => {
     const parsed = JSON.parse(stdout)
     expect(parsed.data.length).toBeGreaterThan(0)
     checkId = parsed.data[0].id
+    checkName = parsed.data[0].name
   }, 180_000)
 
   afterAll(async () => {
@@ -39,6 +41,21 @@ describe('checkly checks get', { timeout: 45_000 }, () => {
   it('should output markdown with --output md', async () => {
     const { stdout } = await runCheckly(fixt, ['checks', 'get', checkId, '--output', 'md'])
     expect(stdout).toContain('| Field | Value |')
+  })
+
+  it('points from a name in place of the ID to a search that finds the check', async () => {
+    // One word of the name, so that no shell on the way has anything to quote.
+    const word = checkName.match(/[a-z0-9]{3,}/i)?.[0] ?? checkName
+
+    const error = await runCheckly(fixt, ['checks', 'get', word, '--output', 'json']).then(() => undefined, err => err)
+    expect(error).toBeInstanceOf(ExecaError)
+    expect(error.exitCode).toBe(1)
+    expect(JSON.parse(error.stdout)).toMatchObject({
+      hint: expect.stringContaining(`npx checkly checks list --search ${word}`),
+    })
+
+    const { stdout } = await runCheckly(fixt, ['checks', 'list', '--search', word, '--output', 'json', '--limit', '1'])
+    expect(JSON.parse(stdout).data[0].name.toLowerCase()).toContain(word.toLowerCase())
   })
 
   it('should fail for nonexistent check ID', async () => {
