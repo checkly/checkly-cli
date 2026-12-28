@@ -26,9 +26,32 @@ describe('command-not-found', () => {
         expect(err.stderr).toContain('https://www.checklyhq.com/docs/cli/')
         expect(err.stderr).toContain('checkly skills')
         expect(err.stderr).toContain('checkly help')
+        expect(err.stderr).not.toContain('Did you mean')
       } else {
         throw err
       }
     }
+  })
+
+  it.each([
+    ['a singular topic', ['check', 'list'], 'Did you mean: checkly checks list'],
+    ['help for a topic', ['help', 'checks'], 'Did you mean: checkly checks --help'],
+    ['a typo, with its flags', ['depoy', '--preview'], 'Did you mean: checkly deploy --preview'],
+    ['an unknown command of a known topic', ['env', 'list'], 'checkly env ls'],
+  ])('suggests what to run for %s', async (_, args, suggestion) => {
+    const error = await runCheckly(fixt, args).then(() => undefined, err => err)
+
+    expect(error).toBeInstanceOf(ExecaError)
+    expect(error.exitCode).toBe(127)
+    expect(error.stdout).toBe('')
+    expect(error.stderr).toContain(suggestion)
+  })
+
+  it('suggests what to run for the help of an unknown command', async () => {
+    const error = await runCheckly(fixt, ['check', 'list', '--help']).then(() => undefined, err => err)
+
+    expect(error).toBeInstanceOf(ExecaError)
+    expect(error.exitCode).toBe(2)
+    expect(error.stderr).toContain('Did you mean: checkly checks list --help')
   })
 })

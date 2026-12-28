@@ -1,5 +1,6 @@
 import { Args } from '@oclif/core'
 import { AuthCommand } from '../authCommand.js'
+import { checkIdHint } from '../../helpers/check-id.js'
 import { dryRunFlag, forceFlag } from '../../helpers/flags.js'
 import * as api from '../../rest/api.js'
 import { NotFoundError } from '../../rest/errors.js'
@@ -32,10 +33,11 @@ export default class ChecksDelete extends AuthCommand {
       const { data } = await api.checks.get(args.id)
       check = data
     } catch (err: any) {
-      if (err instanceof NotFoundError) {
+      const hint = checkIdHint(args.id, err)
+      if (err instanceof NotFoundError && !hint) {
         this.style.shortError(this.withNotFoundHint(`Check "${args.id}" not found. It may have already been deleted.`))
       } else {
-        this.style.longError('Failed to find check.', err)
+        this.style.longError('Failed to find check.', err, { hint })
       }
       process.exitCode = 1
       return
