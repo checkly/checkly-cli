@@ -3,7 +3,7 @@ import { constants } from 'fs'
 import { access } from 'fs/promises'
 import { join, resolve } from 'path'
 
-import { detectCliMode } from '../../helpers/cli-mode.js'
+import { detectCliMode, detectOperator, isPersonAtTerminal, platformForOperator } from '../../helpers/cli-mode.js'
 import { BaseCommand } from '../baseCommand.js'
 import {
   PLATFORM_TARGETS,
@@ -27,7 +27,8 @@ export default class SkillsInstall extends BaseCommand {
   static flags = {
     target: Flags.string({
       char: 't',
-      description: `Platform to install the skill for (${VALID_TARGETS.join(', ')}).`,
+      description: `Platform to install the skill for (${VALID_TARGETS.join(', ')}). `
+        + 'When an AI agent runs the command without it, the CLI installs for the agent it detects.',
       exclusive: ['path'],
     }),
     path: Flags.string({
@@ -54,21 +55,17 @@ export default class SkillsInstall extends BaseCommand {
       return
     }
 
-    if (detectCliMode() !== 'interactive') {
-      const flagCol = '--target '.length
-      const maxLen = Math.max(...VALID_TARGETS.map(t => t.length))
-      const descCol = flagCol + maxLen + 2
-      const padTo = (flag: string, arg: string) =>
-        `  ${(flag + ' ' + arg).padEnd(descCol)}`
+    const agentDir = this.resolveDetectedAgent()
 
-      this.logToStderr('Non-interactive mode detected. Use one of the following flags:\n')
-      for (const [name, dir] of Object.entries(PLATFORM_TARGETS)) {
-        this.logToStderr(`${padTo('--target', name)}Install to ${dir}/`)
-      }
-      this.logToStderr(`${padTo('--path', '<dir>')}Install to a custom directory`)
-      this.logToStderr(`${padTo('--force', '')}Overwrite existing SKILL.md without confirmation`)
-      this.logToStderr('\nExample: npx checkly skills install --target claude --force')
+    if (agentDir) {
+      await this.installSkill(skillContent, agentDir, flags.force)
       return
+    }
+
+    // A script or cron job has no agent or CI markers, so it runs in
+    // interactive mode, but nobody is there to answer the question.
+    if (detectCliMode() !== 'interactive' || !isPersonAtTerminal()) {
+      this.failWithoutTarget()
     }
 
     const selectedDir = await this.promptForTarget()
@@ -106,6 +103,39 @@ export default class SkillsInstall extends BaseCommand {
     }
 
     return undefined
+  }
+
+  // The same choice `init` makes when an agent runs it without a target.
+  private resolveDetectedAgent (): string | undefined {
+    if (detectCliMode() !== 'agent') {
+      return undefined
+    }
+
+    const platform = platformForOperator(detectOperator())
+    if (!platform) {
+      return undefined
+    }
+
+    this.logToStderr(`No target given. Using the detected agent: --target ${platform}`)
+    return resolvePlatformTarget(platform)
+  }
+
+  private failWithoutTarget (): never {
+    const flagCol = '--target '.length
+    const maxLen = Math.max(...VALID_TARGETS.map(t => t.length))
+    const descCol = flagCol + maxLen + 2
+    const padTo = (flag: string, arg: string) =>
+      `  ${(flag + ' ' + arg).padEnd(descCol)}`
+
+    this.logToStderr('Non-interactive mode detected. Use one of the following flags:\n')
+    for (const [name, dir] of Object.entries(PLATFORM_TARGETS)) {
+      this.logToStderr(`${padTo('--target', name)}Install to ${dir}/`)
+    }
+    this.logToStderr(`${padTo('--path', '<dir>')}Install to a custom directory`)
+    this.logToStderr(`${padTo('--force', '')}Overwrite existing SKILL.md without confirmation`)
+    this.logToStderr('\nExample: npx checkly skills install --target claude --force\n')
+
+    this.error('No skill was installed. Pass --target or --path to say where it should go.')
   }
 
   private promptForTarget (): Promise<string | undefined> {
