@@ -151,7 +151,7 @@ describe('checks get --include-attempts', () => {
 
     expect(process.exitCode).toBe(1)
     expect(ctx.logged).toEqual([])
-    expect(ctx.style.longError).toHaveBeenCalledWith('Failed to get check details.', error)
+    expect(ctx.style.longError).toHaveBeenCalledWith('Failed to get check details.', error, { hint: undefined })
   })
 
   it('viewing an attempt with no other attempts shows only the final hint', async () => {

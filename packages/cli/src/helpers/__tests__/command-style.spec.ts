@@ -51,6 +51,26 @@ describe('CommandStyle.longError', () => {
     }])
   })
 
+  it('prefers a given hint, and keeps a command in it on one line', () => {
+    const command = `npx checkly checks list --search '${'long name '.repeat(12)}'`
+    const { style, errLines } = createStyle('Searched account "Acme" (acc-1).')
+    style.longError('Failed to get check details.', notFound(), { hint: `To find the ID, run:\n${command}` })
+
+    expect(errLines().join('\n')).toContain(`  To find the ID, run:\n  ${command}`)
+    expect(errLines().join('\n')).not.toContain('Searched account')
+  })
+
+  it('adds a given hint to the JSON envelope without the searched account', () => {
+    const { style, lines } = createStyle('Searched account "Acme" (acc-1).', 'json')
+    style.longError('Failed to get check details.', notFound(), { hint: 'Search by name.' })
+
+    expect(lines().map(line => JSON.parse(line))).toEqual([{
+      error: 'Failed to get check details.',
+      detail: 'No such test session.',
+      hint: 'Search by name.',
+    }])
+  })
+
   it('adds a given code to the JSON envelope', () => {
     const { style, lines } = createStyle(undefined, 'json')
     style.longError('Rocky AI is disabled for this account.', 'Enable it.', { code: 'ERR_ROCKY_AI_DISABLED' })

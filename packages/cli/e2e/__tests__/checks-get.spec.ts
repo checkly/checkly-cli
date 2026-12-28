@@ -43,7 +43,7 @@ describe('checkly checks get', { timeout: 45_000 }, () => {
     expect(stdout).toContain('| Field | Value |')
   })
 
-  it('points from a name in place of the ID to a search that finds the check', async () => {
+  it('points from a name in place of the ID to the search', async () => {
     // One word of the name, so that no shell on the way has anything to quote.
     const word = checkName.match(/[a-z0-9]{3,}/i)?.[0] ?? checkName
 
@@ -55,7 +55,10 @@ describe('checkly checks get', { timeout: 45_000 }, () => {
     })
 
     const { stdout } = await runCheckly(fixt, ['checks', 'list', '--search', word, '--output', 'json', '--limit', '1'])
-    expect(JSON.parse(stdout).data[0].name.toLowerCase()).toContain(word.toLowerCase())
+    // Another run on the account may have deleted the check since.
+    for (const { name } of JSON.parse(stdout).data) {
+      expect(name.toLowerCase()).toContain(word.toLowerCase())
+    }
   })
 
   it('should fail for nonexistent check ID', async () => {
