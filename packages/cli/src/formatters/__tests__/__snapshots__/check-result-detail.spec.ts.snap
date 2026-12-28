@@ -5,7 +5,7 @@ exports[`formatResultDetail > API check result > renders markdown output > api-r
 
 | Field | Value |
 | --- | --- |
-| Status | passing |
+| Status | passed |
 | Location | eu-west-1 |
 | Response time | 245ms |
 | Started | 2025-06-15T12:00:00.000Z |
@@ -42,7 +42,7 @@ exports[`formatResultDetail > API check result > renders markdown output > api-r
 exports[`formatResultDetail > API check result > renders terminal output > api-result-detail-terminal 1`] = `
 "My API Check
 
-Status:         passing
+Status:         passed
 Location:       eu-west-1
 Response time:  245ms
 Started:        2025-06-15 12:00:00 UTC
@@ -83,7 +83,7 @@ ASSERTIONS
 exports[`formatResultDetail > API check result with requestError and jobLog > renders terminal snapshot > api-result-with-error-terminal 1`] = `
 "My API Check
 
-Status:         error
+Status:         failed
 Location:       eu-west-1
 Response time:  245ms
 Started:        2025-06-15 12:00:00 UTC
@@ -121,7 +121,7 @@ exports[`formatResultDetail > Browser check result > renders markdown output > b
 
 | Field | Value |
 | --- | --- |
-| Status | failing |
+| Status | failed |
 | Location | us-east-1 |
 | Response time | 5.20s |
 | Started | 2025-06-15T12:00:00.000Z |
@@ -148,7 +148,7 @@ exports[`formatResultDetail > Browser check result > renders markdown output > b
 exports[`formatResultDetail > Browser check result > renders terminal output > browser-result-detail-terminal 1`] = `
 "Failing Browser Check
 
-Status:         failing
+Status:         failed
 Location:       us-east-1
 Response time:  5.20s
 Started:        2025-06-15 12:00:00 UTC
@@ -184,7 +184,7 @@ ASSETS
 exports[`formatResultDetail > Multi-step check result > renders terminal output > multistep-result-detail-terminal 1`] = `
 "Multi-Step Checkout Flow
 
-Status:         error
+Status:         failed
 Location:       ap-southeast-1
 Response time:  8.00s
 Started:        2025-06-15 12:00:00 UTC
@@ -216,7 +216,7 @@ exports[`formatResultDetail > SSL check result > renders markdown snapshot > ssl
 
 | Field | Value |
 | --- | --- |
-| Status | failing |
+| Status | failed |
 | Location | eu-west-1 |
 | Response time | 48ms |
 | Started | 2025-06-15T12:00:00.000Z |
@@ -264,7 +264,7 @@ exports[`formatResultDetail > SSL check result > renders markdown snapshot > ssl
 exports[`formatResultDetail > SSL check result > renders terminal snapshot > ssl-result-detail-terminal 1`] = `
 "SSL certificate expiry
 
-Status:         failing
+Status:         failed
 Location:       eu-west-1
 Response time:  48ms
 Started:        2025-06-15 12:00:00 UTC
@@ -315,7 +315,7 @@ exports[`formatResultDetail > Traceroute check result > renders markdown snapsho
 
 | Field | Value |
 | --- | --- |
-| Status | failing |
+| Status | failed |
 | Location | eu-west-1 |
 | Response time | 1.00s |
 | Started | 2025-06-15T12:00:00.000Z |
@@ -343,7 +343,7 @@ exports[`formatResultDetail > Traceroute check result > renders markdown snapsho
 exports[`formatResultDetail > Traceroute check result > renders terminal snapshot > traceroute-result-detail-terminal 1`] = `
 "Traceroute to unreachable host
 
-Status:         failing
+Status:         failed
 Location:       eu-west-1
 Response time:  1.00s
 Started:        2025-06-15 12:00:00 UTC
@@ -378,7 +378,7 @@ exports[`formatResultDetail > gRPC check result > renders markdown snapshot > gr
 
 | Field | Value |
 | --- | --- |
-| Status | failing |
+| Status | failed |
 | Location | eu-west-1 |
 | Response time | 90ms |
 | Started | 2025-06-15T12:00:00.000Z |
@@ -408,7 +408,7 @@ exports[`formatResultDetail > gRPC check result > renders markdown snapshot > gr
 exports[`formatResultDetail > gRPC check result > renders terminal snapshot > grpc-result-detail-terminal 1`] = `
 "gRPC health probe
 
-Status:         failing
+Status:         failed
 Location:       eu-west-1
 Response time:  90ms
 Started:        2025-06-15 12:00:00 UTC
@@ -442,7 +442,7 @@ exports[`formatResultDetail > why a result failed > Playwright check suite > ren
 
 | Field | Value |
 | --- | --- |
-| Status | failing |
+| Status | failed |
 | Location | eu-west-1 |
 | Response time | 50ms |
 | Started | 2025-06-15T12:00:00.000Z |
@@ -475,7 +475,7 @@ Received: 2
 exports[`formatResultDetail > why a result failed > Playwright check suite > renders each error once, with its test > playwright-result-detail-terminal 1`] = `
 "Heartbeat Check
 
-Status:         failing
+Status:         failed
 Location:       eu-west-1
 Response time:  50ms
 Started:        2025-06-15 12:00:00 UTC

@@ -198,50 +198,23 @@ describe('formatDate', () => {
 })
 
 describe('resolveResultStatus', () => {
-  it('returns error for hasErrors', () => {
-    const result = { hasErrors: true, hasFailures: false, isDegraded: false }
-    expect(resolveResultStatus(result, 'md')).toBe('error')
-    expect(stripAnsi(resolveResultStatus(result, 'terminal'))).toBe('error')
-  })
+  const passed = { hasErrors: false, hasFailures: false, isDegraded: false }
 
-  it('returns failing for hasFailures', () => {
-    const result = { hasErrors: false, hasFailures: true, isDegraded: false }
-    expect(resolveResultStatus(result, 'md')).toBe('failing')
-    expect(stripAnsi(resolveResultStatus(result, 'terminal'))).toBe('failing')
-  })
-
-  it('returns degraded for isDegraded', () => {
-    const result = { hasErrors: false, hasFailures: false, isDegraded: true }
-    expect(resolveResultStatus(result, 'md')).toBe('degraded')
-    expect(stripAnsi(resolveResultStatus(result, 'terminal'))).toBe('degraded')
-  })
-
-  it('returns passing when all false', () => {
-    const result = { hasErrors: false, hasFailures: false, isDegraded: false }
-    expect(resolveResultStatus(result, 'md')).toBe('passing')
-    expect(stripAnsi(resolveResultStatus(result, 'terminal'))).toBe('passing')
-  })
-
-  it('returns plain labels in terminal format', () => {
-    const passing = resolveResultStatus({ hasErrors: false, hasFailures: false, isDegraded: false }, 'terminal')
-    const failing = resolveResultStatus({ hasErrors: false, hasFailures: true, isDegraded: false }, 'terminal')
-    expect(stripAnsi(passing)).toBe('passing')
-    expect(stripAnsi(failing)).toBe('failing')
-  })
-
-  it('hasErrors takes precedence over hasFailures and isDegraded', () => {
-    const result = { hasErrors: true, hasFailures: true, isDegraded: true }
-    expect(resolveResultStatus(result, 'md')).toBe('error')
-  })
-
-  it('hasFailures takes precedence over isDegraded', () => {
-    const result = { hasErrors: false, hasFailures: true, isDegraded: true }
-    expect(resolveResultStatus(result, 'md')).toBe('failing')
-  })
-
-  it('resolves passing when isDegraded is null', () => {
-    const result = { hasErrors: false, hasFailures: false, isDegraded: null }
-    expect(resolveResultStatus(result, 'md')).toBe('passing')
+  it.each([
+    ['passed', {}],
+    ['degraded', { isDegraded: true }],
+    ['failed', { hasFailures: true }],
+    ['failed', { hasErrors: true }],
+    ['failed', { hasFailures: true, isDegraded: true }],
+    ['failed', { hasFailures: true, status: 'FAILED' as const }],
+    ['cancelled', { isCancelled: true }],
+    ['cancelled', { isCancelled: true, hasFailures: true }],
+    ['cancelled', { status: 'CANCELLED' as const }],
+    ['running', { status: 'RUNNING' as const }],
+  ])('returns %s for %j', (status, flags) => {
+    const result = { ...passed, ...flags }
+    expect(resolveResultStatus(result, 'md')).toBe(status)
+    expect(stripAnsi(resolveResultStatus(result, 'terminal'))).toBe(status)
   })
 })
 

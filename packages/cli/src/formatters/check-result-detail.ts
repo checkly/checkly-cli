@@ -20,6 +20,7 @@ import {
   type ColumnDef,
   formatMs,
   formatDate,
+  getResultStatus,
   resolveResultStatus,
   heading,
   escapeMdCell,
@@ -31,7 +32,6 @@ import {
   sliceText,
 } from './render.js'
 import { assertionSymbols, type AssertionLike, formatAssertionLine } from './assertion-line.js'
-import { formatStatus } from './test-sessions.js'
 
 // --- Helpers ---
 
@@ -89,6 +89,7 @@ interface AttemptRow {
 export function extractResultErrorSummary (result: CheckResult): string {
   const raw = firstErrorMessage(result) || failureReason(result)
   if (raw) return raw
+  if (isUnfinished(result)) return ''
   if (result.hasErrors) return 'error'
   if (result.hasFailures) return 'failed'
   return ''
@@ -157,7 +158,8 @@ function hasUnclearAssertions (result: CheckResult): boolean {
 }
 
 function isUnfinished (result: CheckResult): boolean {
-  return !!result.isCancelled || result.status === 'RUNNING' || result.status === 'CANCELLED'
+  const status = getResultStatus(result)
+  return status === 'running' || status === 'cancelled'
 }
 
 function reasonPhrase (statusText: string | null | undefined): string {
@@ -236,9 +238,7 @@ function mdErrorCell (result: CheckResult): string {
 export const resultDetailFields: DetailField<CheckResult>[] = [
   {
     label: 'Status',
-    value: (r, fmt) => isUnfinished(r)
-      ? formatStatus(r.status === 'RUNNING' ? 'RUNNING' : 'CANCELLED', fmt)
-      : resolveResultStatus(r, fmt),
+    value: (r, fmt) => resolveResultStatus(r, fmt),
   },
   { label: 'Reason', value: r => failureReason(r) },
   { label: 'Location', value: r => r.runLocation },

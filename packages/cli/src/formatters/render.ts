@@ -1,5 +1,6 @@
 import chalk from 'chalk'
 import stringWidth from 'string-width'
+import type { TestSessionStatus } from '../rest/test-sessions.js'
 import { shellQuote } from '../services/shell.js'
 
 export type OutputFormat = 'terminal' | 'md'
@@ -95,15 +96,40 @@ export function formatDate (dateStr: string | null | undefined, format: OutputFo
   return d.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC')
 }
 
-export function resolveResultStatus (
-  result: { hasErrors: boolean, hasFailures: boolean, isDegraded: boolean | null },
-  format: OutputFormat,
-): string {
-  const label = result.hasErrors ? 'error' : result.hasFailures ? 'failing' : result.isDegraded ? 'degraded' : 'passing'
-  if (format === 'md') return label
-  if (label === 'error' || label === 'failing') return chalk.red(label)
-  if (label === 'degraded') return chalk.yellow(label)
-  return chalk.green(label)
+export interface ResultStatusFlags {
+  hasErrors: boolean
+  hasFailures: boolean
+  isDegraded: boolean | null
+  isCancelled?: boolean | null
+  // Only on a test session result.
+  status?: TestSessionStatus
+}
+
+export type ResultStatus = 'running' | 'cancelled' | 'failed' | 'degraded' | 'passed'
+
+/** The status of one result, in the words that the Checkly app and test sessions use. */
+export function getResultStatus (result: ResultStatusFlags): ResultStatus {
+  if (result.status === 'RUNNING') return 'running'
+  // Before the failure: a cancelled result can have failed too.
+  if (result.isCancelled || result.status === 'CANCELLED') return 'cancelled'
+  if (result.hasErrors || result.hasFailures) return 'failed'
+  return result.isDegraded ? 'degraded' : 'passed'
+}
+
+export function resolveResultStatus (result: ResultStatusFlags, format: OutputFormat): string {
+  const status = getResultStatus(result)
+  if (format === 'md') return status
+  switch (status) {
+    case 'failed':
+      return chalk.red(status)
+    case 'degraded':
+    case 'running':
+      return chalk.yellow(status)
+    case 'cancelled':
+      return chalk.dim(status)
+    case 'passed':
+      return chalk.green(status)
+  }
 }
 
 /** The start of the text, without leaving half of a surrogate pair (as in emoji) at the end. */

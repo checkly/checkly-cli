@@ -35,7 +35,7 @@ import { formatAnalyticsSection } from '../../formatters/analytics.js'
 // check details, status, analytics, error groups, and results, so a generic
 // `--fields` would be ambiguous.
 const RECENT_RESULTS_FIELDS: CheckResultField[] = [
-  'id', 'startedAt', 'runLocation', 'hasErrors', 'hasFailures', 'isDegraded', 'responseTime',
+  'id', 'startedAt', 'runLocation', 'hasErrors', 'hasFailures', 'isDegraded', 'isCancelled', 'responseTime',
 ]
 
 const DEFAULT_RESULTS_LIMIT = 10

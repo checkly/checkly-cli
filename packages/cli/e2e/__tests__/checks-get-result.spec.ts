@@ -1,5 +1,7 @@
 import path from 'node:path'
 
+import axios from 'axios'
+import config from 'config'
 import { ExecaError } from 'execa'
 import * as uuid from 'uuid'
 import { describe, expect, beforeAll, afterAll, it } from 'vitest'
@@ -30,6 +32,30 @@ describe('failed check results', { timeout: 60_000 }, () => {
     return (await runCheckly(fixt, args, { env })).stdout
   }
 
+  // Runs the slow check and cancels it. A cancel only reaches a run that has started, so it is repeated.
+  async function runCancelled (): Promise<void> {
+    const args = ['checks', 'run', '--tags', `${env.EXECUTION_ID}-cancelled`, '--detach', '--output', 'json']
+    const { stdout } = await runCheckly(fixt, args, { env, timeout: 60_000 })
+    const { checkSessionId } = JSON.parse(stdout).sessions[0]
+    const api = axios.create({
+      baseURL: config.get<string>('baseURL'),
+      headers: {
+        'x-checkly-account': config.get<string>('accountId'),
+        'Authorization': `Bearer ${config.get<string>('apiKey')}`,
+      },
+    })
+    while (true) {
+      const { data: session } = await api.get(`/v2/check-sessions/${checkSessionId}`)
+      if (session.stoppedAt) {
+        expect(session.status).toBe('CANCELLED')
+        results.set('playwright-cancelled', session.results[0])
+        return
+      }
+      if (session.status === 'PROGRESS') await api.post(`/v1/check-sessions/${checkSessionId}/cancel`, {})
+      await new Promise(resolve => setTimeout(resolve, 5_000))
+    }
+  }
+
   beforeAll(async () => {
     fixt = await FixtureSandbox.create({
       source: path.join(__dirname, 'fixtures', 'failing-checks-project'),
@@ -40,6 +66,7 @@ describe('failed check results', { timeout: 60_000 }, () => {
     const [checkRun, trigger] = await Promise.all([
       runFailing(['checks', 'run', '--tags', env.EXECUTION_ID, '--output', 'json']),
       runFailing(['trigger', '--tags', env.EXECUTION_ID, '--record']),
+      runCancelled(),
     ])
     for (const session of JSON.parse(checkRun).sessions) {
       const result = session.results[0]
@@ -63,6 +90,16 @@ describe('failed check results', { timeout: 60_000 }, () => {
     expect(stdout).toContain('✔ status code is less than target "500". Received: 200.')
     // The API has no received value for a length, only the error.
     expect(stdout).toMatch(/✖ JSON body property "\$\.length" equals target "0"\. Expected \d+ to be equal to 0/)
+  })
+
+  it.each(['detail', 'md'])('names the status in the words of Checkly (%s)', async output => {
+    const status = (label: string) => output === 'md' ? `| Status | ${label} |` : new RegExp(`Status:\\s+${label}\\n`)
+    for (const [name, label] of [['api-assertion', 'failed'], ['playwright-cancelled', 'cancelled']]) {
+      expect(await checkResult(name, output)).toMatch(status(label))
+      const args = ['checks', 'get', results.get(name)!.checkId, '--output', output]
+      const { stdout } = await runCheckly(fixt, args, { env })
+      expect(stdout.slice(stdout.search(/recent results/i))).toContain(label)
+    }
   })
 
   it.each(['detail', 'md'])('names the status code of a URL monitor (%s)', async output => {

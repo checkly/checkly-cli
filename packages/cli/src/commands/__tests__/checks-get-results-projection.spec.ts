@@ -16,7 +16,9 @@ import { createCommandContext as createSharedCommandContext } from './helpers/co
 // The fixed, internal projection the recent-results table needs. Exactly the
 // fields formatResults() and resolveResultStatus() read — kept in sync with
 // RECENT_RESULTS_FIELDS in checks/get.ts.
-const EXPECTED_FIELDS = ['id', 'startedAt', 'runLocation', 'hasErrors', 'hasFailures', 'isDegraded', 'responseTime']
+const EXPECTED_FIELDS = [
+  'id', 'startedAt', 'runLocation', 'hasErrors', 'hasFailures', 'isDegraded', 'isCancelled', 'responseTime',
+]
 
 function makeCheck () {
   return {

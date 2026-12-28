@@ -60,3 +60,12 @@ new PlaywrightCheck('playwright-suite', {
   playwrightConfigPath: './playwright.config.ts',
   engine: Engine.node('22'),
 })
+
+// With a tag of its own, as the test cancels its run.
+new PlaywrightCheck('playwright-cancelled', {
+  ...common,
+  tags: [`${process.env.EXECUTION_ID!}-cancelled`],
+  name: 'playwright-cancelled',
+  playwrightConfigPath: './playwright.slow.config.ts',
+  engine: Engine.node('22'),
+})

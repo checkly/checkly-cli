@@ -287,7 +287,7 @@ describe('formatResultDetail', () => {
 
     it('keeps the outcome of a finished test session result', () => {
       const result = formatResultDetail({ ...apiCheckResult, status: 'FAILED', hasErrors: true }, 'md')
-      expect(result).toContain('| Status | error |')
+      expect(result).toContain('| Status | failed |')
     })
   })
 
@@ -402,6 +402,10 @@ describe('formatResultDetail', () => {
       it('returns an empty string for a clean result', () => {
         expect(extractResultErrorSummary(baseRow({}))).toBe('')
       })
+
+      it('does not call a cancelled result failed', () => {
+        expect(extractResultErrorSummary(baseRow({ isCancelled: true, hasFailures: true }))).toBe('')
+      })
     })
 
     describe('formatAttemptsSection', () => {
@@ -436,8 +440,8 @@ describe('formatResultDetail', () => {
         expect(out).toContain('1')
         expect(out).toContain('2')
         expect(out).toContain('3 (FINAL)')
-        expect(out).toContain('failing')
-        expect(out).toContain('passing')
+        expect(out).toContain('failed')
+        expect(out).toContain('passed')
         expect(out).toContain('Timeout 30000ms exceeded')
         expect(out).toContain('eu-west-1')
       })
@@ -450,6 +454,12 @@ describe('formatResultDetail', () => {
         expect(out).toContain('—')
       })
 
+      it.each(['terminal', 'md'] as const)('marks a cancelled attempt (%s)', format => {
+        const out = stripAnsi(formatAttemptsSection([baseRow({ isCancelled: true, hasFailures: true })], format))
+        expect(out).toContain('cancelled')
+        expect(out).not.toMatch(/passed|failed/)
+      })
+
       it('returns an empty string for no attempts', () => {
         expect(formatAttemptsSection([], 'terminal')).toBe('')
       })
@@ -460,7 +470,7 @@ describe('formatResultDetail', () => {
     it('renders only top-level fields in terminal', () => {
       const result = stripAnsi(formatResultDetail(minimalCheckResult, 'terminal'))
       expect(result).toContain('Heartbeat Check')
-      expect(result).toContain('passing')
+      expect(result).toContain('passed')
       expect(result).toContain('eu-west-1')
       expect(result).toContain('50ms')
       expect(result).not.toContain('REQUEST')
@@ -471,7 +481,7 @@ describe('formatResultDetail', () => {
     it('renders only top-level fields in markdown', () => {
       const result = formatResultDetail(minimalCheckResult, 'md')
       expect(result).toContain('# Heartbeat Check')
-      expect(result).toContain('passing')
+      expect(result).toContain('passed')
       expect(result).not.toContain('## Request')
       expect(result).not.toContain('## Browser')
     })

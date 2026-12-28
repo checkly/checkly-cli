@@ -51,7 +51,8 @@ npx checkly checks get <check-id> --result <result-id>
 npx checkly checks get <check-id> --result <result-id> --output json
 ```
 
-A failed result says why: failed assertions are marked with `✖` and show the received value, a
+The status of a result is `passed`, `degraded`, `failed`, `cancelled` or `running`, as in the Checkly
+app. A failed result says why: failed assertions are marked with `✖` and show the received value, a
 Playwright check suite lists its errors by test, and `Reason` gives the status code or an exceeded
 response time limit. When it gives no reason, as for TCP, DNS and ICMP monitors, follow the
 `View error` command it prints.
