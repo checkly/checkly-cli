@@ -391,6 +391,124 @@ describe('deploy confirmation flow', () => {
     })
   })
 
+  const PRUNED_SUBSCRIPTION: DiffEntry = {
+    type: 'alert-channel-subscription',
+    logicalId: 'sub',
+    action: 'DELETE',
+    origin: 'unmanaged',
+    foldedInto: { type: 'check', logicalId: 'chk' },
+  }
+
+  const PRUNED_LOCATION: DiffEntry = { ...PRUNED_SUBSCRIPTION, type: 'private-location-check-assignment' }
+
+  describe('classification of the envelope', () => {
+    async function destructive (given: Record<string, unknown> = {}): Promise<boolean> {
+      const ctx = createCommandContext(given)
+      await expect(Deploy.prototype.run.call(ctx as any)).rejects.toThrow(/^EXIT_/)
+      return JSON.parse(ctx.logged[ctx.logged.length - 1]).classification.destructive
+    }
+
+    it('is destructive when the plan deletes a resource', async () => {
+      planResolves([CHANGED, DELETED])
+      expect(await destructive()).toBe(true)
+      expect(await destructive({ 'dry-run': true })).toBe(true)
+    })
+
+    it('is not destructive when the plan deletes nothing', async () => {
+      planResolves([CHANGED])
+      expect(await destructive()).toBe(false)
+    })
+
+    it('is not destructive when removed resources are kept', async () => {
+      planResolves([CHANGED, { ...DELETED, action: 'DETACH' }])
+      expect(await destructive({ 'preserve-resources': true })).toBe(false)
+    })
+
+    it('is not destructive when the plan only removes a reference', async () => {
+      planResolves([CHANGED, {
+        type: 'alert-channel', logicalId: 'alert-channel-5', physicalId: 5, action: 'DELETE', member: false,
+      }])
+      expect(await destructive()).toBe(false)
+    })
+
+    it('is destructive when a pruning deploy deletes an alert channel subscription', async () => {
+      planResolves([CHANGED, PRUNED_SUBSCRIPTION])
+      expect(await destructive({ 'prune-unmanaged-relations': true })).toBe(true)
+    })
+
+    it('is not destructive when the plan removes a private location assignment', async () => {
+      planResolves([CHANGED, PRUNED_LOCATION])
+      expect(await destructive()).toBe(false)
+    })
+
+    it('follows what the dry run found when there is no plan', async () => {
+      vi.mocked(api.projects.deploy).mockResolvedValueOnce({ data: { project: {} as any, diff: [DELETED] } })
+      expect(await destructive({ plan: false })).toBe(true)
+
+      vi.mocked(api.projects.deploy).mockResolvedValueOnce({ data: { project: {} as any, diff: [] } })
+      expect(await destructive({ plan: false })).toBe(false)
+    })
+  })
+
+  describe('deletions named after the deploy', () => {
+    async function printedBy (diff: DiffEntry[], given: Record<string, unknown> = {}): Promise<string> {
+      planResolves([CHANGED, DELETED])
+      vi.mocked(api.projects.deploy).mockResolvedValue({ data: { project: {} as any, diff } })
+      const ctx = createCommandContext({ force: true, ...given })
+      await Deploy.prototype.run.call(ctx as any)
+      return ctx.logged.join('\n')
+    }
+
+    it('names every deleted resource of a forced deploy, before the outcome', async () => {
+      const channel: DiffEntry = { type: 'alert-channel', logicalId: 'old-channel', physicalId: 8, action: 'DELETE' }
+      expect(await printedBy([CHANGED, DELETED, channel])).toMatch(new RegExp([
+        'Permanently deleted 2 resources removed from code, losing any run history:',
+        '  - AlertChannel: old-channel',
+        '  - Check: gone',
+        'Successfully deployed project',
+      ].join('\n')))
+    })
+
+    it('names them for a forced deploy without a plan', async () => {
+      expect(await printedBy([DELETED], { plan: false })).toContain(
+        'Permanently deleted 1 resource removed from code, losing any run history:\n  - Check: gone\n',
+      )
+    })
+
+    it('names the ones of the plan it made again after the account changed', async () => {
+      planResolves([CHANGED])
+      vi.mocked(api.projects.deploy)
+        .mockRejectedValueOnce(new ProjectPlanStaleError('The plan is stale.', []))
+        .mockResolvedValueOnce({ data: { project: {} as any, diff: [DELETED] } })
+      const ctx = createCommandContext({ force: true })
+      await Deploy.prototype.run.call(ctx as any)
+      expect(ctx.logged.join('\n')).toContain('  - Check: gone\n')
+    })
+
+    it('names the check a pruned alert channel subscription was deleted from', async () => {
+      const printed = await printedBy([CHANGED, PRUNED_SUBSCRIPTION], { 'prune-unmanaged-relations': true })
+      expect(printed).toContain('Deleted 1 alert channel subscription not managed by this project, from:\n'
+        + '  - Check: chk\n')
+      expect(printed).not.toContain('removed from code')
+    })
+
+    it('says nothing when nothing was deleted', async () => {
+      const kept: DiffEntry[] = [
+        CHANGED,
+        { ...DELETED, action: 'DETACH' },
+        PRUNED_LOCATION,
+        { type: 'alert-channel', logicalId: 'alert-channel-5', physicalId: 5, action: 'DELETE', member: false },
+      ]
+      expect((await printedBy(kept)).toLowerCase()).not.toContain('deleted')
+    })
+
+    it('leaves them to the list --output prints', async () => {
+      const printed = await printedBy([DELETED], { output: true })
+      expect(printed).toContain('permanently deleted, run history lost')
+      expect(printed).not.toContain('removed from code')
+    })
+  })
+
   it('leaves the resources\' full state out of the envelope', async () => {
     planResolves()
     const ctx = createCommandContext()

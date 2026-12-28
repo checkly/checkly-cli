@@ -46,6 +46,8 @@ import {
   type DriftedResource,
   driftLines,
   findDeployDrift,
+  isPrunedPrivateLocation,
+  isPrunedRelation,
   planChangeLines,
   planHasNoChanges,
   reducePlanForAgent,
@@ -567,11 +569,6 @@ export default class Deploy extends AuthCommand {
       const { title, checks, fix } = strandedReport(stranded, project, { codeUpdate })
       this.style.longError(`${title} Nothing was deployed.`, [...checks.map(line => `- ${line}`), '', fix].join('\n'))
     }
-    const classification = {
-      readOnly: Deploy.readOnly,
-      destructive: Deploy.destructive,
-      idempotent: Deploy.idempotent,
-    }
     // Ask Checkly what this payload would change. Writes nothing, and needs no
     // upload: the payload describes the code bundle and every snapshot by
     // content hash.
@@ -864,6 +861,10 @@ export default class Deploy extends AuthCommand {
     // forced run without a plan), so nothing is known about them.
     const knownDiff = plan?.diff ?? fallbackDiff?.diff
     const deletions = knownDiff !== undefined ? collectDeletions(knownDiff) : undefined
+    // Unmanaged alert channel subscriptions are deleted only when the run asks
+    // for it, but then they are gone as well.
+    const deletesAnything = (deletions?.length ?? 0) > 0
+      || (knownDiff !== undefined && collectPrunedSubscriptions(knownDiff).length > 0)
 
     // What the deploy does as a whole, worded as the confirmation prompt words
     // it. The plan's own lines follow these. The scheduling threshold is left
@@ -973,7 +974,13 @@ export default class Deploy extends AuthCommand {
         // deploys the plan that was shown here and refuses a different one.
         flags: plan !== undefined ? { ...flags, 'plan-token': plan.planToken } : flags,
         flagMetadata: metadata.flags,
-        classification,
+        // The command as such is not destructive, but this deploy is when it
+        // deletes something.
+        classification: {
+          readOnly: Deploy.readOnly,
+          destructive: Deploy.destructive || deletesAnything,
+          idempotent: Deploy.idempotent,
+        },
         ...plan !== undefined
           ? {
               preview: {
@@ -1065,6 +1072,13 @@ export default class Deploy extends AuthCommand {
             : undefined,
           sources,
         }))
+      }
+      // --output lists the deletions with everything else. Any other run names
+      // them here: a deletion cannot be undone, and a forced run showed no plan.
+      // Read off what the deploy answered, which is what was in fact deleted.
+      const deleted = output ? [] : deletedLines(data.diff)
+      if (deleted.length > 0) {
+        this.log(deleted.join('\n'))
       }
       await setTimeout(500)
       // The checks Checkly marked with whether it scheduled them; none from an
@@ -1236,6 +1250,36 @@ function collectDeletions (diff: DiffEntry[]): Array<{ resourceType: string, log
     .sort((a, b) =>
       a.resourceType.localeCompare(b.resourceType) || a.logicalId.localeCompare(b.logicalId),
     )
+}
+
+/** The alert channel subscriptions the project does not manage that a pruning deploy deletes. */
+function collectPrunedSubscriptions (diff: DiffEntry[]): DiffEntry[] {
+  return diff.filter(entry => isPrunedRelation(entry) && !isPrunedPrivateLocation(entry))
+}
+
+/** What a finished deploy deleted, as its outcome names it: a heading and one line per deletion, or nothing. */
+function deletedLines (diff: DiffEntry[]): string[] {
+  const named = (type: string, logicalId: string) => `  - ${PRETTY_RESOURCE_TYPES[type] ?? type}: ${logicalId}`
+  const resources = collectDeletions(diff)
+  const subscriptions = collectPrunedSubscriptions(diff)
+  const lines: string[] = []
+  if (resources.length > 0) {
+    lines.push(
+      `Permanently deleted ${resources.length} ${resources.length === 1 ? 'resource' : 'resources'} `
+      + 'removed from code, losing any run history:',
+      ...resources.map(({ resourceType, logicalId }) => named(resourceType, logicalId)),
+    )
+  }
+  if (subscriptions.length > 0) {
+    lines.push(
+      `Deleted ${subscriptions.length} alert channel ${subscriptions.length === 1 ? 'subscription' : 'subscriptions'} `
+      + 'not managed by this project, from:',
+      // The check or group it hung off says more than the subscription's own id.
+      ...subscriptions.map(({ type, logicalId, foldedInto }) =>
+        named(foldedInto?.type ?? type, foldedInto?.logicalId ?? logicalId)),
+    )
+  }
+  return lines
 }
 
 function countBy<T> (items: T[], key: (item: T) => string): Record<string, number> {
