@@ -4,7 +4,7 @@ Open incidents and lead customer communications via status pages.
 
 ## Confirmation Protocol
 
-Write commands (`incidents create`, `incidents update`, `incidents resolve`, `deploy`, `pull`, `destroy`, `import commit`, `import cancel`) require confirmation before executing. When the CLI detects an agent environment, it returns a JSON envelope with exit code 3 instead of executing:
+Write commands (`incidents create`, `incidents update`, `incidents resolve`, `deploy`, `pull`, `destroy`, `import commit`, `import cancel`, and `checks run` without `--tags` or `--check-id`) require confirmation before executing. When the CLI detects an agent environment, it returns a JSON envelope with exit code 3 instead of executing:
 
 ```json
 {

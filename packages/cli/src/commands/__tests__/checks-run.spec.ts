@@ -297,14 +297,14 @@ describe('checks run command', () => {
       expect(api.checkSessions.trigger).toHaveBeenCalledTimes(runs)
     })
 
-    it('says so when it is a single check', async () => {
+    it('counts a single check', async () => {
       vi.mocked(detectCliMode).mockReturnValue('agent')
       vi.mocked(api.checks.fetchAll).mockResolvedValue(accountChecks.slice(2))
       const ctx = createCommandContext(defaultFlags())
 
       await expect(ChecksRun.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_3')
 
-      expect(JSON.parse(ctx.logged[0]).changes[0]).toBe('Run the only active check in account "Acme" now')
+      expect(JSON.parse(ctx.logged[0]).changes[0]).toBe('Run 1 active check in account "Acme" now')
     })
 
     it.each([
@@ -344,7 +344,7 @@ describe('checks run command', () => {
 
       await expect(ChecksRun.prototype.run.call(ctx as any)).rejects.toThrow('EXIT_1')
 
-      expect(ctx.style.longError).toHaveBeenCalledWith('Failed to count the checks to run.', error)
+      expect(ctx.style.longError).toHaveBeenCalledWith(expect.stringContaining('Nothing was started.'), error)
       expect(api.checkSessions.trigger).not.toHaveBeenCalled()
     })
   })

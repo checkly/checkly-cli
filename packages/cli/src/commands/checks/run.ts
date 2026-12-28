@@ -18,7 +18,7 @@ import type { OutputFormat } from '../../formatters/render.js'
 
 const DEFAULT_TIMEOUT_SECONDS = 600
 const COMPLETION_CONCURRENCY = 10
-// Retired: Checkly still lists these checks, but no longer runs them.
+// Retired: Checkly still lists these checks, but as a rule no longer runs them.
 const RETIRED_CHECK_TYPE = 'AGENTIC'
 
 async function mapWithConcurrency<T, R> (
@@ -74,7 +74,8 @@ export default class ChecksRun extends AuthCommand {
   static destructive = false
   static idempotent = false
   static description = 'Run deployed checks now using their configured locations and alerting rules.'
-    + ' Without --tags or --check-id, runs every active check in the account, after a confirmation.'
+    + ' Without --tags or --check-id, runs every active check in the account. Asks first'
+    + ' in a terminal and when an agent runs it, but not in CI.'
 
   static flags = {
     'tags': Flags.string({
@@ -215,7 +216,11 @@ export default class ChecksRun extends AuthCommand {
     try {
       count = await countRunnableChecks()
     } catch (err: any) {
-      this.style.longError('Failed to count the checks to run.', err)
+      this.style.longError(
+        'Could not count the checks to confirm the run. Nothing was started. Select checks with --tags or --check-id,'
+        + ' or run all of them without a confirmation with --force.',
+        err,
+      )
       return this.exit(1)
     }
 
@@ -224,7 +229,7 @@ export default class ChecksRun extends AuthCommand {
       return
     }
 
-    const checks = count === 1 ? 'the only active check' : `all ${count} active checks`
+    const checks = count === 1 ? '1 active check' : `all ${count} active checks`
     await this.confirmOrAbort({
       command: 'checks run',
       description: 'Run every active check in the account. To run only some, select them with --tags or --check-id',
