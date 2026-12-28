@@ -1,7 +1,10 @@
 import { Flags } from '@oclif/core'
 
 import { AuthCommand } from '../authCommand.js'
-import { outputFlag } from '../../helpers/flags.js'
+import { CheckTypes } from '../../constants.js'
+import { detectCliMode, isPersonAtTerminal } from '../../helpers/cli-mode.js'
+import { forceFlag, outputFlag } from '../../helpers/flags.js'
+import type { FlagMetadata } from '../../helpers/command-preview.js'
 import * as api from '../../rest/api.js'
 import {
   CheckSessionWaitTimeoutError,
@@ -15,6 +18,8 @@ import type { OutputFormat } from '../../formatters/render.js'
 
 const DEFAULT_TIMEOUT_SECONDS = 600
 const COMPLETION_CONCURRENCY = 10
+// Retired: Checkly still lists these checks, but no longer runs them.
+const RETIRED_CHECK_TYPE = 'AGENTIC'
 
 async function mapWithConcurrency<T, R> (
   items: T[],
@@ -35,6 +40,30 @@ async function mapWithConcurrency<T, R> (
   return results
 }
 
+/**
+ * How many checks a run without a selection starts, by the rules of the
+ * trigger endpoint: every active check, except heartbeats, which wait for
+ * pings. A deactivated group deactivates its checks, which the list only
+ * reports with the group settings applied.
+ */
+async function countRunnableChecks (): Promise<number> {
+  const checks = await api.checks.fetchAll({ applyGroupSettings: true })
+  return checks.filter(({ activated, checkType }) => {
+    return activated && checkType !== CheckTypes.HEARTBEAT && checkType !== RETIRED_CHECK_TYPE
+  }).length
+}
+
+/**
+ * Whether to ask before running every check in the account: only when a person
+ * or an agent can answer. CI and unattended scripts carry on, because a run
+ * without a selection is documented to run everything, for example after a
+ * `deploy --no-schedule-on-deploy`, and stopping would break those pipelines.
+ */
+function canAnswer (): boolean {
+  const mode = detectCliMode()
+  return mode === 'agent' || (mode === 'interactive' && isPersonAtTerminal())
+}
+
 function hasFailed (session: CompletedCheckSession): boolean {
   return ['FAILED', 'TIMED_OUT', 'CANCELLED'].includes(session.status)
 }
@@ -45,6 +74,7 @@ export default class ChecksRun extends AuthCommand {
   static destructive = false
   static idempotent = false
   static description = 'Run deployed checks now using their configured locations and alerting rules.'
+    + ' Without --tags or --check-id, runs every active check in the account, after a confirmation.'
 
   static flags = {
     'tags': Flags.string({
@@ -77,11 +107,12 @@ export default class ChecksRun extends AuthCommand {
       default: true,
       allowNo: true,
     }),
+    'force': forceFlag(),
     'output': outputFlag({ default: 'table' }),
   }
 
   async run (): Promise<void> {
-    const { flags } = await this.parse(ChecksRun)
+    const { flags, metadata } = await this.parse(ChecksRun)
     this.style.outputFormat = flags.output
 
     if (flags.timeout < 1) {
@@ -96,6 +127,10 @@ export default class ChecksRun extends AuthCommand {
         matchTags: flags.tags?.map(tags => tags.split(',')),
         checkId: flags['check-id'],
       }
+    }
+
+    if (request.target === undefined && !flags.force && canAnswer()) {
+      await this.confirmRunningEverything(flags, metadata.flags)
     }
 
     let watching = false
@@ -170,5 +205,41 @@ export default class ChecksRun extends AuthCommand {
       this.style.longError('Failed to run checks.', err)
       process.exitCode = 1
     }
+  }
+
+  private async confirmRunningEverything (
+    flags: Record<string, unknown>,
+    flagMetadata: FlagMetadata,
+  ): Promise<void> {
+    let count: number
+    try {
+      count = await countRunnableChecks()
+    } catch (err: any) {
+      this.style.longError('Failed to count the checks to run.', err)
+      return this.exit(1)
+    }
+
+    // Nothing to approve. The trigger reports that no checks match.
+    if (count === 0) {
+      return
+    }
+
+    const checks = count === 1 ? 'the only active check' : `all ${count} active checks`
+    await this.confirmOrAbort({
+      command: 'checks run',
+      description: 'Run every active check in the account. To run only some, select them with --tags or --check-id',
+      changes: [
+        `Run ${checks} in account "${this.account.name}" now`,
+        'Count towards your usage, update check health and send alerts, like scheduled runs',
+      ],
+      flags,
+      flagMetadata,
+      classification: {
+        readOnly: ChecksRun.readOnly,
+        destructive: ChecksRun.destructive,
+        idempotent: ChecksRun.idempotent,
+      },
+      question: `Run ${checks}?`,
+    }, { force: false })
   }
 }
