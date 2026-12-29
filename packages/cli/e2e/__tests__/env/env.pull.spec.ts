@@ -143,17 +143,4 @@ describe('checkly env pull and test --env-file', () => {
     })
     expect(stdout).toContain('1 passed, 1 total')
   }, 180_000)
-
-  // TEMPORARY, to see that the check fails with the file `env pull` wrote before.
-  it('TEMP should fail with the old file', async () => {
-    fs.writeFileSync(fixt.abspath('.envOld'), Object.entries(values)
-      .map(([name, value]) => `${name}=${value.replace(/\n/g, '\\n')}`).join('\n') + '\n')
-    const result = await runCheckly(fixt, ['test', '--env-file', '.envOld'], {
-      timeout: 120_000,
-      env: { PROJECT_LOGICAL_ID: `env-pull-project-${prefix}`, EXPECTED_VALUES: JSON.stringify(values), NO_COLOR: '1' },
-    }).catch(err => err)
-    // eslint-disable-next-line no-console
-    console.log(`OLDFILE exit ${result.exitCode}\n${result.stdout}`)
-    expect(result.stdout).toContain('1 failed, 1 total')
-  }, 180_000)
 })
