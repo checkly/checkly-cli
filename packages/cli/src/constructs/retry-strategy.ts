@@ -195,7 +195,7 @@ export class RetryStrategyBuilder {
     return withBuilderOptions({
       type: 'FIXED',
       ...RetryStrategyBuilder.defaults(options),
-    }, 'FixedRetryStrategyOptions', options)
+    }, options, { builder: 'RetryStrategyBuilder.fixedStrategy()', type: 'FixedRetryStrategyOptions' })
   }
 
   /**
@@ -208,7 +208,7 @@ export class RetryStrategyBuilder {
     return withBuilderOptions({
       type: 'LINEAR',
       ...RetryStrategyBuilder.defaults(options),
-    }, 'LinearRetryStrategyOptions', options)
+    }, options, { builder: 'RetryStrategyBuilder.linearStrategy()', type: 'LinearRetryStrategyOptions' })
   }
 
   /**
@@ -221,7 +221,7 @@ export class RetryStrategyBuilder {
     return withBuilderOptions({
       type: 'EXPONENTIAL',
       ...RetryStrategyBuilder.defaults(options),
-    }, 'ExponentialRetryStrategyOptions', options)
+    }, options, { builder: 'RetryStrategyBuilder.exponentialStrategy()', type: 'ExponentialRetryStrategyOptions' })
   }
 
   /**
@@ -234,7 +234,7 @@ export class RetryStrategyBuilder {
       baseBackoffSeconds,
       sameRegion,
       onlyOn,
-    }, 'SingleRetryRetryStrategyOptions', options)
+    }, options, { builder: 'RetryStrategyBuilder.singleRetry()', type: 'SingleRetryRetryStrategyOptions' })
   }
 
   /**

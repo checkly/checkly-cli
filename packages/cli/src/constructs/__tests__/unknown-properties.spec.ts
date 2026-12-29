@@ -7,8 +7,8 @@ vi.mock('../../rest/api', () => ({
 import * as api from '../../rest/api.js'
 import * as constructs from '../index.js'
 import {
-  ApiCheck, AssertionBuilder, BrowserCheck, CheckGroupV2, Diagnostics, EmailAlertChannel, Frequency,
-  HeartbeatMonitor, MaintenanceWindow, Project, RetryStrategyBuilder, Session,
+  ApiCheck, AssertionBuilder, BrowserCheck, CheckGroupV2, Dashboard, Diagnostics, EmailAlertChannel, Frequency,
+  HeartbeatMonitor, MaintenanceWindow, Project, RetryStrategyBuilder, Session, UrlMonitor,
 } from '../index.js'
 import { Construct } from '../construct.js'
 import { getKnownProperties } from '../internal/known-properties.js'
@@ -84,7 +84,8 @@ describe('unknown properties', () => {
     })
 
     expect(await projectReports()).toEqual([
-      `retryStrategy.maxRetry: Property "retryStrategy.maxRetry" does not exist in ApiCheck, so it may have no effect.`
+      `retryStrategy.maxRetry: Property "retryStrategy.maxRetry" does not exist in `
+      + `RetryStrategyBuilder.linearStrategy(), so it may have no effect.`
       + `\n\nHint: Did you mean "retryStrategy.maxRetries"?`,
     ])
   })
@@ -173,6 +174,8 @@ describe('unknown properties', () => {
       activated: 'false',
     } as any)
 
+    new Dashboard('dashboard', { header: 'Dashboard', customUrl: 'x', refreshRate: '60' } as any)
+
     expect(await projectReports()).toEqual([])
   })
 
@@ -185,6 +188,37 @@ describe('unknown properties', () => {
     new TeamCheck('api', { name: 'API', team: 'web', frequency: 'ten', request: { ...request, header: [] } })
 
     expect((await projectReports()).map(report => report.split(':')[0])).toEqual(['frequency', 'request.header'])
+  })
+
+  it('does not mistake a class for the construct of the same name', async () => {
+    // Named like constructs of ours that take less, or nothing of the kind.
+    const Check = class Check extends ApiCheck {}
+    const Monitor = class Monitor extends UrlMonitor {}
+    const Own = class ApiCheck extends UrlMonitor {
+      constructor (logicalId: string, props: any) {
+        super(logicalId, props)
+      }
+    }
+    new Check('check', { name: 'Check', request, maxResponseTime: 1 })
+    new Monitor('monitor', { name: 'Monitor', request: { url: request.url }, maxResponseTime: 1 })
+    new Own('own', { name: 'Own', request: { url: request.url }, team: 'web' })
+
+    expect(await projectReports()).toEqual([])
+  })
+
+  it('only warns about settings of other checks on a monitor', async () => {
+    // Shared between a project's checks, and valid TypeScript.
+    const shared = { frequency: 5, runtimeId: '2026.04', environmentVariables: [] }
+    new UrlMonitor('url', { name: 'URL', request: { url: request.url }, ...shared })
+
+    const diagnostics = new Diagnostics()
+    await Session.project!.validate(diagnostics)
+
+    expect(diagnostics.isFatal()).toBe(false)
+    expect(await projectReports()).toEqual([
+      `runtimeId: Property "runtimeId" does not exist in UrlMonitor, so it may have no effect.`,
+      `environmentVariables: Property "environmentVariables" does not exist in UrlMonitor, so it may have no effect.`,
+    ])
   })
 
   it('does not repeat what the construct reports itself', async () => {
@@ -214,10 +248,14 @@ describe('unexpected values', () => {
     [{ request: { ...request, method: 'GTE' } }, 'request.method',
       `Expected one of "GET", "POST", "PUT", "PATCH", "HEAD", "DELETE", "OPTIONS", but got "GTE".`],
     [{ request: { ...request, body: { a: 1 } } }, 'request.body', `Expected a string, but got an object.`],
+    [{ request: { ...request, body: Object.assign(Object.create(null), { a: 1 }) } }, 'request.body',
+      `Expected a string, but got an object.`],
+    [{ request: { ...request, method: 'x'.repeat(100_000) } }, 'request.method',
+      `Expected one of "GET", "POST", "PUT", "PATCH", "HEAD", "DELETE", "OPTIONS", but got "${'x'.repeat(56)}....`],
     [{ request: { ...request, basicAuth: 'user:pass' } }, 'request.basicAuth', `Expected an object, but got a string.`],
     [{ tags: 'web' }, 'tags', `Expected a list, but got a string.`],
     [{ activated: 'yes' }, 'activated', `Expected a boolean, but got "yes".`],
-  ])('reports %j', async (props, property, reason) => {
+  ])('reports case %#', async (props, property, reason) => {
     new ApiCheck('api', { name: 'API', request, ...props } as any)
 
     expect(await projectReports()).toEqual([

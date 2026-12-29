@@ -1,5 +1,5 @@
 import { closestName } from '../../helpers/closest-name.js'
-import { UnexpectedPropertyValueDiagnostic, UnknownPropertyDiagnostic } from '../construct-diagnostics.js'
+import { PropertySeverity, UnexpectedPropertyValueDiagnostic, UnknownPropertyDiagnostic } from '../construct-diagnostics.js'
 import { Diagnostic, Diagnostics } from '../diagnostics.js'
 import { Session } from '../session.js'
 import { builderOptionsOf } from './builder-options.js'
@@ -17,6 +17,11 @@ interface Context {
   known: KnownProperties
   /** What the properties belong to, for the message. */
   owner: string
+  /**
+   * Properties that only warn: settings a project shares between its checks,
+   * which do nothing on a monitor without a runtime.
+   */
+  shared?: Record<string, number>
   findings: Finding[]
 }
 
@@ -35,9 +40,13 @@ export async function validateConstructProperties (
     return
   }
 
-  // The nearest class of ours, for projects that extend a construct.
+  // The nearest class of ours, for projects that extend a construct. By
+  // identity, since theirs can have the same name. Imported here because the
+  // constructs import this module.
+  const constructs = await import('../index.js')
+  const ours = new Set<unknown>(Object.values(constructs))
   let cls = construct.constructor
-  while (cls?.name && !Object.hasOwn(known.constructs, cls.name)) {
+  while (cls?.name && !(ours.has(cls) && Object.hasOwn(known.constructs, cls.name))) {
     cls = Object.getPrototypeOf(cls)
   }
   if (!cls?.name) {
@@ -45,6 +54,9 @@ export async function validateConstructProperties (
   }
 
   const context: Context = { known, owner: cls.name, findings: [] }
+  if (construct instanceof constructs.Check) {
+    context.shared = known.shapes[known.constructs.RuntimeCheck]?.properties
+  }
   await checkValue(context, props, known.constructs[cls.name], '')
 
   // A class of the project's own may take properties of its own and pass
@@ -125,10 +137,14 @@ async function checkProperties (
       diagnostic: new UnknownPropertyDiagnostic(join(name), {
         owner: context.owner,
         suggestion: suggestion && join(suggestion),
-        fatal: Session.failOnUnknownProperties,
+        severity: !path && context.shared && Object.hasOwn(context.shared, name) ? 'warning' : severity(),
       }),
     })
   }
+}
+
+function severity (): PropertySeverity {
+  return Session.failOnUnknownProperties ? 'error' : 'validate-error'
 }
 
 /** The options of a builder that did not make it into its result, `value`. */
@@ -136,11 +152,11 @@ async function checkBuilderOptions (context: Context, value: object, path: strin
   const given = builderOptionsOf(value)
   const shapeId = given && context.known.builderOptions[given.type]
   if (shapeId !== undefined) {
-    // Its result carries the options that are fine, with the same values.
-    const found = context.findings.length
-    await checkValue(context, given!.options, shapeId, path)
-    const added = context.findings.splice(found)
-    context.findings.push(...added.filter(({ path }) => !context.findings.some(finding => finding.path === path)))
+    const { findings } = context
+    const options: Context = { known: context.known, owner: given!.builder, findings: [] }
+    await checkValue(options, given!.options, shapeId, path)
+    // The result carries the values of the options it knows, checked already.
+    findings.push(...options.findings.filter(({ path }) => !findings.some(finding => finding.path === path)))
   }
 }
 
@@ -176,7 +192,9 @@ async function isExpectedPrimitive (
   }
   // Environment variables are strings, and Checkly converts these.
   if (typeof value === 'string') {
-    return (primitives.includes('number') && value.trim() !== '' && Number.isFinite(Number(value)))
+    const number = value.trim() === '' ? NaN : Number(value)
+    return (primitives.includes('number') && Number.isFinite(number))
+      || shape.values?.includes(number)
       || (primitives.includes('boolean') && ['true', 'false'].includes(value.toLowerCase()))
   }
   // So is a number where a string belongs, such as a tag.
@@ -188,7 +206,7 @@ function addUnexpectedValue (context: Context, path: string, value: unknown, sha
     path,
     diagnostic: new UnexpectedPropertyValueDiagnostic(path, {
       reason: explainValue(context, value, shape),
-      fatal: Session.failOnUnknownProperties,
+      severity: severity(),
     }),
   })
 }
@@ -196,7 +214,7 @@ function addUnexpectedValue (context: Context, path: string, value: unknown, sha
 function explainValue (context: Context, value: unknown, shape: Shape): string {
   if (shape.location) {
     return `Checkly has no location ${describeValue(value, shape)}.`
-      + didYouMean(closestName(String(value), context.known.locations))
+      + didYouMean(typeof value === 'string' ? closestName(value, context.known.locations) : undefined)
   }
 
   const names = shape.values?.filter(value => typeof value === 'string') ?? []
@@ -218,7 +236,9 @@ function explainValue (context: Context, value: unknown, shape: Shape): string {
   }
 
   return `Expected ${expected.join(' or ') || 'no value'}, but got ${describeValue(value, shape)}.`
-    + didYouMean(closestName(String(value), values.filter(value => typeof value === 'string')))
+    + didYouMean(typeof value === 'string'
+      ? closestName(value, values.filter(value => typeof value === 'string'))
+      : undefined)
 }
 
 function didYouMean (suggestion: string | undefined): string {

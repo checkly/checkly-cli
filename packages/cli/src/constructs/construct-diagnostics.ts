@@ -144,28 +144,33 @@ export class UnsupportedPropertyDiagnostic extends ErrorDiagnostic {
   }
 }
 
-/** Shown with a report that `checkly validate` fails on and others do not. */
-const FAILS_VALIDATE_NOTE = `\n\nNote: "checkly validate" reports this as an error.`
-
 /**
- * A property the construct or config does not have. Whether it is fatal
- * depends on the command, see `Session.failOnUnknownProperties`.
+ * How bad an unknown property or unexpected value is: an error, a warning, or
+ * one that `checkly validate` fails on while the command at hand only warns,
+ * see `Session.failOnUnknownProperties`.
  */
+export type PropertySeverity = 'error' | 'validate-error' | 'warning'
+
+function severityNote (severity: PropertySeverity): string {
+  return severity === 'validate-error' ? `\n\nNote: "checkly validate" reports this as an error.` : ''
+}
+
+/** A property the construct or config does not have. */
 export class UnknownPropertyDiagnostic extends Diagnostic {
   property: string
   #fatal: boolean
 
-  constructor (property: string, options: { owner: string, suggestion?: string, fatal: boolean }) {
+  constructor (property: string, options: { owner: string, suggestion?: string, severity: PropertySeverity }) {
     super({
       title: `Unknown property`,
       message:
         `Property "${property}" does not exist in ${options.owner}, so it may have no effect.`
         + (options.suggestion ? `\n\nHint: Did you mean "${options.suggestion}"?` : '')
-        + (options.fatal ? '' : FAILS_VALIDATE_NOTE),
+        + severityNote(options.severity),
     })
 
     this.property = property
-    this.#fatal = options.fatal
+    this.#fatal = options.severity === 'error'
   }
 
   isFatal (): boolean {
@@ -177,26 +182,23 @@ export class UnknownPropertyDiagnostic extends Diagnostic {
   }
 }
 
-/**
- * A value of a kind the property does not take. Fatal under the same
- * conditions as an unknown property.
- */
+/** A value of a kind the property does not take. */
 export class UnexpectedPropertyValueDiagnostic extends Diagnostic {
   property: string
   #fatal: boolean
 
-  constructor (property: string, options: { reason: string, fatal: boolean }) {
+  constructor (property: string, options: { reason: string, severity: PropertySeverity }) {
     super({
       title: `Unexpected property value`,
       message:
         `The value provided for property "${property}" is not supported.`
         + `\n\n`
         + `Reason: ${options.reason}`
-        + (options.fatal ? '' : FAILS_VALIDATE_NOTE),
+        + severityNote(options.severity),
     })
 
     this.property = property
-    this.#fatal = options.fatal
+    this.#fatal = options.severity === 'error'
   }
 
   isFatal (): boolean {

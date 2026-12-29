@@ -6,8 +6,8 @@ export interface Location {
 }
 
 class Locations extends RestResource {
-  getAll () {
-    return this.api.get<Array<Location>>('/v1/locations')
+  getAll (options: { signal?: AbortSignal } = {}) {
+    return this.api.get<Array<Location>>('/v1/locations', { signal: options.signal })
   }
 }
 

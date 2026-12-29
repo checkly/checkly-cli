@@ -459,7 +459,7 @@ export class Session {
   static async isAvailableLocation (location: string): Promise<boolean | undefined> {
     this.#availableLocations ??= (async () => {
       try {
-        const { data: locations } = await api.locations.getAll()
+        const { data: locations } = await api.locations.getAll({ signal: AbortSignal.timeout(10_000) })
         return new Set(locations.map(({ region }) => region))
       } catch (err) {
         debug('Unable to look up the available locations: %s', err)

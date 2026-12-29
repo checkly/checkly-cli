@@ -3,6 +3,10 @@
  * or more than one is close: a wrong suggestion costs more than none.
  */
 export function closestName (name: string, candidates: string[]): string | undefined {
+  // Whole scripts end up in the wrong property too.
+  if (name.length > 100) {
+    return
+  }
   const typed = normalize(name)
 
   const matches = candidates
