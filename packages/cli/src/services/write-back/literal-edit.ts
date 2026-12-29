@@ -45,6 +45,11 @@ export interface LiteralEdit {
   value: unknown
   /** Absent on a literal edit; a `HelperEdit` (`helper-edit.ts`) sets it. */
   helper?: undefined
+  /**
+   * The first name of a renamed prop. Code that still sets it gets the new
+   * value there, so the code keeps the name it uses.
+   */
+  renamedFrom?: string
 }
 
 export interface AppliedEdit extends LiteralEdit {
