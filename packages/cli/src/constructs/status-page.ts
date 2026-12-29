@@ -129,6 +129,7 @@ export class StatusPage extends Construct {
    */
   constructor (logicalId: string, props: StatusPageProps) {
     super(StatusPage.__checklyType, logicalId)
+    this.recordProps(props)
     this.name = props.name
     this.url = props.url
     this.cards = props.cards

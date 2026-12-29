@@ -221,6 +221,7 @@ export class StatusPageV3 extends Construct {
    */
   constructor (logicalId: string, props: StatusPageV3Props) {
     super(StatusPageV3.__checklyType, logicalId)
+    this.recordProps(props)
     this.name = props.name
     this.url = props.url
     this.customDomain = props.customDomain

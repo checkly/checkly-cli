@@ -106,6 +106,7 @@ export class PrivateLocation extends Construct {
    */
   constructor (logicalId: string, props: PrivateLocationProps) {
     super(PrivateLocation.__checklyType, logicalId)
+    this.recordProps(props)
     this.name = props.name
     this.slugName = props.slugName
     this.icon = props.icon

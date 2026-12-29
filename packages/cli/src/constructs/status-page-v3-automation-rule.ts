@@ -98,6 +98,7 @@ export class StatusPageV3AutomationRule extends Construct {
    */
   constructor (logicalId: string, props: StatusPageV3AutomationRuleProps) {
     super(StatusPageV3AutomationRule.__checklyType, logicalId)
+    this.recordProps(props)
     this.statusPage = props.statusPage
     this.name = props.name
     this.enabled = props.enabled

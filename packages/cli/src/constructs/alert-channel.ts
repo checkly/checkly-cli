@@ -192,6 +192,7 @@ export abstract class AlertChannel extends Construct {
    */
   constructor (logicalId: string, props: AlertChannelProps & ErrorsNotificationProps) {
     super(AlertChannel.__checklyType, logicalId)
+    this.recordProps(props)
     this.sendRecovery = props.sendRecovery
     this.sendFailure = props.sendFailure
     this.sendDegraded = props.sendDegraded

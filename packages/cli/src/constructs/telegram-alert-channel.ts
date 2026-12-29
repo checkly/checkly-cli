@@ -62,6 +62,8 @@ Tags: {{#each TAGS}} <i><b>{{this}}</b></i> {{#unless @last}},{{/unless}} {{/eac
       ...props,
       url: `https://api.telegram.org/bot${props.apiKey}/sendMessage`,
     })
+    // Without the URL, which is not a property of this construct.
+    this.recordProps(props)
     this.earlyValidateSecrets([['apiKey', props.apiKey]])
     this.webhookType = 'WEBHOOK_TELEGRAM'
     this.method = 'POST'

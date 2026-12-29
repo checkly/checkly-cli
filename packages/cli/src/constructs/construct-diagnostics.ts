@@ -144,6 +144,70 @@ export class UnsupportedPropertyDiagnostic extends ErrorDiagnostic {
   }
 }
 
+/** Shown with a report that `checkly validate` fails on and others do not. */
+const FAILS_VALIDATE_NOTE = `\n\nNote: "checkly validate" reports this as an error.`
+
+/**
+ * A property the construct or config does not have. Whether it is fatal
+ * depends on the command, see `Session.failOnUnknownProperties`.
+ */
+export class UnknownPropertyDiagnostic extends Diagnostic {
+  property: string
+  #fatal: boolean
+
+  constructor (property: string, options: { owner: string, suggestion?: string, fatal: boolean }) {
+    super({
+      title: `Unknown property`,
+      message:
+        `Property "${property}" does not exist in ${options.owner}, so it may have no effect.`
+        + (options.suggestion ? `\n\nHint: Did you mean "${options.suggestion}"?` : '')
+        + (options.fatal ? '' : FAILS_VALIDATE_NOTE),
+    })
+
+    this.property = property
+    this.#fatal = options.fatal
+  }
+
+  isFatal (): boolean {
+    return this.#fatal
+  }
+
+  isBenign (): boolean {
+    return false
+  }
+}
+
+/**
+ * A value of a kind the property does not take. Fatal under the same
+ * conditions as an unknown property.
+ */
+export class UnexpectedPropertyValueDiagnostic extends Diagnostic {
+  property: string
+  #fatal: boolean
+
+  constructor (property: string, options: { reason: string, fatal: boolean }) {
+    super({
+      title: `Unexpected property value`,
+      message:
+        `The value provided for property "${property}" is not supported.`
+        + `\n\n`
+        + `Reason: ${options.reason}`
+        + (options.fatal ? '' : FAILS_VALIDATE_NOTE),
+    })
+
+    this.property = property
+    this.#fatal = options.fatal
+  }
+
+  isFatal (): boolean {
+    return this.#fatal
+  }
+
+  isBenign (): boolean {
+    return false
+  }
+}
+
 export class DeprecatedConstructDiagnostic extends WarningDiagnostic {
   construct: string
 

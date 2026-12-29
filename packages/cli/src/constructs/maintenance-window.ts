@@ -342,6 +342,7 @@ export class MaintenanceWindow extends Construct {
    */
   constructor (logicalId: string, props: MaintenanceWindowProps) {
     super(MaintenanceWindow.__checklyType, logicalId)
+    this.recordProps(props)
     this.name = props.name
     this.description = props.description
     this.tags = props.tags

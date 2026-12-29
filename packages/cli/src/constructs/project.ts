@@ -115,6 +115,7 @@ export class Project extends Construct {
         return Object.values(records).map(async construct => {
           const diagnostics = new ConstructDiagnostics(construct)
           await construct.validate(diagnostics)
+          await construct.validateProperties(diagnostics)
           return diagnostics
         })
       }),

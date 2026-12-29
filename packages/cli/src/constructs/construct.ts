@@ -8,6 +8,7 @@ import { Session } from './session.js'
 import { Ref } from './ref.js'
 import { Bundler } from '../services/check-parser/bundler.js'
 import { captureDeclaringFiles } from './internal/declaring-file.js'
+import { validateConstructProperties } from './internal/property-validation.js'
 
 /**
  * Base interface for construct-like objects in the Checkly CLI system.
@@ -83,6 +84,9 @@ export abstract class Construct implements Validate, Bundle {
    */
   readonly earlyDiagnostics = new Diagnostics()
 
+  /** The properties the construct was created with, to look for unknown ones. */
+  #props?: unknown
+
   /**
    * Creates a new construct instance.
    *
@@ -115,6 +119,26 @@ export abstract class Construct implements Validate, Bundle {
     this.checkFileAbsolutePath = declaringFiles[0] ?? this.loadingFileAbsolutePath
     Session.validateCreateConstruct(this)
     Session.noteDeclaringFiles(this, declaringFiles)
+  }
+
+  /**
+   * Keeps the properties the construct was given, all of them, for
+   * validateProperties(). Each class directly below Construct calls it.
+   */
+  protected recordProps (props: unknown): void {
+    this.#props = props
+  }
+
+  /**
+   * Reports properties the construct was given but does not have. Called
+   * after validate(), whose own reports about a property take precedence.
+   *
+   * @internal
+   */
+  async validateProperties (diagnostics: Diagnostics): Promise<void> {
+    if (this.#props !== undefined) {
+      await validateConstructProperties(diagnostics, this, this.#props)
+    }
   }
 
   /**

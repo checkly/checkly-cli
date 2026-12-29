@@ -168,6 +168,14 @@ export class Session {
    * happens while the config loads.
    */
   static checkAlertChannelSecrets = true
+  /**
+   * Whether properties that constructs and the config do not have, and
+   * values they cannot use, are errors. `checkly validate` turns it on before
+   * it loads the config. Elsewhere they are warnings: a project that deployed
+   * before this was checked keeps deploying.
+   */
+  static failOnUnknownProperties = false
+  static #availableLocations?: Promise<Set<string> | undefined>
   static packageManager: PackageManager = npmPackageManager
   static workspace: Result<Workspace, Error> = Err(new Error(`Workspace support not initialized`))
   static detectedEnginePromise?: Promise<EngineDetectionResult | null>
@@ -200,6 +208,8 @@ export class Session {
     this.warnOnWebServerConfig = false
     this.warnOnMissingCheckLocations = false
     this.checkAlertChannelSecrets = true
+    this.failOnUnknownProperties = false
+    this.#availableLocations = undefined
     this.packageManager = npmPackageManager
     this.workspace = Err(new Error(`Workspace support not initialized`))
     this.detectedEnginePromise = undefined
@@ -440,6 +450,22 @@ export class Session {
       Session.privateLocations = privateLocations
     }
     return Session.privateLocations
+  }
+
+  /**
+   * Whether Checkly runs checks in `location`; undefined when it cannot be
+   * asked.
+   */
+  static async isAvailableLocation (location: string): Promise<boolean | undefined> {
+    this.#availableLocations ??= (async () => {
+      try {
+        const { data: locations } = await api.locations.getAll()
+        return new Set(locations.map(({ region }) => region))
+      } catch (err) {
+        debug('Unable to look up the available locations: %s', err)
+      }
+    })()
+    return (await this.#availableLocations)?.has(location)
   }
 
   /**

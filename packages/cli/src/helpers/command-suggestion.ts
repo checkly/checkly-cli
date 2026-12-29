@@ -1,6 +1,7 @@
 import chalk from 'chalk'
 
 import { shellJoin } from '../services/shell.js'
+import { editDistance } from './closest-name.js'
 
 export interface KnownCommand {
   id: string
@@ -123,7 +124,7 @@ function closestWord (word: string, candidates: string[]): string | undefined {
   const matches = candidates
     // A different first letter is often a different word: `undeploy` is not `deploy`.
     .filter(candidate => candidate[0] === word[0])
-    .map(candidate => ({ candidate, distance: editDistance(word, candidate) }))
+    .map(candidate => ({ candidate, distance: wordDistance(word, candidate) }))
     // One edit per four letters, at most two: `lst` may be `list`, `app` is not `api`.
     .filter(({ candidate, distance }) =>
       distance <= Math.min(2, Math.floor(Math.max(word.length, candidate.length) / 4)))
@@ -136,21 +137,7 @@ function closestWord (word: string, candidates: string[]): string | undefined {
   return matches[0]?.candidate
 }
 
-/** Letters to insert, delete, replace, or swap with their neighbour to get from `a` to `b`. */
-function editDistance (a: string, b: string): number {
+function wordDistance (a: string, b: string): number {
   // In a word this short, another letter is mostly another word: `text` is not `test`.
-  const replacement = Math.max(a.length, b.length) <= 4 ? 2 : 1
-  const rows = [Array.from({ length: b.length + 1 }, (_, j) => j)]
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i]
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : replacement
-      row[j] = Math.min(rows[i - 1][j] + 1, row[j - 1] + 1, rows[i - 1][j - 1] + cost)
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
-        row[j] = Math.min(row[j], rows[i - 2][j - 2] + 1)
-      }
-    }
-    rows.push(row)
-  }
-  return rows[a.length][b.length]
+  return editDistance(a, b, Math.max(a.length, b.length) <= 4 ? 2 : 1)
 }
