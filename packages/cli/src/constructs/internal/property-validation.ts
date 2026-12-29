@@ -45,11 +45,11 @@ export async function validateConstructProperties (
   // constructs import this module.
   const constructs = await import('../index.js')
   const ours = new Set<unknown>(Object.values(constructs))
-  let cls = construct.constructor
-  while (cls?.name && !(ours.has(cls) && Object.hasOwn(known.constructs, cls.name))) {
+  let cls: { name: string } | null = construct.constructor
+  while (cls && !(ours.has(cls) && Object.hasOwn(known.constructs, cls.name))) {
     cls = Object.getPrototypeOf(cls)
   }
-  if (!cls?.name) {
+  if (!cls) {
     return
   }
 

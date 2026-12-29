@@ -188,6 +188,11 @@ describe('unknown properties', () => {
     new TeamCheck('api', { name: 'API', team: 'web', frequency: 'ten', request: { ...request, header: [] } })
 
     expect((await projectReports()).map(report => report.split(':')[0])).toEqual(['frequency', 'request.header'])
+
+    const makeClass = () => class extends ApiCheck {}
+    new (makeClass())('unnamed', { name: 'Unnamed', request: { ...request, header: [] } } as any)
+
+    expect(await projectReports()).toHaveLength(3)
   })
 
   it('does not mistake a class for the construct of the same name', async () => {
