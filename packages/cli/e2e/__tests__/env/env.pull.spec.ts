@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { parse } from 'dotenv'
 import { nanoid } from 'nanoid'
 import { ExecaError } from 'execa'
 import { describe, beforeAll, afterAll, it, expect } from 'vitest'
@@ -56,6 +57,26 @@ describe('checkly env pull', () => {
     // result.stdout contains Success! ${filename} file
     expect(stdout).toContain('Success! Environment variables written to .envPullTest.')
   })
+
+  it('should write values that dotenv reads back as they are', async () => {
+    const values = {
+      [`envPullTest-password-${executionId}`]: 'abc#123',
+      [`envPullTest-url-${executionId}`]: 'https://example.com/#/login',
+    }
+    try {
+      for (const [name, value] of Object.entries(values)) {
+        await runCheckly(fixt, ['env', 'add', name, value])
+      }
+      await runCheckly(fixt, ['env', 'pull', '.envPullTest', '--force'])
+      const pulled = parse(fs.readFileSync(path.join(fixt.root, '.envPullTest'), 'utf8'))
+      expect(pulled).toMatchObject(values)
+    } finally {
+      for (const name of Object.keys(values)) {
+        // ignore cleanup errors
+        await runCheckly(fixt, ['env', 'rm', name, '--force']).catch(() => {})
+      }
+    }
+  }, 60_000)
 
   it('should ask for permission to overwrite a .envPullTest file', async () => {
     // create .envPullTest file in directory
