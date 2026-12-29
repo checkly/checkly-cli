@@ -2,6 +2,7 @@ import * as path from 'path'
 import * as api from '../../rest/api.js'
 import type { EnvironmentVariable } from '../../rest/environment-variables.js'
 import { Flags, Args } from '@oclif/core'
+import { parse } from 'dotenv'
 import { AuthCommand } from '../authCommand.js'
 import { dotenvValue, escapeValue } from '../../services/util.js'
 import * as fs from 'fs/promises'
@@ -42,15 +43,10 @@ export default class EnvPull extends AuthCommand {
     const filename = path.basename(filepath)
     const { data: environmentVariables } = await api.environmentVariables.getAll()
 
-    const inexact: string[] = []
-    const toLine = ({ key, value }: EnvironmentVariable): string => {
-      // The API returns no value for a secret.
-      const written = dotenvValue(value ?? '')
-      if (written === undefined) {
-        inexact.push(key)
-      }
-      return `${key}=${written ?? escapeValue(value)}`
-    }
+    // The API returns no value for a secret, or for a locked variable the
+    // caller may not read.
+    const toLine = ({ key, value }: EnvironmentVariable): string =>
+      `${key}=${dotenvValue(value ?? '') ?? escapeValue(value)}`
 
     // create an file in current directory and save the env vars there
     let fileContent = CONTENTS_PREFIX
@@ -87,6 +83,12 @@ export default class EnvPull extends AuthCommand {
         this.exit(1)
       }
     }
+    // Read the whole file back: a value that can't be written exactly can also
+    // change how the lines after it are read.
+    const written = parse(fileContent)
+    const inexact = environmentVariables
+      .filter(({ key, value }) => written[key] !== (value ?? ''))
+      .map(({ key }) => key)
     if (inexact.length > 0) {
       this.style.longWarning(
         `Some values can't be written to a dotenv file exactly.`,

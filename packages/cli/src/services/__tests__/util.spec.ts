@@ -466,6 +466,7 @@ describe('dotenvValue()', () => {
     ['a PEM key', pem, '"-----BEGIN PRIVATE KEY-----\\nMIIabc==\\n-----END PRIVATE KEY-----\\n"'],
     ['Windows line breaks', 'one\r\ntwo', '"one\\r\\ntwo"'],
     ['several lines of JSON', '{\n  "color": "#fff"\n}', '\'{\n  "color": "#fff"\n}\''],
+    ['JSON with Windows line breaks', '{\r\n  "a": 1\r\n}', '"{\\r\\n  "a": 1\\r\\n}"'],
     ['a quote that is not closed', '\'abc', '"\'abc"'],
   ])('writes %s so that dotenv reads it back', (_, value, expected) => {
     const written = dotenvValue(value)

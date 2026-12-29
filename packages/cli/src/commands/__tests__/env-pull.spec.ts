@@ -64,7 +64,13 @@ describe('env pull', () => {
 
   it('names the variables it cannot write exactly', async () => {
     vi.mocked(api.environmentVariables.getAll).mockResolvedValueOnce({
-      data: [{ key: 'FOO', value: 'bar', locked: false }, { key: 'ODD', value: '#\'"`', locked: false }],
+      data: [
+        { key: 'FOO', value: 'bar', locked: false },
+        // Read on until the last line, which ends in the same quote.
+        { key: 'ODD', value: '"\'`\n#', locked: false },
+        { key: 'LOST', value: 'lost', locked: false },
+        { key: 'LAST', value: '5"', locked: false },
+      ],
     } as any)
     const filename = path.join(dir, '.env')
     const ctx = createContext(filename)
@@ -73,7 +79,7 @@ describe('env pull', () => {
 
     expect(ctx.style.longWarning).toHaveBeenCalledWith(
       expect.any(String),
-      expect.stringMatching(/\.env: ODD$/),
+      expect.stringMatching(/\.env: ODD, LOST, LAST$/),
     )
     expect(ctx.logged.join('\n')).toContain('Success!')
   })

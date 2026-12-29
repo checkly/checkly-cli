@@ -355,13 +355,16 @@ export function escapeValue (value: string | null | undefined) {
  */
 export function dotenvValue (value: string): string | undefined {
   const isMultiLine = /[\r\n]/.test(value)
-  const quoted = (quote: string) => value.includes(quote)
-    ? []
-    : [quote + (quote === '"' ? escapeValue(value) : value) + quote]
+  // On one line where possible, as other tools that read the file expect.
+  const quotes = isMultiLine ? ['"', '\'', '`'] : ['\'', '"', '`']
   const candidates = [
     ...isMultiLine ? [] : [value],
-    // On one line where possible, as other tools that read the file expect.
-    ...(isMultiLine ? ['"', '\'', '`'] : ['\'', '"', '`']).flatMap(quoted),
+    // dotenv reads some values that contain the quotes around them, but other
+    // tools may not, so those come last.
+    ...[
+      ...quotes.filter(quote => !value.includes(quote)),
+      ...quotes.filter(quote => value.includes(quote)),
+    ].map(quote => quote + (quote === '"' ? escapeValue(value) : value) + quote),
   ]
   // A quote that a value leaves open, or a backslash before the closing one,
   // makes dotenv read on until a later line that ends in the same quote.
