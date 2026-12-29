@@ -343,6 +343,36 @@ export function escapeValue (value: string | null | undefined) {
     : ''
 }
 
+/**
+ * Spells a value the way a dotenv file has to hold it to be read back as it
+ * is. A value that needs no quotes gets none. Others are put in the first
+ * quotes that work: dotenv ends a bare value at a `#`, trims it, drops quotes
+ * around it, and turns `\n` into a line break only in double quotes. It has
+ * no way to escape a quote, so each spelling is tried on dotenv itself.
+ *
+ * Returns `undefined` for a value no spelling can hold, such as one with a
+ * `#` and all three kinds of quotes.
+ */
+export function dotenvValue (value: string): string | undefined {
+  const isMultiLine = /[\r\n]/.test(value)
+  // On one line where possible, as other tools that read the file expect.
+  const quotes = isMultiLine ? ['"', '\'', '`'] : ['\'', '"', '`']
+  const candidates = [
+    ...isMultiLine ? [] : [value],
+    // dotenv reads some values that contain the quotes around them, but other
+    // tools may not, so those come last.
+    ...[
+      ...quotes.filter(quote => !value.includes(quote)),
+      ...quotes.filter(quote => value.includes(quote)),
+    ].map(quote => quote + (quote === '"' ? escapeValue(value) : value) + quote),
+  ]
+  // A quote that a value leaves open, or a backslash before the closing one,
+  // makes dotenv read on until a later line that ends in the same quote.
+  return candidates.find(candidate =>
+    ['\'', '"', '`'].every(quote => parse(`NAME=${candidate}\nNEXT=${quote}`).NAME === value),
+  )
+}
+
 export async function getEnvs (
   envFile: string | undefined,
   envArgs: Array<string>,

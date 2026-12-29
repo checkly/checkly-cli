@@ -1,8 +1,10 @@
 import * as path from 'path'
 import * as api from '../../rest/api.js'
+import type { EnvironmentVariable } from '../../rest/environment-variables.js'
 import { Flags, Args } from '@oclif/core'
+import { parse } from 'dotenv'
 import { AuthCommand } from '../authCommand.js'
-import { escapeValue } from '../../services/util.js'
+import { dotenvValue, escapeValue } from '../../services/util.js'
 import * as fs from 'fs/promises'
 import { prompt } from '../../helpers/prompts.js'
 
@@ -41,16 +43,21 @@ export default class EnvPull extends AuthCommand {
     const filename = path.basename(filepath)
     const { data: environmentVariables } = await api.environmentVariables.getAll()
 
+    // The API returns no value for a secret, or for a locked variable the
+    // caller may not read.
+    const toLine = ({ key, value }: EnvironmentVariable): string =>
+      `${key}=${dotenvValue(value ?? '') ?? escapeValue(value)}`
+
     // create an file in current directory and save the env vars there
     let fileContent = CONTENTS_PREFIX
     fileContent += CONTENTS_ENV_VARS
     fileContent += environmentVariables
       .filter(({ secret }) => !secret)
-      .map(({ key, value }) => `${key}=${escapeValue(value)}`).join('\n') + '\n'
+      .map(toLine).join('\n') + '\n'
     fileContent += CONTENTS_SECRET_VARS
     fileContent += environmentVariables
       .filter(({ secret }) => secret)
-      .map(({ key, value }) => `${key}=${escapeValue(value)}`).join('\n') + '\n'
+      .map(toLine).join('\n') + '\n'
 
     // wx will cause the write to fail if the file already exists
     // https://nodejs.org/api/fs.html#file-system-flags
@@ -75,6 +82,18 @@ export default class EnvPull extends AuthCommand {
         this.style.longError('Your environment variables could not be written.', err)
         this.exit(1)
       }
+    }
+    // Read the whole file back: a value that can't be written exactly can also
+    // change how the lines after it are read.
+    const written = parse(fileContent)
+    const inexact = environmentVariables
+      .filter(({ key, value }) => written[key] !== (value ?? ''))
+      .map(({ key }) => key)
+    if (inexact.length > 0) {
+      this.style.longWarning(
+        `Some values can't be written to a dotenv file exactly.`,
+        `Check these in ${filename}: ${inexact.join(', ')}`,
+      )
     }
     this.log(`Success! Environment variables written to ${filename}.`)
   }

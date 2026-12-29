@@ -1,12 +1,16 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import axios from 'axios'
+import config from 'config'
+import { parse } from 'dotenv'
 import { nanoid } from 'nanoid'
 import { ExecaError } from 'execa'
 import { describe, beforeAll, afterAll, it, expect } from 'vitest'
 
 import { FixtureSandbox } from '../../../src/testing/fixture-sandbox'
 import { runCheckly } from '../../run-checkly'
+import { runTest } from '../../run-test'
 
 describe('checkly env pull', () => {
   const executionId = nanoid(5)
@@ -82,4 +86,62 @@ describe('checkly env pull', () => {
     // result.stdout contains Success! ${filename} file
     expect(stdout).toContain('Success! Environment variables written to .envPullTest.')
   })
+})
+
+describe('checkly env pull and test --env-file', () => {
+  const prefix = `envPullTest-${nanoid(5)}`
+  const values: Record<string, string> = {
+    [`${prefix}-password`]: 'abc#123',
+    [`${prefix}-url`]: 'https://example.com/#/login',
+    [`${prefix}-key`]: '-----BEGIN KEY-----\nMII==\n-----END KEY-----\n',
+    [`${prefix}-spaces`]: ' x ',
+    [`${prefix}-quotes`]: '"it\'s"',
+  }
+  // The API rather than `env add`, since a shell can change such values.
+  const api = axios.create({
+    baseURL: config.get<string>('baseURL'),
+    headers: {
+      'x-checkly-account': config.get<string>('accountId'),
+      'Authorization': `Bearer ${config.get<string>('apiKey')}`,
+    },
+  })
+  const removeValues = () => Promise.allSettled(
+    Object.keys(values).map(name => api.delete(`/v1/variables/${name}`)),
+  )
+  let fixt: FixtureSandbox
+
+  beforeAll(async () => {
+    fixt = await FixtureSandbox.create({
+      source: path.join(__dirname, '..', 'fixtures', 'env-pull-project'),
+    })
+  }, 180_000)
+
+  afterAll(async () => {
+    await removeValues()
+    await fixt?.destroy()
+  })
+
+  it('should give a check the values as they were stored', async () => {
+    for (const [key, value] of Object.entries(values)) {
+      await api.post('/v1/variables', { key, value, locked: false })
+    }
+    await runCheckly(fixt, ['env', 'pull', '.envPullTest'])
+
+    // Not the whole file: it holds every variable of the account. Other tests
+    // add secrets at the same time, and Checkly refuses their empty values.
+    const lines = fs.readFileSync(fixt.abspath('.envPullTest'), 'utf8')
+      .split('\n').filter(line => line.startsWith(prefix)).join('\n')
+    expect(parse(lines)).toEqual(values)
+    fs.writeFileSync(fixt.abspath('.envPullTest'), lines)
+
+    // A check also gets the variables of its account, so without this it would
+    // find values that are missing from the file.
+    const removed = await removeValues()
+    expect(removed.filter(({ status }) => status === 'rejected')).toEqual([])
+
+    const { stdout } = await runTest(fixt, ['--env-file', '.envPullTest'], {
+      env: { PROJECT_LOGICAL_ID: `env-pull-project-${prefix}`, EXPECTED_VALUES: JSON.stringify(values) },
+    })
+    expect(stdout).toContain('1 passed, 1 total')
+  }, 180_000)
 })
