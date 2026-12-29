@@ -2,9 +2,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { parse } from 'dotenv'
 import { afterEach, beforeEach, describe, it, expect } from 'vitest'
 
 import {
+  dotenvValue,
   getEnvs,
   getGitInformation,
   getGitRepoRoot,
@@ -442,5 +444,40 @@ describe('getEnvs()', () => {
     ],
   ])('still reads %j as dotenv does', async (arg, expected) => {
     expect(await getEnvs(undefined, [arg])).toEqual(expected)
+  })
+})
+
+describe('dotenvValue()', () => {
+  const pem = '-----BEGIN PRIVATE KEY-----\nMIIabc==\n-----END PRIVATE KEY-----\n'
+
+  it.each([
+    ['a plain value', 'testvalue', 'testvalue'],
+    ['an empty value', '', ''],
+    ['a URL', 'https://example.com/?a=1&b=2', 'https://example.com/?a=1&b=2'],
+    ['quotes and spaces inside', 'it\'s a "test"', 'it\'s a "test"'],
+    ['JSON', '{"a": 1}', '{"a": 1}'],
+    ['a Windows path', 'C:\\new\\', 'C:\\new\\'],
+    ['a #', 'abc#123', '\'abc#123\''],
+    ['a # in a URL', 'https://example.com/#/login', '\'https://example.com/#/login\''],
+    ['spaces around it', ' x ', '\' x \''],
+    ['quotes around it', '"hi"', '\'"hi"\''],
+    ['a # and a single quote', 'it\'s #1', '"it\'s #1"'],
+    ['a #, a single quote and a \\n', 'it\'s #1\\n', '`it\'s #1\\n`'],
+    ['a PEM key', pem, '"-----BEGIN PRIVATE KEY-----\\nMIIabc==\\n-----END PRIVATE KEY-----\\n"'],
+    ['Windows line breaks', 'one\r\ntwo', '"one\\r\\ntwo"'],
+    ['several lines of JSON', '{\n  "color": "#fff"\n}', '\'{\n  "color": "#fff"\n}\''],
+    ['a quote that is not closed', '\'abc', '"\'abc"'],
+  ])('writes %s so that dotenv reads it back', (_, value, expected) => {
+    const written = dotenvValue(value)
+    expect(written).toEqual(expected)
+    // Quotes on the lines around it must not change how it is read.
+    expect(parse(`A='a'\nNAME=${written}\nB=b'\nC=c"`)).toEqual({ A: 'a', NAME: value, B: 'b\'', C: 'c"' })
+  })
+
+  it.each([
+    ['a # and all three kinds of quotes', '#\'"`'],
+    ['a # and a backslash at the end', 'a#\\'],
+  ])('returns undefined for %s', (_, value) => {
+    expect(dotenvValue(value)).toBeUndefined()
   })
 })

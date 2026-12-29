@@ -10,6 +10,8 @@ vi.mock('../../rest/api', () => ({
 }))
 
 import EnvPull from '../env/pull.js'
+import * as api from '../../rest/api.js'
+import { getEnvs } from '../../services/util.js'
 import { createCommandContext } from './helpers/command-context.js'
 
 describe('env pull', () => {
@@ -34,6 +36,45 @@ describe('env pull', () => {
     await EnvPull.prototype.run.call(ctx as any)
 
     expect(await readFile(filename, 'utf8')).toContain('FOO=bar\n')
+    expect(ctx.logged.join('\n')).toContain('Success!')
+  })
+
+  it('writes values that --env-file reads back as they are', async () => {
+    const values: Record<string, string> = {
+      PLAIN: 'value',
+      PASSWORD: 'abc#123',
+      KEY: '-----BEGIN KEY-----\nMII==\n-----END KEY-----',
+      QUOTED: '"hi"',
+      LAST: 'it\'s last',
+    }
+    vi.mocked(api.environmentVariables.getAll).mockResolvedValueOnce({
+      data: [
+        ...Object.entries(values).map(([key, value]) => ({ key, value, locked: false })),
+        { key: 'SECRET', value: null, locked: true, secret: true },
+      ],
+    } as any)
+    const filename = path.join(dir, '.env')
+    const ctx = createContext(filename)
+
+    await EnvPull.prototype.run.call(ctx as any)
+
+    expect(await getEnvs(filename, [])).toEqual({ ...values, SECRET: '' })
+    expect(ctx.style.longWarning).not.toHaveBeenCalled()
+  })
+
+  it('names the variables it cannot write exactly', async () => {
+    vi.mocked(api.environmentVariables.getAll).mockResolvedValueOnce({
+      data: [{ key: 'FOO', value: 'bar', locked: false }, { key: 'ODD', value: '#\'"`', locked: false }],
+    } as any)
+    const filename = path.join(dir, '.env')
+    const ctx = createContext(filename)
+
+    await EnvPull.prototype.run.call(ctx as any)
+
+    expect(ctx.style.longWarning).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringMatching(/\.env: ODD$/),
+    )
     expect(ctx.logged.join('\n')).toContain('Success!')
   })
 
