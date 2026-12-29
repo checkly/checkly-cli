@@ -419,6 +419,7 @@ export abstract class Check extends Construct {
 
   protected constructor (logicalId: string, props: CheckProps & ShouldFailProps) {
     super(Check.__checklyType, logicalId)
+    this.recordProps(props)
     // Properties that are still missing after the defaults are applied are
     // reported by validate().
     const config = this.applyConfigDefaults(props)

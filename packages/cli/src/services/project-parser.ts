@@ -252,11 +252,11 @@ async function loadPlaywrightChecks (
 ) {
   if (playwrightChecks?.length) {
     try {
-      for (const playwrightCheckProps of playwrightChecks) {
-        const configPath = getPlaywrightConfigPath(playwrightCheckProps, playwrightConfigPath, directory)
+      for (const playwrightCheck of playwrightChecks) {
+        const { logicalId, ...playwrightCheckProps } = playwrightCheck
+        const configPath = getPlaywrightConfigPath(playwrightCheck, playwrightConfigPath, directory)
         setCheckFilePaths(configPath)
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const playwrightCheck = new PlaywrightCheck(playwrightCheckProps.logicalId, {
+        new PlaywrightCheck(logicalId, {
           ...playwrightCheckProps,
           playwrightConfigPath: configPath,
           include,

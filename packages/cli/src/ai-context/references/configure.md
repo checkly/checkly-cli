@@ -72,7 +72,7 @@ Run `npx checkly skills manage plan` for the full reference.
 
 ## Testing and Debugging
 
-- Validate the project using the `npx checkly validate` command. It reports configuration errors and warnings without running or deploying any checks.
+- Validate the project using the `npx checkly validate` command. It reports configuration errors and warnings without running or deploying any checks. It fails on property names that do not exist and on values Checkly cannot use, in JavaScript projects too, and suggests the closest property. `npx checkly deploy` and `npx checkly test` only warn about them, so run `validate` first and fix what it reports.
 - Test checks using the `npx checkly test` command. Pass environment variables with the `-e` flag, results are recorded by default (use `--no-record` to skip), and use `--verbose` to see all errors. It runs deactivated checks too; use `--skip-deactivated` (or `cli.skipDeactivated: true` in `checkly.config.ts`) to leave out checks that are deactivated or in a deactivated group.
 
 ## Deploying

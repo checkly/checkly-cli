@@ -1,3 +1,4 @@
+import { withBuilderOptions } from './internal/builder-options.js'
 import { RETRY_STRATEGY_DEFAULTS } from './internal/retry-strategy-defaults.js'
 
 /** Available retry strategy types */
@@ -191,10 +192,10 @@ export class RetryStrategyBuilder {
    * Each retry is run with the same backoff between attempts.
    */
   static fixedStrategy (options?: FixedRetryStrategyOptions): FixedRetryStrategy {
-    return {
+    return withBuilderOptions({
       type: 'FIXED',
       ...RetryStrategyBuilder.defaults(options),
-    }
+    }, options, { builder: 'RetryStrategyBuilder.fixedStrategy()', type: 'FixedRetryStrategyOptions' })
   }
 
   /**
@@ -204,10 +205,10 @@ export class RetryStrategyBuilder {
    * For example, retries will be run with a backoff of 10s, 20s, 30s, and so on.
    */
   static linearStrategy (options?: LinearRetryStrategyOptions): LinearRetryStrategy {
-    return {
+    return withBuilderOptions({
       type: 'LINEAR',
       ...RetryStrategyBuilder.defaults(options),
-    }
+    }, options, { builder: 'RetryStrategyBuilder.linearStrategy()', type: 'LinearRetryStrategyOptions' })
   }
 
   /**
@@ -217,10 +218,10 @@ export class RetryStrategyBuilder {
    * For example, retries will be run with a backoff of 10s, 100s, 1000s, and so on.
    */
   static exponentialStrategy (options?: ExponentialRetryStrategyOptions): ExponentialRetryStrategy {
-    return {
+    return withBuilderOptions({
       type: 'EXPONENTIAL',
       ...RetryStrategyBuilder.defaults(options),
-    }
+    }, options, { builder: 'RetryStrategyBuilder.exponentialStrategy()', type: 'ExponentialRetryStrategyOptions' })
   }
 
   /**
@@ -228,12 +229,12 @@ export class RetryStrategyBuilder {
    */
   static singleRetry (options?: SingleRetryRetryStrategyOptions): SingleRetryRetryStrategy {
     const { baseBackoffSeconds, sameRegion, onlyOn } = RetryStrategyBuilder.defaults(options)
-    return {
+    return withBuilderOptions({
       type: 'SINGLE_RETRY',
       baseBackoffSeconds,
       sameRegion,
       onlyOn,
-    }
+    }, options, { builder: 'RetryStrategyBuilder.singleRetry()', type: 'SingleRetryRetryStrategyOptions' })
   }
 
   /**

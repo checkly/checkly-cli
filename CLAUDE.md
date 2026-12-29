@@ -84,6 +84,8 @@ The core abstraction is the `Construct` base class (`src/constructs/construct.ts
 
 `Session` is a static class on `Project` that carries global context during check file loading: the current project, available runtimes, check defaults, file loaders, and the path of the currently-loading check file.
 
+Properties a construct does not have, and values of the wrong kind, are errors in `checkly validate` and warnings elsewhere (`src/constructs/internal/property-validation.ts`). The list of valid ones is read off the props types and `ChecklyConfig` by `prepare:dist` (`scripts/known-properties-collector.ts`, into `dist/constructs/internal/known-properties.json`), so rebuild after changing them. A class directly below `Construct` must call `this.recordProps(props)`, and so must one that adds to the props it passes to `super()`.
+
 To add a new construct, use `/checkly-cli-new-monitor` or `/checkly-cli-new-alert-channel` for step-by-step checklists. To update the monorepo's dependencies within the supported Node range, use `/checkly-cli-update-dependencies`. To release the CLI or write release notes, use `/checkly-cli-release`.
 
 ### Check discovery and loading

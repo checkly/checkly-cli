@@ -15,6 +15,7 @@ import {
 } from '../constructs/construct-diagnostics.js'
 import { ConfigFileDiagnostics, InvalidConfigError } from './config-diagnostics.js'
 import { validateRemovedDoubleCheck } from '../constructs/internal/common-diagnostics.js'
+import { validateConfigProperties } from '../constructs/internal/property-validation.js'
 import { recordEngineDeclaringFile } from '../constructs/internal/engine-declaring-file.js'
 import type { Region } from '../index.js'
 import { ReporterType } from '../reporters/reporter.js'
@@ -537,6 +538,7 @@ export async function loadChecklyConfig (
     validateRunner(config, diagnostics)
     validateCheckTypeDefaults(config, diagnostics)
     await validateRemovedDoubleCheckDefaults(config, diagnostics)
+    await validateConfigProperties(diagnostics, config)
 
     if (diagnostics.isFatal()) {
       throw new InvalidConfigError(diagnostics)

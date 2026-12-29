@@ -333,6 +333,7 @@ export class CheckGroupV1 extends Construct {
    */
   constructor (logicalId: string, props: CheckGroupV1Props) {
     super(CheckGroupV1.__checklyType, logicalId)
+    this.recordProps(props)
     this.name = props.name
     this.activated = props.activated
     this.muted = props.muted

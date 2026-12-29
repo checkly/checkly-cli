@@ -273,6 +273,7 @@ export class Dashboard extends Construct {
    */
   constructor (logicalId: string, props: DashboardProps) {
     super(Dashboard.__checklyType, logicalId)
+    this.recordProps(props)
     this.tags = props.tags
     this.customUrl = props.customUrl
     this.customDomain = props.customDomain

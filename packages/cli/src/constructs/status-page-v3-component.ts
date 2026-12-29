@@ -132,6 +132,7 @@ export class StatusPageV3Component extends Construct {
    */
   constructor (logicalId: string, props: StatusPageV3ComponentProps) {
     super(StatusPageV3Component.__checklyType, logicalId)
+    this.recordProps(props)
     this.statusPage = props.statusPage
     this.componentType = props.type ?? 'SERVICE'
     this.name = props.name

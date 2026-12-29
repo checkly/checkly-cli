@@ -71,6 +71,7 @@ export class StatusPageService extends Construct {
    */
   constructor (logicalId: string, props: StatusPageServiceProps) {
     super(StatusPageService.__checklyType, logicalId)
+    this.recordProps(props)
     this.name = props.name
 
     Session.registerConstruct(this)

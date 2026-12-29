@@ -6,6 +6,7 @@ import { loadChecklyConfig } from '../services/checkly-config-loader.js'
 import { splitConfigFilePath } from '../services/util.js'
 import commonMessages from '../messages/common-messages.js'
 import { Runtime } from '../runtimes/index.js'
+import { Session } from '../constructs/session.js'
 
 export default class Validate extends AuthCommand {
   static coreCommand = true
@@ -35,6 +36,7 @@ export default class Validate extends AuthCommand {
       'verify-runtime-dependencies': verifyRuntimeDependencies,
     } = flags
     const { configDirectory, configFilenames } = splitConfigFilePath(configFilename)
+    Session.failOnUnknownProperties = true
     const {
       config: checklyConfig,
       constructs: checklyConfigConstructs,
