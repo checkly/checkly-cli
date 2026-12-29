@@ -127,11 +127,12 @@ describe('checkly env pull and test --env-file', () => {
     }
     await runCheckly(fixt, ['env', 'pull', '.envPullTest'])
 
-    // Not the whole file: it holds every variable of the account.
-    const pulled = parse(fs.readFileSync(fixt.abspath('.envPullTest'), 'utf8'))
-    for (const [name, value] of Object.entries(values)) {
-      expect(pulled[name]).toBe(value)
-    }
+    // Not the whole file: it holds every variable of the account. Other tests
+    // add secrets at the same time, and Checkly refuses their empty values.
+    const lines = fs.readFileSync(fixt.abspath('.envPullTest'), 'utf8')
+      .split('\n').filter(line => line.startsWith(prefix)).join('\n')
+    expect(parse(lines)).toEqual(values)
+    fs.writeFileSync(fixt.abspath('.envPullTest'), lines)
 
     // A check also gets the variables of its account, so without this it would
     // find values that are missing from the file.
