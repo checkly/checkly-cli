@@ -33,7 +33,7 @@ import path from 'node:path'
 import * as recast from 'recast'
 import {
   addItemToArray, addOrReplaceItem,
-  findPropertyByName,
+  findArrayItems, findEditableChecks, findPropertyByName,
   reWriteChecklyConfigFile,
 } from '../helpers/write-config-helpers.js'
 import * as acornParser from '../helpers/recast-acorn-parser.js'
@@ -458,13 +458,24 @@ export default class PwTestCommand extends AuthCommand {
       return
     }
     const checklyAst = recast.parse(configFile.checklyConfig, { parser: acornParser })
-    const checksAst = findPropertyByName(checklyAst, 'checks')
-    if (!checksAst) {
-      this.style.longError('Unable to automatically sync your config file.', 'This can happen if your Checkly config is '
-      + 'built using helper functions or other JS/TS features. You can still manually set Playwright config values in '
-      + 'your Checkly config: https://www.checklyhq.com/docs/cli/constructs-reference/#project')
+    const checksAst = findEditableChecks(checklyAst)
+    const existingChecks = checksAst && findArrayItems(checksAst.value, 'playwrightChecks')
+    if (!checksAst || !existingChecks) {
+      this.style.actionFailure()
+      this.style.longError('The check was not added.', 'Checks can only be added to a "checks: { ... }" section that is '
+      + `written out in ${configFile.fileName}, with "playwrightChecks" as a list if it is set. Change the config and run `
+      + 'the command again, or add the check by hand: https://www.checklyhq.com/docs/cli/constructs-reference/#project')
 
-      return
+      return this.exit(1)
+    }
+    const { logicalId } = playwrightCheck
+    const isSameCheck = (check: any) => (findPropertyByName(check, 'logicalId')?.value as any)?.value === logicalId
+    if (existingChecks.some(isSameCheck)) {
+      this.style.actionFailure()
+      this.style.longError('The check was not added.', `${configFile.fileName} already has a Playwright check with the `
+      + `logicalId "${logicalId}". Change that check, or give it another logicalId and run the command again.`)
+
+      return this.exit(1)
     }
     const b = recast.types.builders
     const playwrightPropertyNode = b.property(

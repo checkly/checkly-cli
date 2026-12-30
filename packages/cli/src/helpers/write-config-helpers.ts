@@ -32,6 +32,15 @@ function unwrap (node: any): any {
   }
 }
 
+/**
+ * The `checks` section of a Checkly config, or nothing when the config has
+ * none that can be edited, such as `checks: someVariable`.
+ */
+export function findEditableChecks (ast: any): recast.types.namedTypes.Property | undefined {
+  const checks = findPropertyByName(ast, 'checks')
+  return n.ObjectExpression.check(unwrap(checks?.value)) ? checks : undefined
+}
+
 export function addOrReplaceItem (ast: any, node: any, name: string) {
   const item = findPropertyByName(ast, name)
   if (item) {
@@ -39,6 +48,16 @@ export function addOrReplaceItem (ast: any, node: any, name: string) {
   } else {
     unwrap(ast).properties.push(node)
   }
+}
+
+/** The items of an array option: none without the option, and nothing when it is not an array literal. */
+export function findArrayItems (ast: any, name: string): any[] | undefined {
+  const item = findPropertyByName(ast, name)
+  if (!item) {
+    return []
+  }
+  const array = unwrap(item.value)
+  return n.ArrayExpression.check(array) ? array.elements ?? [] : undefined
 }
 
 export function addItemToArray (target: any, node: any, name: string) {
