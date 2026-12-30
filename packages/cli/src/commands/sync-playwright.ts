@@ -5,7 +5,7 @@ import { loadPlaywrightConfig } from '../playwright/playwright-config-loader.js'
 import path from 'path'
 import { ux } from '@oclif/core'
 import PlaywrightConfigTemplate from '../playwright/playwright-config-template.js'
-import { addOrReplaceItem, findChecksObject, findPropertyByName, reWriteChecklyConfigFile } from '../helpers/write-config-helpers.js'
+import { addOrReplaceItem, findPropertyByName, reWriteChecklyConfigFile } from '../helpers/write-config-helpers.js'
 import * as acornParser from '../helpers/recast-acorn-parser.js'
 
 export default class SyncPlaywright extends BaseCommand {
@@ -28,7 +28,7 @@ export default class SyncPlaywright extends BaseCommand {
       return this.handleError('Could not find any playwright.config file.')
     }
 
-    const checksAst = findChecksObject(checklyAst)
+    const checksAst = findPropertyByName(checklyAst, 'checks')
     if (!checksAst) {
       return this.handleError('Unable to automatically sync your config file. This can happen if your Checkly config is '
         + 'built using helper functions or other JS/TS features. You can still manually set Playwright config values in '
@@ -37,7 +37,7 @@ export default class SyncPlaywright extends BaseCommand {
 
     const pwtConfig = new PlaywrightConfigTemplate(config).getConfigTemplate()
     const pwtConfigAst = findPropertyByName(recast.parse(pwtConfig, { parser: acornParser }), 'playwrightConfig')
-    addOrReplaceItem(checksAst, pwtConfigAst, 'playwrightConfig')
+    addOrReplaceItem(checksAst.value, pwtConfigAst, 'playwrightConfig')
 
     const checklyConfigData = recast.print(checklyAst, { tabWidth: 2 }).code
     const dir = path.resolve(path.dirname(configFile.fileName))

@@ -33,7 +33,7 @@ import path from 'node:path'
 import * as recast from 'recast'
 import {
   addItemToArray, addOrReplaceItem,
-  findArrayItems, findChecksObject, findPropertyByName,
+  findArrayItems, findEditableChecks, findPropertyByName,
   reWriteChecklyConfigFile,
 } from '../helpers/write-config-helpers.js'
 import * as acornParser from '../helpers/recast-acorn-parser.js'
@@ -458,13 +458,13 @@ export default class PwTestCommand extends AuthCommand {
       return
     }
     const checklyAst = recast.parse(configFile.checklyConfig, { parser: acornParser })
-    const checksAst = findChecksObject(checklyAst)
-    const existingChecks = checksAst && findArrayItems(checksAst, 'playwrightChecks')
-    if (!existingChecks) {
+    const checksAst = findEditableChecks(checklyAst)
+    const existingChecks = checksAst && findArrayItems(checksAst.value, 'playwrightChecks')
+    if (!checksAst || !existingChecks) {
       this.style.actionFailure()
-      this.style.longError('Unable to automatically sync your config file.', 'This can happen if your Checkly config is '
-      + 'built using helper functions or other JS/TS features. You can still manually set Playwright config values in '
-      + 'your Checkly config: https://www.checklyhq.com/docs/cli/constructs-reference/#project')
+      this.style.longError('The check was not added.', 'Checks can only be added to a "checks: { ... }" section that is '
+      + `written out in ${configFile.fileName}, with "playwrightChecks" as a list if it is set. Change the config and run `
+      + 'the command again, or add the check by hand: https://www.checklyhq.com/docs/cli/constructs-reference/#project')
 
       return this.exit(1)
     }
@@ -487,8 +487,8 @@ export default class PwTestCommand extends AuthCommand {
     const playwrightCheckString = `const playwrightCheck = ${JSON5.stringify(playwrightCheck, { space: 2 })}`
     const playwrightCheckAst = recast.parse(playwrightCheckString, { parser: acornParser })
     const playwrightCheckNode = playwrightCheckAst.program.body[0].declarations[0].init
-    addOrReplaceItem(checksAst, playwrightPropertyNode, 'playwrightConfigPath')
-    addItemToArray(checksAst, playwrightCheckNode, 'playwrightChecks')
+    addOrReplaceItem(checksAst.value, playwrightPropertyNode, 'playwrightConfigPath')
+    addItemToArray(checksAst.value, playwrightCheckNode, 'playwrightChecks')
     const checklyConfigData = recast.print(checklyAst, { tabWidth: 2 }).code
     await reWriteChecklyConfigFile(checklyConfigData, configFile.fileName, dir)
     this.style.actionSuccess()

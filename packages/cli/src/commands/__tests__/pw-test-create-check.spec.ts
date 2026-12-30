@@ -33,12 +33,11 @@ describe('pw-test --create-check', () => {
   })
 
   const file = (name: string) => path.join(directory, name)
-  const createContext = (config?: string) => createCommandContext({
+  const createCheck = (config?: string) => PwTestCommand.prototype.run.call(createCommandContext({
     command: PwTestCommand,
     parsed: { flags: { config, 'create-check': true } },
     members: { argv: ['--', '--project', 'chromium'] },
-  })
-  const createCheck = (config?: string) => PwTestCommand.prototype.run.call(createContext(config) as any)
+  }) as any)
 
   it.each([
     ['in another folder', 'sub/checkly.config.mjs'],
@@ -54,6 +53,31 @@ describe('pw-test --create-check', () => {
     expect(updated).toContain('playwright-check-project-chromium')
     expect(updated).toContain('playwrightConfigPath: "./playwright.config.mjs"')
     expect(await fs.readFile(file('checkly.config.mjs'), 'utf8')).toBe(CONFIG)
+  })
+
+  it.each([
+    ['has no checks section', CONFIG.replace('  checks: {},\n', '')],
+    ['takes its checks from a variable', `const checks = {}\n${CONFIG.replace('checks: {}', 'checks')}`],
+    ['takes its Playwright checks from a variable',
+      `const list = []\n${CONFIG.replace('checks: {}', 'checks: { playwrightChecks: list }')}`],
+    ['already has a check with that logical ID',
+      CONFIG.replace('{}', '{ playwrightChecks: [{ logicalId: \'playwright-check-project-chromium\', name: \'a\' }] }')],
+  ])('fails and leaves the config alone when it %s', async (_, config) => {
+    await fs.writeFile(file('checkly.config.mjs'), config)
+    await fs.writeFile(file('playwright.config.mjs'), 'export default {}')
+    const context = createCommandContext({
+      command: PwTestCommand,
+      parsed: { flags: { 'create-check': true } },
+      members: { argv: ['--', '--project', 'chromium'] },
+    })
+
+    await expect(PwTestCommand.prototype.run.call(context as any)).rejects.toThrow('EXIT_1')
+
+    expect(context.style.longError).toHaveBeenCalledOnce()
+    // The spinner holds back what is printed while it runs.
+    expect(context.style.actionFailure.mock.invocationCallOrder[0])
+      .toBeLessThan(context.style.longError.mock.invocationCallOrder[0])
+    expect(await fs.readFile(file('checkly.config.mjs'), 'utf8')).toBe(config)
   })
 
   it('extends the existing config when --config names a missing file', async () => {
@@ -75,26 +99,5 @@ describe('pw-test --create-check', () => {
     await createCheck()
 
     expect(await fs.readFile(file('checkly.config.mjs'), 'utf8')).toContain('playwright-check-project-chromium')
-  })
-
-  it.each([
-    ['has no checks section', CONFIG.replace('  checks: {},\n', '')],
-    ['takes its checks from a variable', `const checks = {}\n${CONFIG.replace('checks: {}', 'checks')}`],
-    ['takes its Playwright checks from a variable',
-      `const list = []\n${CONFIG.replace('checks: {}', 'checks: { playwrightChecks: list }')}`],
-    ['already has a check with that logical ID',
-      CONFIG.replace('{}', '{ playwrightChecks: [{ logicalId: \'playwright-check-project-chromium\', name: \'a\' }] }')],
-  ])('fails and leaves the config alone when it %s', async (_, config) => {
-    await fs.writeFile(file('checkly.config.mjs'), config)
-    await fs.writeFile(file('playwright.config.mjs'), 'export default {}')
-    const context = createContext()
-
-    await expect(PwTestCommand.prototype.run.call(context as any)).rejects.toThrow('EXIT_1')
-
-    expect(context.style.longError).toHaveBeenCalledOnce()
-    // The spinner holds back what is printed while it runs.
-    expect(context.style.actionFailure.mock.invocationCallOrder[0])
-      .toBeLessThan(context.style.longError.mock.invocationCallOrder[0])
-    expect(await fs.readFile(file('checkly.config.mjs'), 'utf8')).toBe(config)
   })
 })

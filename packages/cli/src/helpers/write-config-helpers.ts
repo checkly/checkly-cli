@@ -33,12 +33,12 @@ function unwrap (node: any): any {
 }
 
 /**
- * The object literal of the `checks` section of a Checkly config, or nothing
- * when the config has none that can be edited, such as `checks: someVariable`.
+ * The `checks` section of a Checkly config, or nothing when the config has
+ * none that can be edited, such as `checks: someVariable`.
  */
-export function findChecksObject (ast: any): any {
-  const checks = unwrap(findPropertyByName(ast, 'checks')?.value)
-  return n.ObjectExpression.check(checks) ? checks : undefined
+export function findEditableChecks (ast: any): recast.types.namedTypes.Property | undefined {
+  const checks = findPropertyByName(ast, 'checks')
+  return n.ObjectExpression.check(unwrap(checks?.value)) ? checks : undefined
 }
 
 export function addOrReplaceItem (ast: any, node: any, name: string) {
