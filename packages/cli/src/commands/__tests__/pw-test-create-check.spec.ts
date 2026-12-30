@@ -80,10 +80,11 @@ describe('pw-test --create-check', () => {
   it.each([
     ['a string', 'playwrightConfigPath: \'./playwright.config.mjs\''],
     ['an expression', 'playwrightConfigPath: [\'.\', \'playwright.config.mjs\'].join(\'/\')'],
-    ['a spread', '...{ playwrightConfigPath: \'./playwright.config.mjs\' }'],
+    ['a spread', '...shared'],
   ])('keeps the Playwright config of existing checks, given as %s, when adding a check for another', async (_, option) => {
     const existing = `${option}, playwrightChecks: [{ logicalId: 'main', name: 'Main' }]`
-    await fs.writeFile(file('checkly.config.mjs'), CONFIG.replace('checks: {}', `checks: { ${existing} }`))
+    await fs.writeFile(file('checkly.config.mjs'), 'const shared = { playwrightConfigPath: \'./playwright.config.mjs\' }\n'
+    + CONFIG.replace('checks: {}', `checks: { ${existing} }`))
 
     await createCheck(undefined, ['--config', 'sub/playwright.config.mjs'])
 
