@@ -20,7 +20,7 @@ import { ImportPlan, ProjectNotFoundError, ImportPlanFilter, ImportPlanOptions, 
 import { cased, Comment, docComment, Program } from '../../sourcegen/index.js'
 import { ConstructCodegen } from '../../constructs/construct-codegen.js'
 import { constructVariableName, Context } from '../../constructs/internal/codegen/index.js'
-import { generateIntoProgram } from '../../codegen/generate.js'
+import { generateIntoProgram, type GenerateIntoProgramOptions } from '../../codegen/generate.js'
 import { ExitError } from '@oclif/core/errors'
 import { confirmCommit, performCommitAction } from './commit.js'
 import { confirmApply, performApplyAction } from './apply.js'
@@ -29,10 +29,12 @@ import { PackageJsonFile } from '../../services/check-parser/package-files/packa
 import { detectNearestPackageJson, detectPackageManager, knownPackageManagers, PackageManager } from '../../services/check-parser/package-files/package-manager.js'
 import { parseProject } from '../../services/project-parser.js'
 import { Project } from '../../constructs/project.js'
+import type { Construct } from '../../constructs/construct.js'
 import { ConstructExport, Session } from '../../constructs/session.js'
 import { Diagnostics, type PrivateLocation } from '../../constructs/index.js'
 import { Runtime } from '../../runtimes/index.js'
 import { prompt } from '../../helpers/prompts.js'
+import { RELATION_LISTS } from '../../services/deploy-diff/plan-summary.js'
 import { IDENTIFIER } from '../../services/write-back/source-file.js'
 import { isInside } from '../../constructs/internal/declaring-file.js'
 
@@ -380,7 +382,10 @@ future deployments include the imported resources.`
       }
 
       try {
-        const { failures } = this.#generateCode(plan, program, codegen, friendExports, declaredPrivateLocationSlugs)
+        const { failures } = this.#generateCode(plan, program, codegen, friendExports, {
+          declaredPrivateLocationSlugs,
+          takenFilePaths: takenFilePaths(project, rootDirectory, plan),
+        })
         if (failures.length) {
           const excludeFailed = this.#outputFailures(failures, codegen)
 
@@ -1234,7 +1239,9 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
     program: Program,
     codegen: ConstructCodegen,
     friendExports: FriendExports,
-    declaredPrivateLocationSlugs?: ReadonlySet<string>,
+    // Absent for a debug plan file, which is generated without a project and
+    // so writes every auxiliary private location's slug, over any file.
+    projectOptions: Pick<GenerateIntoProgramOptions, 'declaredPrivateLocationSlugs' | 'takenFilePaths'> = {},
   ): GenerateCodeResult {
     this.style.actionStart('Generating Checkly constructs for imported resources')
 
@@ -1246,9 +1253,7 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
             // defaults alone.
             projectDefaults: Session.projectDefaults(),
             friendExport: (type, logicalId) => friendExports[type].get(logicalId),
-            // Absent for a debug plan file, which is generated without a
-            // project and so writes every auxiliary private location's slug.
-            declaredPrivateLocationSlugs,
+            ...projectOptions,
           })
         : []
 
@@ -1447,6 +1452,33 @@ ${chalk.cyan('For safety, resources are not deletable until the plan has been co
 interface FailedResource {
   resource: ResourceSync
   cause: Error
+}
+
+/**
+ * The files of the project's constructs, relative to the import's root, with
+ * and without the suffix the codegen adds. Writing a plan over such a file
+ * would remove its construct from the code, and the next deploy would delete
+ * the resource. A file is free when all it holds is in the plan again: a plan
+ * made anew after a cancelled one replaces the files of that one.
+ */
+export function takenFilePaths (project: Project, rootDirectory: string, plan: ImportPlan): Set<string> {
+  const isPlanned = ({ type, logicalId }: { type: string, logicalId: string }) =>
+    plan.changes?.resources.some(resource => resource.type === type && resource.logicalId === logicalId) ?? false
+
+  const taken = new Set<string>()
+  for (const construct of Object.values(project.data).flatMap(constructs => Object.values<Construct>(constructs))) {
+    // Relations come with the check or group that declares them, and a
+    // reference (`fromId()`) is no member.
+    if (Object.hasOwn(RELATION_LISTS, construct.type) || !construct.member || isPlanned(construct)) {
+      continue
+    }
+    if (construct.checkFileAbsolutePath !== undefined) {
+      const filePath = path.relative(rootDirectory, construct.checkFileAbsolutePath)
+      taken.add(filePath)
+      taken.add(filePath.replace(/\.check\.ts$/, ''))
+    }
+  }
+  return taken
 }
 
 interface ExportedResources {

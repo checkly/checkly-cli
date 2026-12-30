@@ -282,6 +282,13 @@ export interface ContextOptions {
    */
   declaredPrivateLocationSlugs?: ReadonlySet<string>
   /**
+   * The files, relative to the program's root, that a new construct may not
+   * be generated into, because the project's code already uses them. A
+   * construct that would be named like one gets a numbered name instead, as
+   * for two resources with the same name.
+   */
+  takenFilePaths?: ReadonlySet<string>
+  /**
    * Set by the export entries (`generateConstructFiles`,
    * `generateConstructDiff`), never by the deploy preview or `checkly
    * import`: where a Playwright check suite's `playwrightConfigPath` is
@@ -464,6 +471,9 @@ export class Context {
     this.projectDefaults = options.projectDefaults
     this.#referencedNames = options.referencedNames ?? {}
     this.#declaredPrivateLocationSlugs = options.declaredPrivateLocationSlugs ?? new Set()
+    for (const filePath of options.takenFilePaths ?? []) {
+      this.#knownFilePaths.set(filePath, 1)
+    }
   }
 
   /**

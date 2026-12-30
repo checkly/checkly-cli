@@ -233,10 +233,13 @@ export interface GenerateIntoProgramOptions extends GenerateOptions {
    * when it goes beside the check's own file.
    */
   projectFiles?: ReadonlySet<string>
+  /** See `ContextOptions.takenFilePaths`. */
+  takenFilePaths?: ReadonlySet<string>
   /**
    * The context to generate against, for a caller that reads it afterwards.
-   * Without it, one is created from `projectDefaults`, `referencedNames` and
-   * `declaredPrivateLocationSlugs`, which are then the only options it takes.
+   * Without it, one is created from `projectDefaults`, `referencedNames`,
+   * `declaredPrivateLocationSlugs` and `takenFilePaths`, which are then the
+   * only options it takes.
    */
   context?: Context
   /**
@@ -875,6 +878,7 @@ export function generateIntoProgram<R extends GenerateResource> (
     projectDefaults: options.projectDefaults,
     referencedNames: options.referencedNames,
     declaredPrivateLocationSlugs: options.declaredPrivateLocationSlugs,
+    takenFilePaths: options.takenFilePaths,
   })
 
   const failures = new Map<string, GenerateFailure<R>>()
