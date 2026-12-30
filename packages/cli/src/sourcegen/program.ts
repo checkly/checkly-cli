@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path, { extname } from 'node:path'
 
 import { Comment } from './comment.js'
@@ -174,9 +174,22 @@ export class Program {
     return files
   }
 
-  async realize (): Promise<void> {
+  /**
+   * Writes every file to disk, over an existing one. A file whose path is a
+   * key of `merge` is written as what that function makes of the existing
+   * content and the new one, if it exists already. Nothing is written when
+   * that fails.
+   */
+  async realize (merge: Record<string, (existing: string, content: string) => string> = {}): Promise<void> {
+    const files: Array<{ fullFilePath: string, content: string | Buffer }> = []
     for (const file of this.render()) {
       const fullFilePath = path.resolve(this.#options.rootDirectory, file.path)
+      const existing = Object.hasOwn(merge, file.path) ? await readIfExists(fullFilePath) : undefined
+      const content = existing === undefined ? file.content : merge[file.path](existing, file.content.toString())
+      files.push({ fullFilePath, content })
+    }
+
+    for (const { fullFilePath, content } of files) {
       const { dir: fileDir } = path.parse(fullFilePath)
 
       if (fileDir !== '') {
@@ -185,8 +198,19 @@ export class Program {
         })
       }
 
-      await writeFile(fullFilePath, file.content)
+      await writeFile(fullFilePath, content)
     }
+  }
+}
+
+async function readIfExists (filePath: string): Promise<string | undefined> {
+  try {
+    return await readFile(filePath, 'utf8')
+  } catch (err: any) {
+    if (err.code === 'ENOENT') {
+      return undefined
+    }
+    throw err
   }
 }
 

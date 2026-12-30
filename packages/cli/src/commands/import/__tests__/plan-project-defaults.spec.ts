@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -104,5 +104,31 @@ describe('import plan code generation', () => {
 
     const source = await readFile(path.join(root, 'resources/url-monitors/homepage.check.ts'), 'utf8')
     expect(source).toContain('  privateLocations: [\n    \'rack-2\',\n  ],\n')
+  })
+
+  it('keeps the secrets of an earlier import', async () => {
+    const withSecret = (key: string) => ({
+      resources: [homepage({
+        checkType: 'API',
+        name: key,
+        request: { url: 'https://www.example.com', method: 'GET' },
+        environmentVariables: [{ key, value: null, locked: false, secret: true }],
+      })],
+    })
+
+    await generateFromPlanFile(withSecret('SHOP_TOKEN'))
+    const root = await generateFromPlanFile(withSecret('BLOG_TOKEN'))
+
+    expect(await readFile(path.join(root, 'secrets.ts'), 'utf8')).toBe(`import { secret } from 'checkly/util'
+
+export const SHOP_TOKEN = secret('SHOP_TOKEN')
+
+export const BLOG_TOKEN = secret('BLOG_TOKEN')
+`)
+
+    // A file that cannot be read stops the import before it writes anything.
+    await writeFile(path.join(root, 'secrets.ts'), 'export const = ')
+    await expect(generateFromPlanFile(withSecret('NEWS_TOKEN'))).rejects.toThrow('could not parse')
+    expect(await readdir(path.join(root, 'resources/api-checks'))).toEqual(['blog-token', 'shop-token'])
   })
 })
