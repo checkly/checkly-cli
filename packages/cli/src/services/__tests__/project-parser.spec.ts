@@ -483,5 +483,20 @@ describe('parseProject()', () => {
       }))
       expect(output.payload.resources).toHaveLength(2)
     })
+
+    it('should apply the defaults of the section of each check type, and the shared ones otherwise', async () => {
+      const output = await parseProject(fixt)
+
+      expect(output.payload.resources).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          logicalId: '__checks__/browser/check2.spec.js',
+          payload: expect.objectContaining({ frequency: 30, tags: ['browser'], locations: ['eu-central-1'] }),
+        }),
+        expect.objectContaining({
+          logicalId: '__checks__/multistep/check1.spec.js',
+          payload: expect.objectContaining({ frequency: 60, tags: ['multistep'], locations: ['eu-central-1'] }),
+        }),
+      ]))
+    })
   })
 })
