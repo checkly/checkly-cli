@@ -40,6 +40,7 @@ type ProjectParseOpts = {
   ignoreDirectoriesMatch?: string[]
   checkDefaults?: CheckConfigDefaults
   browserCheckDefaults?: CheckConfigDefaults
+  multiStepCheckDefaults?: CheckConfigDefaults
   availableRuntimes: Record<string, Runtime>
   defaultRuntimeId: string
   verifyRuntimeDependencies?: boolean
@@ -145,6 +146,7 @@ export async function parseProject (opts: ProjectParseOpts): Promise<Project> {
     ignoreDirectoriesMatch = [],
     checkDefaults = {},
     browserCheckDefaults = {},
+    multiStepCheckDefaults = {},
     availableRuntimes,
     defaultRuntimeId,
     verifyRuntimeDependencies,
@@ -197,6 +199,7 @@ export async function parseProject (opts: ProjectParseOpts): Promise<Project> {
   Session.checkDefaults = Object.assign({}, BASE_CHECK_DEFAULTS, checkDefaults)
   Session.checkFilter = checkFilter
   Session.browserCheckDefaults = browserCheckDefaults
+  Session.multiStepCheckDefaults = multiStepCheckDefaults
   Session.availableRuntimes = availableRuntimes
   Session.defaultRuntimeId = defaultRuntimeId
   Session.verifyRuntimeDependencies = verifyRuntimeDependencies ?? true
