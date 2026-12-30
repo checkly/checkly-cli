@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -33,10 +34,10 @@ describe('pw-test --create-check', () => {
   })
 
   const file = (name: string) => path.join(directory, name)
-  const createCheck = (config?: string) => PwTestCommand.prototype.run.call(createCommandContext({
+  const createCheck = (config?: string, playwrightFlags = ['--project', 'chromium']) => PwTestCommand.prototype.run.call(createCommandContext({
     command: PwTestCommand,
     parsed: { flags: { config, 'create-check': true } },
-    members: { argv: ['--', '--project', 'chromium'] },
+    members: { argv: ['--', ...playwrightFlags] },
   }) as any)
 
   it.each([
@@ -74,5 +75,37 @@ describe('pw-test --create-check', () => {
     await createCheck()
 
     expect(await fs.readFile(file('checkly.config.mjs'), 'utf8')).toContain('playwright-check-project-chromium')
+  })
+
+  it.each([
+    ['a string', 'playwrightConfigPath: \'./playwright.config.mjs\''],
+    ['an expression', 'playwrightConfigPath: [\'.\', \'playwright.config.mjs\'].join(\'/\')'],
+  ])('keeps the Playwright config of existing checks, given as %s, when adding a check for another', async (_, option) => {
+    const existing = `${option}, playwrightChecks: [{ logicalId: 'main', name: 'Main' }]`
+    await fs.writeFile(file('checkly.config.mjs'), CONFIG.replace('checks: {}', `checks: { ${existing} }`))
+
+    await createCheck(undefined, ['--config', 'sub/playwright.config.mjs'])
+
+    const updated = await fs.readFile(file('checkly.config.mjs'), 'utf8')
+    expect(updated).toContain(option)
+    const { default: { checks } } = await import(`${pathToFileURL(file('checkly.config.mjs'))}?updated`)
+    expect(checks).toMatchObject({
+      playwrightConfigPath: './playwright.config.mjs',
+      playwrightChecks: [
+        { logicalId: 'main', name: 'Main' },
+        { playwrightConfigPath: 'sub/playwright.config.mjs' },
+      ],
+    })
+    expect(checks.playwrightChecks[0]).not.toHaveProperty('playwrightConfigPath')
+  })
+
+  it('does not name the Playwright config on the check when the config already has it', async () => {
+    await fs.writeFile(file('checkly.config.mjs'),
+      CONFIG.replace('checks: {}', 'checks: { playwrightConfigPath: \'./sub/playwright.config.mjs\' }'))
+
+    await createCheck(undefined, ['--config', 'sub/playwright.config.mjs'])
+
+    const updated = await fs.readFile(file('checkly.config.mjs'), 'utf8')
+    expect(updated.match(/playwrightConfigPath/g)).toHaveLength(1)
   })
 })

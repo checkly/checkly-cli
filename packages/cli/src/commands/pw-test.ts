@@ -46,6 +46,10 @@ import { Runtime } from '../runtimes/index.js'
 import { Bundler } from '../services/check-parser/bundler.js'
 import { registerTestSessionCancelHandler } from '../services/test-session-cancel.js'
 
+function isSamePath (directory: string, a: string | undefined, b: string): boolean {
+  return a !== undefined && path.resolve(directory, a) === path.resolve(directory, b)
+}
+
 export default class PwTestCommand extends AuthCommand {
   static coreCommand = true
   static hidden = false
@@ -190,7 +194,13 @@ export default class PwTestCommand extends AuthCommand {
     )
     if (createCheck) {
       this.style.actionStart('Adding check with specified options to the Checkly config file')
-      await this.createPlaywrightCheck(playwrightCheck, playwrightConfigPath, configDirectory, configFilenames)
+      await this.createPlaywrightCheck(
+        playwrightCheck,
+        playwrightConfigPath,
+        configDirectory,
+        configFilenames,
+        checklyConfig.checks?.playwrightConfigPath,
+      )
       this.style.shortInfo('Next: Run npx checkly deploy to deploy it.')
       return
     }
@@ -443,6 +453,7 @@ export default class PwTestCommand extends AuthCommand {
     playwrightConfigPath: string,
     dir: string,
     configFilenames?: string[],
+    loadedConfigPath?: string,
   ) {
     const baseName = path.basename(dir)
 
@@ -473,10 +484,21 @@ export default class PwTestCommand extends AuthCommand {
       b.stringLiteral(playwrightConfigPath),
     )
 
+    // The checks already in the config run with its Playwright config. A check
+    // for another one names it itself, so that they keep theirs.
+    const configuredPath = findPropertyByName(checksAst.value, 'playwrightConfigPath')
+    const usesOtherPath = configuredPath !== undefined
+      && !isSamePath(dir, (configuredPath.value as any).value ?? loadedConfigPath, playwrightConfigPath)
+    if (usesOtherPath) {
+      playwrightCheck = { ...playwrightCheck, playwrightConfigPath }
+    }
+
     const playwrightCheckString = `const playwrightCheck = ${JSON5.stringify(playwrightCheck, { space: 2 })}`
     const playwrightCheckAst = recast.parse(playwrightCheckString, { parser: acornParser })
     const playwrightCheckNode = playwrightCheckAst.program.body[0].declarations[0].init
-    addOrReplaceItem(checksAst.value, playwrightPropertyNode, 'playwrightConfigPath')
+    if (!usesOtherPath) {
+      addOrReplaceItem(checksAst.value, playwrightPropertyNode, 'playwrightConfigPath')
+    }
     addItemToArray(checksAst.value, playwrightCheckNode, 'playwrightChecks')
     const checklyConfigData = recast.print(checklyAst, { tabWidth: 2 }).code
     await reWriteChecklyConfigFile(checklyConfigData, configFile.fileName, dir)
