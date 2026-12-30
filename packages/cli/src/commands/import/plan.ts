@@ -28,6 +28,7 @@ import { generateChecklyConfig } from '../../services/checkly-config-codegen.js'
 import { PackageJsonFile } from '../../services/check-parser/package-files/package-json-file.js'
 import { detectNearestPackageJson, detectPackageManager, knownPackageManagers, PackageManager } from '../../services/check-parser/package-files/package-manager.js'
 import { parseProject } from '../../services/project-parser.js'
+import { mergeSecretsFile } from '../../services/write-back/secrets-file.js'
 import { Project } from '../../constructs/project.js'
 import { ConstructExport, Session } from '../../constructs/session.js'
 import { Diagnostics, type PrivateLocation } from '../../constructs/index.js'
@@ -262,7 +263,7 @@ future deployments include the imported resources.`
       this.style.actionStart('Writing files')
 
       try {
-        await program.realize()
+        await program.realize({ 'secrets.ts': mergeSecretsFile })
 
         this.style.actionSuccess()
       } catch (err) {
@@ -423,7 +424,7 @@ future deployments include the imported resources.`
         this.style.actionStart('Writing files')
 
         try {
-          await program.realize()
+          await program.realize({ 'secrets.ts': mergeSecretsFile })
 
           this.style.actionSuccess()
         } catch (err) {
