@@ -46,10 +46,6 @@ import { Runtime } from '../runtimes/index.js'
 import { Bundler } from '../services/check-parser/bundler.js'
 import { registerTestSessionCancelHandler } from '../services/test-session-cancel.js'
 
-function isSamePath (directory: string, a: string | undefined, b: string): boolean {
-  return a !== undefined && path.resolve(directory, a) === path.resolve(directory, b)
-}
-
 export default class PwTestCommand extends AuthCommand {
   static coreCommand = true
   static hidden = false
@@ -487,8 +483,10 @@ export default class PwTestCommand extends AuthCommand {
     // The checks already in the config run with its Playwright config. A check
     // for another one names it itself, so that they keep theirs.
     const configuredPath = findPropertyByName(checksAst.value, 'playwrightConfigPath')
-    const usesOtherPath = configuredPath !== undefined
-      && !isSamePath(dir, (configuredPath.value as any).value ?? loadedConfigPath, playwrightConfigPath)
+    // An expression, or a path from a spread, is known only from the loaded config.
+    const existingPath = (configuredPath?.value as any)?.value ?? loadedConfigPath
+    const usesOtherPath = existingPath !== undefined
+      && path.resolve(dir, existingPath) !== path.resolve(dir, playwrightConfigPath)
     if (usesOtherPath) {
       playwrightCheck = { ...playwrightCheck, playwrightConfigPath }
     }
