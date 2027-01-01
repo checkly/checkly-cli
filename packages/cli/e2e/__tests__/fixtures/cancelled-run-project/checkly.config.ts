@@ -5,7 +5,7 @@ export default defineConfig({
   logicalId: 'cancelled-run-project',
   repoUrl: 'https://github.com/checkly/checkly-cli',
   checks: {
-    checkMatch: '**/*.check.ts',
+    // Makes the suite a check of its own, for `checkly test`.
     playwrightConfigPath: './playwright.config.ts',
   },
   cli: {
