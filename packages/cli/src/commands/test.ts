@@ -34,6 +34,7 @@ import {
 } from '../helpers/test-helper.js'
 import { Runtime } from '../runtimes/index.js'
 import { Bundler } from '../services/check-parser/bundler.js'
+import { registerCancelledResultHandler } from '../services/cancelled-results.js'
 import { cancelTestSessionBestEffort, registerTestSessionCancelHandler } from '../services/test-session-cancel.js'
 
 const MAX_RETRIES = 3
@@ -470,6 +471,7 @@ export default class Test extends AuthCommand {
       reporters.forEach(r => r.onError(err))
       process.exitCode = 1
     })
+    registerCancelledResultHandler(runner)
     await runner.run()
     if (runner.maxFailuresReached && runner.testSessionId) {
       await cancelTestSessionBestEffort(runner.testSessionId)

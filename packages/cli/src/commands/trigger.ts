@@ -25,6 +25,7 @@ import { DEFAULT_REGION } from '../helpers/constants.js'
 import {
   prepareMaxFailures, prepareReportersTypes, rejectRetiredRunLocation, validateDetachReporterTypes,
 } from '../helpers/test-helper.js'
+import { registerCancelledResultHandler } from '../services/cancelled-results.js'
 import { cancelTestSessionBestEffort, registerTestSessionCancelHandler } from '../services/test-session-cancel.js'
 
 const MAX_RETRIES = 3
@@ -241,6 +242,7 @@ export default class Trigger extends AuthCommand {
     registerTestSessionCancelHandler(runner, reporters)
     runner.on(Events.DETACH, () => reporters.forEach(r => r.onDetach()))
     runner.on(Events.MAX_FAILURES_REACHED, (limit: number) => reporters.forEach(r => r.onMaxFailuresReached(limit)))
+    registerCancelledResultHandler(runner)
     await runner.run()
     if (runner.maxFailuresReached && runner.testSessionId) {
       await cancelTestSessionBestEffort(runner.testSessionId)

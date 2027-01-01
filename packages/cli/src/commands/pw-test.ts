@@ -44,6 +44,7 @@ import { cased } from '../sourcegen/index.js'
 import { shellQuote } from '../services/shell.js'
 import { Runtime } from '../runtimes/index.js'
 import { Bundler } from '../services/check-parser/bundler.js'
+import { registerCancelledResultHandler } from '../services/cancelled-results.js'
 import { registerTestSessionCancelHandler } from '../services/test-session-cancel.js'
 
 export default class PwTestCommand extends AuthCommand {
@@ -393,6 +394,7 @@ export default class PwTestCommand extends AuthCommand {
         noTestsFoundChecks.add(check.logicalId)
       }
     })
+    registerCancelledResultHandler(runner)
     await runner.run()
   }
 
