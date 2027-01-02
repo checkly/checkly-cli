@@ -5,6 +5,13 @@ import path from 'node:path'
 import { Parser } from '@oclif/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+// A deploy pauses for half a second before its closing message. No test here is
+// about that pause, so it ends at once instead of adding up over the tests.
+vi.mock('node:timers/promises', async importOriginal => {
+  const original = await importOriginal<typeof import('node:timers/promises')>()
+  return { ...original, setTimeout: () => original.setTimeout(0) }
+})
+
 vi.mock('../../helpers/cli-mode', () => ({
   detectCliMode: vi.fn(() => 'agent'),
 }))
