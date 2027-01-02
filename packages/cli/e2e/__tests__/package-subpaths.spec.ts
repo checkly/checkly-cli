@@ -13,7 +13,7 @@ describe('parts of supported packages', () => {
     await fixt?.destroy()
   })
 
-  it('Should run checks that import them in every runtime that has them', async () => {
+  it('Should run browser checks that import them, in several runtimes', async () => {
     fixt = await FixtureSandbox.create({
       source: path.join(__dirname, 'fixtures', 'package-subpaths-project'),
       template: 'playwright',
