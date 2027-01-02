@@ -59,6 +59,17 @@ const supportedBuiltinModules = [
   'node:zlib',
 ]
 
+// Checkly runs a check with the supported packages by their exact import path:
+// importing another part of a package fails at run time, even when the package
+// itself is supported. These parts are the exceptions, each with the package it
+// belongs to. They have to match the ones that Checkly's runners allow.
+const supportedSubpaths = new Map([
+  ['@clerk/testing/playwright', '@clerk/testing'],
+  ['csv-parse/sync', 'csv-parse'],
+  ['protobufjs/light', 'protobufjs'],
+  ['protobufjs/minimal', 'protobufjs'],
+])
+
 export type TsParse = (filePath: string, contents: string) => unknown
 
 // acorn-walk doesn't know the TypeScript and JSX node types. TS/JSX nodes are
@@ -212,6 +223,12 @@ export class Parser {
     }
 
     if (this.supportedModules.has('node:' + importPath)) {
+      return true
+    }
+
+    // Only in runtimes that have the package.
+    const packageName = supportedSubpaths.get(importPath)
+    if (packageName !== undefined && this.supportedModules.has(packageName)) {
       return true
     }
 

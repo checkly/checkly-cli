@@ -995,6 +995,44 @@ describe('dependency-parser - parser()', () => {
       }
     })
 
+    it('should accept the parts of supported packages that Checkly can run', async () => {
+      const parser = new Parser({
+        supportedNpmModules: [...defaultNpmModules, '@clerk/testing', 'csv-parse', 'protobufjs'],
+        restricted: true,
+      })
+      await parser.parse(fixt.abspath('package-subpaths', 'supported.ts'))
+    })
+
+    it('should report the parts of packages that the runtime does not have', async () => {
+      const entrypoint = fixt.abspath('package-subpaths', 'supported.ts')
+      const parser = new Parser({
+        supportedNpmModules: [...defaultNpmModules, 'protobufjs'],
+        restricted: true,
+      })
+      await expect(parser.parse(entrypoint)).rejects.toMatchObject({
+        unsupportedNpmDependencies: [{
+          file: entrypoint,
+          unsupportedDependencies: ['@clerk/testing/playwright', 'csv-parse/sync'],
+        }],
+      })
+    })
+
+    it('should report the parts of supported packages that Checkly cannot run', async () => {
+      const entrypoint = fixt.abspath('package-subpaths', 'unsupported.js')
+      const parser = new Parser({
+        supportedNpmModules: [...defaultNpmModules, '@clerk/testing', 'csv-parse', 'mysql2'],
+        restricted: true,
+      })
+      await expect(parser.parse(entrypoint)).rejects.toMatchObject({
+        unsupportedNpmDependencies: [{
+          file: entrypoint,
+          unsupportedDependencies: [
+            'mysql2/promise', 'axios/lib/axios', 'csv-parse/stream', '@clerk/testing/cypress',
+          ],
+        }],
+      })
+    })
+
     it('should allow unsupported dependencies if configured to do so', async () => {
       const entrypoint = fixt.abspath('unsupported-dependencies.js')
       const parser = new Parser({
